@@ -452,6 +452,7 @@ function wfDbg(level, source, message, meta) {
       ...raw, App:{ Phase:phase, state:appState },
       Model:{ getData:async () => { const data = await raw.Model.getData(); return { ...data, sweeps:(data.sweeps || []).map(sweep) }; } },
       Sweep:{ ...raw.Sweep, data:null,
+        current:observe(raw.Sweep.current, value => value && sweep(value)),
         getData:async () => (await raw.Sweep.getData()).map(sweep),
         moveTo:async (id,opts={}) => {
           const mapped = { ...opts, transition:String(opts.transition || "fly").replace(/^transition\./, "") };
@@ -527,7 +528,7 @@ function wfDbg(level, source, message, meta) {
 
     const buildingSlug = String((window.WF?.building?.slug || window.WF?.cfg?.slug || window.WF_CONFIG?.building || "")).trim();
     const requestedProvider = new URLSearchParams(location.search).get("tourProvider");
-    const linkedTourUrl = forceMatterport || requestedProvider === "matterport" ? "" : await resolveNavmeTourUrl(buildingSlug);
+    const linkedTourUrl = forceMatterport || (requestedProvider === "matterport" && !isIOSClient()) ? "" : await resolveNavmeTourUrl(buildingSlug);
     if (linkedTourUrl) return { modelId, applicationKey:"", tourUrl:linkedTourUrl };
 
     // Fire the prototype config fetch and the platform endpoint fetch together — step 2
@@ -3237,6 +3238,8 @@ function wfDbg(level, source, message, meta) {
     h.expiry = setTimeout(() => { if (hybrid === h && !h.active) disposeHybrid(); }, 60000);
   }
   async function warmMatterport(startSweep) {
+    // iOS keeps one renderer: browsing, Preview and Walkthrough all use NavMe.
+    if (isIOSClient()) return null;
     if (!navmeTourUrl && !hybrid?.active) return null;
     const identity = viewerIdentity();
     if (hybrid && hybrid.identity !== identity) disposeHybrid();
@@ -3286,6 +3289,7 @@ function wfDbg(level, source, message, meta) {
     return h.promise;
   }
   async function enterMatterportRoute() {
+    if (isIOSClient() && navmeTourUrl) return getLiveConnection(true);
     if (hybrid?.returning) await hybrid.returning;
     if (hybrid?.active) return getLiveConnection(true);
     if (!navmeTourUrl) return getLiveConnection(true);
