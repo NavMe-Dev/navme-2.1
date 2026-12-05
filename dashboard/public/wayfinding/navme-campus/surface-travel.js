@@ -39,21 +39,24 @@ export async function createSurfaceTravel({host,assetUrl,S,mobile,onPose,loadDep
       shader.fragmentShader=shader.fragmentShader.replace('#include <common>','#include <common>\nvarying vec3 vNavWorld;\n'+panoGLSL).replace('#include <map_fragment>',`#include <map_fragment>
         vec3 rayA=vNavWorld-uEyeA,rayB=vNavWorld-uEyeB;
         float va=navVisible(uDepthA,rayA),vb=navVisible(uDepthB,rayB);
-        // Endpoints reproduce their panorama. Between them, occluded patches expose the mesh / next scan.
-        float wa=(1.-smoothstep(0.,.12,uBlend))*mix(va,1.,1.-smoothstep(0.,.12,uBlend));
+        // Project both panoramas throughout the flight. Depth visibility prevents
+        // painting through walls; uncovered areas retain their original mesh texture.
+        float blend=smoothstep(.05,.95,uBlend);
+        float departure=1.-smoothstep(0.,.12,uBlend);
         float arrival=smoothstep(.88,1.,uBlend);
-        float wb=arrival*mix(vb,1.,arrival);
+        float wa=(1.-blend)*mix(va,1.,departure);
+        float wb=blend*mix(vb,1.,arrival);
         float support=wa+wb;
         vec3 projected=(navCube(uNavA,uYawA,rayA)*wa+navCube(uNavB,uYawB,rayB)*wb)/max(support,.00001);
         diffuseColor.rgb=mix(diffuseColor.rgb,projected,clamp(support,0.,1.));
-      `);};mat.customProgramCacheKey=()=> 'navme-pano-projection-v2';return mat;
+      `);};mat.customProgramCacheKey=()=> 'navme-pano-projection-v3';return mat;
   }
   const bgUniforms={...panoUniforms,uForward:{value:new THREE.Vector3()},uRight:{value:new THREE.Vector3()},uUp:{value:new THREE.Vector3()},uTan:{value:new THREE.Vector2()}};
   const background=new THREE.Mesh(new THREE.PlaneGeometry(2,2),new THREE.ShaderMaterial({uniforms:bgUniforms,depthWrite:false,depthTest:false,
     vertexShader:'varying vec2 vScreen;void main(){vScreen=position.xy;gl_Position=vec4(position.xy,1.,1.);}',
     fragmentShader:`varying vec2 vScreen;uniform vec3 uForward,uRight,uUp;uniform vec2 uTan;${panoGLSL}
       void main(){vec3 ray=normalize(uForward+uRight*vScreen.x*uTan.x+uUp*vScreen.y*uTan.y);
-        gl_FragColor=vec4(mix(navCube(uNavA,uYawA,ray),navCube(uNavB,uYawB,ray),smoothstep(.88,1.,uBlend)),1.);
+        gl_FragColor=vec4(mix(navCube(uNavA,uYawA,ray),navCube(uNavB,uYawB,ray),smoothstep(.05,.95,uBlend)),1.);
         #include <colorspace_fragment>
       }`}));background.frustumCulled=false;background.renderOrder=-1000;scene.add(background);
   async function warmPanorama(id,stats){if(panoramaBlobs.has(id))return panoramaBlobs.get(id);
@@ -138,11 +141,10 @@ export async function createSurfaceTravel({host,assetUrl,S,mobile,onPose,loadDep
   }
   let viewportKey="";
   function resize(hfov){const key=[host.clientWidth,host.clientHeight,hfov].join();if(key===viewportKey)return;viewportKey=key;renderer.setSize(host.clientWidth,host.clientHeight,false);camera.aspect=host.clientWidth/Math.max(1,host.clientHeight);camera.fov=2*Math.atan(Math.tan(hfov*Math.PI/360)/camera.aspect)*180/Math.PI;camera.updateProjectionMatrix();}
-  // The exported sweep z is already the calibrated Matterport camera height.
-  // Adding a second eye-height offset made the projected mesh sit below the
-  // panorama and caused route turns to be evaluated from the wrong viewpoint.
-  const TRAVEL_EYE_OFFSET = 0;
-  const panoEyeZ=s=>(Number.isFinite(s.z)?s.z:0)+TRAVEL_EYE_OFFSET;
+  // Raise the moving camera by 50 cm. Projection must still originate at
+  // the actual capture position, otherwise photographs slide against the mesh.
+  const TRAVEL_EYE_OFFSET = 0.5;
+  const panoEyeZ=s=>(Number.isFinite(s.z)?s.z:0);
   const eyeZ=s=>(Number.isFinite(s.z)?s.z:(Number.isFinite(s.floor)?s.floor:0))+TRAVEL_EYE_OFFSET;
   async function flyRoute(ids,pose,T,stats,onStart){if(lost)throw new Error('Surface renderer context lost');
     const points=ids.map(id=>{const s=S[id];if(!s)throw new Error('Invalid surface route');return{x:s.x,y:s.y,z:eyeZ(s)};});

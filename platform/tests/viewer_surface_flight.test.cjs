@@ -16,16 +16,18 @@ class Vector{
   crossVectors(a,b){return this.set(a.y*b.z-a.z*b.y,a.z*b.x-a.x*b.z,a.x*b.y-a.y*b.x)}
 }
 test('mesh flight crosses intermediate scans without loading their panoramas or resetting the blend',async()=>{
-  let now=0,startCount=0;const loaded=[],pairs=[],blends=[],positions=[];
-  const ctx={lost:false,THREE:{Vector3:Vector},S:[0,1,2,3].map(x=>({x,y:0,z:1.6})),eyeZ:s=>s.z,TRAVEL_EYE_OFFSET:0,
+  let now=0,startCount=0;const loaded=[],pairs=[],blends=[],positions=[],heights=[];
+  const ctx={lost:false,THREE:{Vector3:Vector},S:[0,1,2,3].map(x=>({x,y:0,z:1.6})),
     performance:{now:()=>now},panoramaBlobs:new Map(),panoramas:new Map(),cache:new Map(),warm:new Map(),
     prewarm:async()=>{},panorama:async id=>{loaded.push(id)},applyPair:(a,b)=>pairs.push([a,b]),resize(){},
     camera:{position:new Vector(),aspect:1,lookAt(){}},scene:{},el:{style:{}},
     bgUniforms:Object.fromEntries(['uForward','uRight','uUp','uTan'].map(k=>[k,{value:new Vector()}])),panoUniforms:{uBlend:{value:0}},
-    renderer:{render(){blends.push(ctx.panoUniforms.uBlend.value)}},onPose:p=>{if(p)positions.push(p.x)},
+    renderer:{render(){blends.push(ctx.panoUniforms.uBlend.value)}},onPose:p=>{if(p){positions.push(p.x);heights.push(p.z)}},
     requestAnimationFrame:f=>queueMicrotask(()=>{now+=50;f(now)})};
-  vm.createContext(ctx);vm.runInContext(source.slice(source.indexOf('  async function flyRoute'),source.indexOf('  return{flyRoute};')),ctx);
+  vm.createContext(ctx);vm.runInContext(source.slice(source.indexOf('  const TRAVEL_EYE_OFFSET'),source.indexOf('  return{flyRoute};')),ctx);
   const stats={},release=await ctx.flyRoute([0,1,2,3],{yaw:0,pitch:0,hfov:90},900,stats,()=>startCount++);
+  assert.equal(stats.eyeHeightOffset,.5);assert(heights.every(z=>Math.abs(z-2.1)<1e-9));
+  assert.equal(vm.runInContext('panoEyeZ(S[0])',ctx),1.6);
   assert.deepEqual(loaded,[0,3]);assert.deepEqual(pairs,[[0,3]]);assert.equal(startCount,1);
   assert(positions.some(x=>x>1&&x<2));assert.equal(positions.at(-1),3);
   for(let i=1;i<blends.length;i++)assert(blends[i]>=blends[i-1]);
