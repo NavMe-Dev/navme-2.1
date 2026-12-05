@@ -17,7 +17,7 @@ function fixture() {
     querySelector: () => icon, setAttribute: (name, value) => attrs.set(name, value),
     removeAttribute: name => attrs.delete(name)};
   let calls = 0, resolve, reject;
-  const context = {window: null, $: id => id === 'btnMe' ? btn : {}, isMpMode: () => true,
+  const context = {window: null, S: {mode: 'browse', route: null}, $: id => id === 'btnMe' ? btn : {}, isMpMode: () => true,
     document: {body: {classList: {remove() {}}}}, t: key => key, toast: value => messages.push(value),
     MpPreview: {toggleHomeView() { calls++; return new Promise((yes, no) => { resolve = yes; reject = no; }); }}};
   context.window = context;
