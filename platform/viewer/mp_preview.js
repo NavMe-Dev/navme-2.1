@@ -2239,15 +2239,34 @@ function wfDbg(level, source, message, meta) {
   }
 
   async function knownSweepIds(sdk) {
+    const collect = value => {
+      const ids = new Set();
+      const add = sw => {
+        if (!sw || typeof sw !== "object") return;
+        for (const value of [sw.id, sw.sid, sw.uuid, sw.matterport_id]) {
+          if (value != null && String(value)) ids.add(String(value));
+        }
+      };
+      if (Array.isArray(value)) value.forEach(add);
+      else if (value && typeof value === "object") {
+        const values = Object.values(value);
+        if (values.some(item => item && typeof item === "object")) values.forEach(add);
+        else Object.keys(value).forEach(id => ids.add(String(id)));
+      }
+      return ids;
+    };
     try {
       const data = sdk.Sweep && sdk.Sweep.data;
-      if (!data) return null;
-      if (typeof data === "object" && !Array.isArray(data)) return new Set(Object.keys(data));
+      if (data) {
+        const ids = collect(data);
+        if (ids.size) return ids;
+      }
     } catch (_) { /* ignore */ }
     try {
       if (sdk.Sweep && typeof sdk.Sweep.getData === "function") {
         const d = await sdk.Sweep.getData();
-        if (d && typeof d === "object") return new Set(Object.keys(d));
+        const ids = collect(d);
+        if (ids.size) return ids;
       }
     } catch (_) { /* ignore */ }
     return null;
