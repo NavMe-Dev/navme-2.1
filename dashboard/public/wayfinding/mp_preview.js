@@ -483,7 +483,7 @@ function wfDbg(level, source, message, meta) {
   async function resolveConfig(forceMatterport = false) {
     // Resolve into local values: an older request must never change the model
     // or key belonging to a newer viewer session while it awaits the network.
-    let modelId = DEFAULT_MODEL, applicationKey = "";
+    let modelId = DEFAULT_MODEL, applicationKey = window.WF_CONFIG?.matterportSdkKey || "";
 
     // window.WF.cfg (building slug, model id, access policy) is filled in asynchronously
     // by wf-boot.js once window.WF.ready resolves. Every read of window.WF.cfg below
@@ -562,7 +562,7 @@ function wfDbg(level, source, message, meta) {
       if (r && r.ok) {
         const d = await r.json();
         if (d.modelId) modelId = d.modelId;
-        if (d.applicationKey) applicationKey = d.applicationKey;
+        if (d.applicationKey && !applicationKey) applicationKey = d.applicationKey;
       }
     } catch (_) { /* ignore */ }
 

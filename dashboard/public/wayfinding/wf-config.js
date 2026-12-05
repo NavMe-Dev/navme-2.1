@@ -15,3 +15,6 @@ if (!new URLSearchParams(location.search).has("mp")) {
   if (!url.searchParams.has("b")) url.searchParams.set("b", "uncc-main-campus");
   history.replaceState(null, "", url);
 }
+
+// Client SDK key for this deployment; retained when localhost injects its API base.
+window.WF_CONFIG.matterportSdkKey = "fmr32iuwx1at7aua4tq0gk9ad";

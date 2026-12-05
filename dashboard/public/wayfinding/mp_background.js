@@ -366,55 +366,10 @@
   let resolveBackground;
   window.__mpBackgroundPromise = new Promise(resolve => { resolveBackground = resolve; });
 
-  function mountMapProviderSwitch() {
-    if (document.getElementById("mapProviderSwitch")) return;
-    const group = document.createElement("div");
-    group.id = "mapProviderSwitch";
-    group.setAttribute("role", "group");
-    group.setAttribute("aria-label", "Map provider");
-    const providerStyle = document.createElement("style");
-    providerStyle.textContent = `
-      #mapProviderSwitch { position:fixed; top:64px; right:12px; z-index:1200; display:flex; gap:4px; padding:4px; border-radius:24px; background:#fff; box-shadow:0 2px 12px #0003; }
-      #mapProviderSwitch[hidden] { display:none; }
-      #mapProviderSwitch button { border:0; border-radius:20px; padding:10px 14px; background:transparent; color:#263238; font:600 13px system-ui,sans-serif; cursor:pointer; }
-      #mapProviderSwitch button[aria-pressed="true"] { background:#1675f8; color:white; }
-      #mapProviderSwitch button:focus-visible { outline:3px solid #7db4ff; outline-offset:2px; }
-      #mapProviderSwitch [data-provider="dollhouse"] { display:none; }
-      #mapProviderSwitch.matterport [data-provider="dollhouse"] { display:block; }
-      body.hybrid-route-active #mapProviderSwitch { display:none; }
-      @media(max-width:600px) { #mapProviderSwitch { top:auto; bottom:calc(88px + env(safe-area-inset-bottom)); right:12px; } }
-    `;
-    document.head.appendChild(providerStyle);
-    for (const [provider, label] of [["dollhouse", "Dollhouse"]]) {
-      const button = document.createElement("button");
-      button.type = "button"; button.textContent = label; button.dataset.provider = provider;
-      button.addEventListener("click", () => {
-        if (provider === "dollhouse") { void window.MpPreview?.showDollhouse?.(); return; }
-        if (button.getAttribute("aria-pressed") === "true") return;
-        const url = new URL(location.href);
-        url.searchParams.set("tourProvider", provider);
-        // A fresh viewer session disconnects the previous SDK and preserves building/deep-link parameters.
-        location.assign(url.toString());
-      });
-      group.appendChild(button);
-    }
-    const sync = () => {
-      const ready = document.body.classList.contains("mp-startup-complete");
-      const requested = new URLSearchParams(location.search).get("tourProvider");
-      const provider = ready ? (document.body.classList.contains("navme-tour-bg") ? "navme" : "matterport") : (requested || "navme");
-      group.classList.toggle("matterport", provider === "matterport");
-      group.hidden = provider !== "matterport";
-      for (const button of group.querySelectorAll("button")) button.setAttribute("aria-pressed", String(button.dataset.provider === provider));
-    };
-    new MutationObserver(sync).observe(document.body, {attributes:true,attributeFilter:["class"]});
-    document.body.appendChild(group); sync();
-  }
-
   let booted = false;
   function boot() {
     if (booted) return;
     booted = true;
-    mountMapProviderSwitch();
     watchForBgLoading();
     if (!window.MpPreview || !window.MpPreview.showBackground) {
       window.WFStartup.fail(); resolveBackground(false); return;

@@ -359,8 +359,8 @@
     try {
       var cfg = (window.WF && window.WF.cfg) || {};
       modelId = cfg.matterport_model_id || cfg.model_id || "Hn36TwktGgz";
-      appKey  = cfg.mp_sdk_key || cfg.applicationKey || "762iznhy6un3iztccf6bpc48a";
-    } catch(_) { modelId = "Hn36TwktGgz"; appKey = "762iznhy6un3iztccf6bpc48a"; }
+      appKey  = window.WF_CONFIG?.matterportSdkKey || cfg.mp_sdk_key || cfg.applicationKey || "fmr32iuwx1at7aua4tq0gk9ad";
+    } catch(_) { modelId = "Hn36TwktGgz"; appKey = "fmr32iuwx1at7aua4tq0gk9ad"; }
   }
 
   function showcaseUrl() {
