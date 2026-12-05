@@ -98,12 +98,14 @@ export async function createSurfaceTravel({host,assetUrl,S,mobile,onPose,loadDep
     for(let i=0;i<points.length;i++){const a=points[i],b=points[Math.min(i+1,points.length-1)],steps=Math.max(1,Math.ceil(Math.hypot(b.x-a.x,b.y-a.y,b.z-a.z)/1));
       for(let j=0;j<=steps;j++){const u=j/steps;for(const tile of select({x:a.x+(b.x-a.x)*u,y:a.y+(b.y-a.y)*u,z:a.z+(b.z-a.z)*u}))candidates.set(tile.id,tile);}}
     const queue=[...candidates.values()];
+    const routeGpuBytes=queue.reduce((n,t)=>n+gpu(t),0);
+    if(routeGpuBytes>(mobile?48:160)*1024*1024)throw new Error("Route mesh exceeds this device's memory budget");
     if(!queue.length)throw new Error("No textured mesh coverage along this route");
     stats.prefetchBytes=queue.reduce((n,t)=>n+t.batches[0].bytes,0);
     // Decode and upload in bounded batches, retaining every route section until arrival.
     const keep=new Set(candidates.keys());
     for(const [id,record] of cache)if(!keep.has(id)){dispose(record);cache.delete(id);}
-    for(let i=0;i<queue.length;i+=6)await Promise.all(queue.slice(i,i+6).map(tile=>load(tile,stats)));
+    for(let i=0;i<queue.length;i+=(mobile?2:6))await Promise.all(queue.slice(i,i+(mobile?2:6)).map(tile=>load(tile,stats)));
     for(const record of cache.values()){record.group.visible=true;for(const mesh of record.group.children)renderer.initTexture(mesh.material.map);}
     stats.loadedTiles=[...cache.keys()];stats.routeMeshReady=true;
     stats.peakGpuBytes=[...cache.values()].reduce((n,r)=>n+r.gpuBytes,0);
@@ -128,7 +130,7 @@ export async function createSurfaceTravel({host,assetUrl,S,mobile,onPose,loadDep
   // The exported sweep z is already the calibrated Matterport camera height.
   // Adding a second eye-height offset made the projected mesh sit below the
   // panorama and caused route turns to be evaluated from the wrong viewpoint.
-  const TRAVEL_EYE_OFFSET = 0.5;
+  const TRAVEL_EYE_OFFSET = 0;
   const panoEyeZ=s=>(Number.isFinite(s.z)?s.z:0)+TRAVEL_EYE_OFFSET;
   const eyeZ=s=>(Number.isFinite(s.z)?s.z:(Number.isFinite(s.floor)?s.floor:0))+TRAVEL_EYE_OFFSET;
   async function flyRoute(ids,pose,T,stats,onStart){if(lost)throw new Error('Surface renderer context lost');
@@ -142,18 +144,19 @@ export async function createSurfaceTravel({host,assetUrl,S,mobile,onPose,loadDep
 
     // The route's intermediate vertices guide geometry travel only. Imagery belongs to instruction endpoints.
     const endpoints=[ids[0],ids.at(-1)];
-    const routePanos=[...new Set(ids)];
+    const routePanos=[...new Set(endpoints)];
     await Promise.all([prewarm(points,stats),...routePanos.map(id=>panorama(id,stats))]);
     for(const [id,p] of panoramas)if(!routePanos.includes(id)){p.atlas.dispose();p.depth.dispose();panoramas.delete(id);}
-    applyPair(ids[0],ids[1],stats);
+    applyPair(ids[0],ids.at(-1),stats);
     resize(pose.hfov);
     const flightPose={...pose};stats.headingMode='next-scan';stats.segmentHeadings=[];
     let activeSegment=-1;
     const draw=point=>{
-      if(point.segment!==activeSegment){activeSegment=point.segment;applyPair(ids[activeSegment],ids[Math.min(activeSegment+1,ids.length-1)],stats);}
+      if(point.segment!==activeSegment)activeSegment=point.segment;
       resize(pose.hfov);camera.position.set(point.x,point.y,point.z);
       const nextIndex=point.nextIndex||1,next=points[nextIndex],previous=points[nextIndex-1];
-      direction.set(next.x-point.x,next.y-point.y,next.z-point.z);
+      const ahead=at(Math.min(total,total*point.progress+.8));
+      direction.set(ahead.x-point.x,ahead.y-point.y,ahead.z-point.z);
       if(direction.lengthSq()<1e-8)direction.set(next.x-previous.x,next.y-previous.y,next.z-previous.z);
       if(direction.lengthSq()<1e-8)direction.set(Math.cos(y),-Math.sin(y),0);
       direction.normalize();
@@ -162,7 +165,7 @@ export async function createSurfaceTravel({host,assetUrl,S,mobile,onPose,loadDep
       camera.lookAt(target.copy(camera.position).add(direction));
       bgUniforms.uForward.value.copy(direction);bgUniforms.uRight.value.set(-Math.sin(yaw),-Math.cos(yaw),0);bgUniforms.uUp.value.crossVectors(bgUniforms.uRight.value,direction).normalize();
       bgUniforms.uTan.value.set(Math.tan(pose.hfov*Math.PI/360),Math.tan(pose.hfov*Math.PI/360)/camera.aspect);
-      panoUniforms.uBlend.value=point.segmentProgress||0;renderer.render(scene,camera);
+      panoUniforms.uBlend.value=point.progress||0;renderer.render(scene,camera);
       if(stats.segmentHeadings.at(-1)?.nextScan!==ids[nextIndex])stats.segmentHeadings.push({nextScan:ids[nextIndex],yaw:flightPose.yaw,pitch:flightPose.pitch});
       if(onPose)onPose(point,flightPose);
     };

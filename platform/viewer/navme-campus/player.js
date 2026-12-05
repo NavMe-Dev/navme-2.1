@@ -370,6 +370,39 @@ async function goTo1(id,opts={}){
     if(c.width<16){const r=viewer.getRenderer(),gl=r&&r.getCanvas();if(gl&&gl.width){c.width=gl.width;c.height=gl.height;}else{const dpr=window.__navmeDpr||1;c.width=Math.max(16,Math.round((c.clientWidth||innerWidth)*dpr));c.height=Math.max(16,Math.round((c.clientHeight||innerHeight)*dpr));}}
     const faces=await facesP;st.preview=drawPreview(c,faces,yaw,pitch,hf);
     setMode(MODES.INSIDE,{transition:'instant'});if(kind==='fly')kind='fade';st.kind=kind;}}
+  let done=false;
+  if(kind==='fly'&&!fromOther&&cur>=0&&T>0&&Array.isArray(opts.path)&&opts.path.length>1){
+    let path;
+    if(Array.isArray(opts.path)&&opts.path.length){
+      // The navigation service already supplied this route; the sparse scan graph
+      // must not reject it or substitute a different route between its vertices.
+      const requested=[cur,...opts.path.map(Number),id].filter((n,i,a)=>i===0||n!==a[i-1]);
+      if(requested.every(n=>Number.isInteger(n)&&S[n])){path=requested;st.pathSource='navigation';}
+      else{path=null;st.pathError='Invalid scan in navigation route';}
+    }
+    if(path&&path.length>1){let releaseSurface;try{
+      const surface=await ensureSurfaceTravel();
+      const a=S[path[0]],b=S[path[1]],flightYaw=Math.atan2(-(b.y-a.y),b.x-a.x)*180/Math.PI;
+      const scanEye=s=>(Number.isFinite(s.z)?s.z:(Number.isFinite(s.floor)?s.floor:0));
+      const flightPitch=Math.atan2(scanEye(b)-scanEye(a),Math.hypot(b.x-a.x,b.y-a.y))*180/Math.PI;
+      const endA=S[path.at(-2)],endB=S[path.at(-1)];
+      const endYaw=Math.atan2(-(endB.y-endA.y),endB.x-endA.x)*180/Math.PI;
+      const endPitch=Math.atan2(scanEye(endB)-scanEye(endA),Math.hypot(endB.x-endA.x,endB.y-endA.y))*180/Math.PI;
+      // Turn in the panorama while stationary, then translate through the panorama-projected surfaces.
+      await API.Camera.rotateTo(panoYaw(flightYaw,prev),flightPitch,{speed:450});
+      st.mode='textured-flight';st.travelWorldYaw=flightYaw;
+      const localYaw=panoYaw(endYaw,id);let destinationReady;
+      releaseSurface=await surface.flyRoute(path,{yaw:flightYaw,pitch:flightPitch,hfov:h0},T,st,()=>{
+        // Prepare the destination behind the opaque mesh while the flight is moving.
+        destinationReady=new Promise(res=>{moving={id,res};setTimeout(()=>{if(moving&&moving.id===id){moving=null;res(id);}},15000);viewer.loadScene('s'+id,endPitch,localYaw,h0);})
+          .then(()=>waitDrawn(0,10000)).then(()=>raf2());
+      });
+      const arrivalWait=performance.now();await destinationReady;st.arrivalWaitMs=Math.round(performance.now()-arrivalWait);done=true;st.surfaceFlight=true;
+    }catch(error){st.pathError=String(error.message||error);}
+    finally{if(releaseSurface)releaseSurface();}}
+  }
+
+  if(!done){
   // Keep the old panorama visible until the destination has actually rendered.
   const c=xfCanvas();let snap=fromOther?!!st.preview:false;
   if(!fromOther){await waitDrawn(0,350);snap=snapshot();}
@@ -381,7 +414,8 @@ async function goTo1(id,opts={}){
     await flyPanoramaTransition(c,viewer.getRenderer()?.getCanvas(),targetScreen,T,token,kind==='fly'&&!fromOther);
     st.mode=kind==='fly'?'panorama-fly':'panorama-fade';
   }
-  if(token===xfToken&&holdAngle&&(rot.x!=null||rot.y!=null)){
+  }
+  if(token===xfToken&&!st.surfaceFlight&&holdAngle&&(rot.x!=null||rot.y!=null)){
     await API.Camera.rotateTo(arrivalYaw,arrivalPitch,{speed:650});st.arrivalTurn=true;
   }
   if(token===xfToken)$('#tags').style.visibility='';
@@ -652,6 +686,13 @@ async function enterWalkthroughFromDollhouse(id,info={}){id=+id;if(!(id>=0&&id<S
     const snap=snapshotDh();
     return await goTo(id,{transition:'fade',rotation:rot,fromDollhouse:true,dhSnap:snap,transitionTime:info.fadeMs!=null?+info.fadeMs:500});}
   finally{dhEntering=false;}}
+let surfaceTravelLoading=null,surfacePose=null;
+function ensureSurfaceTravel(){
+  if(!surfaceTravelLoading)surfaceTravelLoading=import('./surface-travel.js?v=20261204routeflight18')
+    .then(mod=>mod.createSurfaceTravel({host:$('#inside'),assetUrl:A,S,loadDepth,mobile:IS_MOBILE,onPose:(point,view)=>{surfacePose=point?{sweep:cur,mode,position:point,rotation:{x:view.pitch,y:panoYaw(view.yaw,cur)},worldRotation:{x:view.pitch,y:view.yaw},hfov:view.hfov}:null;lastPose='';if(!point){const s=S[cur],pose={sweep:cur,mode,position:{x:s.x,y:s.y,z:s.z},rotation:{x:viewer.getPitch(),y:viewer.getYaw()},worldRotation:{x:viewer.getPitch(),y:worldYaw(viewer.getYaw(),cur)},hfov:viewer.getHfov()};OB['camera.pose'].set(pose);emit('camera.move',pose);}}}))
+    .catch(error=>{surfaceTravelLoading=null;throw error;});
+  return surfaceTravelLoading;
+}
 function ensureDollhouse(){if(dh)return Promise.resolve(dh);if(dhLoading)return dhLoading;
   const dhFile=/^dh[2345]$/.test(Q.get('dh')||'')?Q.get('dh'):undefined;
   dhLoading=import('./dollhouse.js?v=20261205cloudflight8').then(mod=>mod.createDollhouse($('#dh'),{assetUrl:A,M,S,ROOMS,PLAN,dhFile,mobile:IS_MOBILE,touch:IS_TOUCH,onSweep:(id,info)=>enterWalkthroughFromDollhouse(id,Object.assign({source:'click'},info||{})),
@@ -809,6 +850,7 @@ window.addEventListener('message',async e=>{const m=e.data;if(!m||m.__navme!==1|
 /* ---------- main loop ---------- */
 let lastPose='';
 function loop(){requestAnimationFrame(loop);if(!viewer||cur<0)return;
+  if(surfacePose){OB['camera.pose'].set(surfacePose);emit('camera.move',surfacePose);return;}
   const key=viewer.getYaw().toFixed(2)+':'+viewer.getPitch().toFixed(2)+':'+viewer.getHfov().toFixed(1)+':'+cur+':'+mode;
   if(key!==lastPose){lastPose=key;const s=S[cur];const pose={sweep:cur,mode,position:{x:s.x,y:s.y,z:s.z},rotation:{x:+viewer.getPitch().toFixed(2),y:+viewer.getYaw().toFixed(2)},worldRotation:{x:+viewer.getPitch().toFixed(2),y:+worldYaw(viewer.getYaw(),cur).toFixed(2)},hfov:+viewer.getHfov().toFixed(1)};
     OB['camera.pose'].set(pose);emit('camera.move',pose);dirty=true;wedgeUpdate(mini,2.2);if(mode===MODES.FLOORPLAN)wedgeUpdate(fpv,2.5);

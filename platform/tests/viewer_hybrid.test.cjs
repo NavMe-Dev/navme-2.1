@@ -3,14 +3,14 @@ const assert=require('node:assert/strict');
 const vm=require('node:vm');
 const fs=require('node:fs');
 const source=fs.readFileSync(require('node:path').join(__dirname,'../viewer/mp_preview.js'),'utf8');
-function setup({fail=false, pending=false, ios=false}={}) {
+function setup({fail=false, pending=false, ios=false, provider="hybrid"}={}) {
   const elements=[], timers=new Map(), classes=new Set(['navme-tour-bg']); let timer=0,connects=0,disconnected=0,resolveReady;
   const ready=pending?new Promise(r=>resolveReady=r):Promise.resolve(!fail);
   function node(){const n={style:{},attributes:{},listeners:{},setAttribute(k,v){this.attributes[k]=v},removeAttribute(k){delete this.attributes[k]},addEventListener(k,cb){this.listeners[k]=cb},remove(){elements.splice(elements.indexOf(this),1)},appendChild(child){child.parentElement=this;elements.push(child);queueMicrotask(()=>child.listeners.load?.())}};return n;}
   const body=node();body.classList={add(...c){c.forEach(x=>classes.add(x))},remove(...c){c.forEach(x=>classes.delete(x))}};
   const frame=node();frame.id='mpFrame';body.appendChild(frame);
   const native={disconnect(){disconnected++}},navme={name:'navme'};
-  const ctx={URL,console:{warn(){}},document:{body,createElement:node},window:{MP_SDK:{connect:async()=>{connects++;return native}}},
+  const ctx={URL,URLSearchParams,location:{search:"?tourProvider="+provider},console:{warn(){}},document:{body,createElement:node},window:{MP_SDK:{connect:async()=>{connects++;return native}}},
     isIOSClient:()=>ios,viewerIdentity:()=> 'building',navmeTourUrl:'https://navme-maps.onrender.com/maps/uncc-main-campus/',mpSdk:navme,focusGen:0,
     $:id=>elements.find(x=>x.id===id),cancelWalkTo(){},cancelPlayback(){},toast(){},resolveConfig:async()=>({applicationKey:'public-key',modelId:'resolved-model'}),
     showcaseUrl:(_,s)=>'https://my.matterport.com/show/?m=model'+(s?'&ss='+s:''),loadSdkScript:async()=>{},waitPlaying:()=>ready,
@@ -65,4 +65,11 @@ test('iOS route requests reuse NavMe without prewarming or creating Matterport f
   }
   assert.equal(x.counts().connects,0);assert.equal(x.elements.length,count);
   assert.equal(x.frame.hidden,undefined);assert.equal(x.ctx.mpSdk,x.navme);
+});
+
+test('default desktop route preview stays in NavMe without starting Matterport',async()=>{
+  const x=setup({provider:'navme'});
+  assert.equal(await x.ctx.warmMatterport('scan'),null);
+  assert.equal((await x.ctx.enterMatterportRoute()).sdk,x.navme);
+  assert.equal(x.counts().connects,0);assert.equal(x.elements.length,1);
 });

@@ -1746,6 +1746,7 @@ function wfDbg(level, source, message, meta) {
     return duration;
   }
   function scheduledDwellMs(i) {
+    if (navmeTourUrl) return 0;
     return Math.round((i < 2 ? 400 : 220) * Math.max(0.5,Math.min(1.6,tourPaceScale)));
   }
   function remainingPlaybackSchedule(from) {
@@ -3237,9 +3238,12 @@ function wfDbg(level, source, message, meta) {
     // Release the spare WebGL context after inactivity, especially on phones.
     h.expiry = setTimeout(() => { if (hybrid === h && !h.active) disposeHybrid(); }, 60000);
   }
+  function usesNavmeRoutes() {
+    return !!navmeTourUrl && (isIOSClient() || new URLSearchParams(location.search).get("tourProvider") !== "hybrid");
+  }
   async function warmMatterport(startSweep) {
     // iOS keeps one renderer: browsing, Preview and Walkthrough all use NavMe.
-    if (isIOSClient()) return null;
+    if (usesNavmeRoutes()) return null;
     if (!navmeTourUrl && !hybrid?.active) return null;
     const identity = viewerIdentity();
     if (hybrid && hybrid.identity !== identity) disposeHybrid();
@@ -3289,7 +3293,7 @@ function wfDbg(level, source, message, meta) {
     return h.promise;
   }
   async function enterMatterportRoute() {
-    if (isIOSClient() && navmeTourUrl) return getLiveConnection(true);
+    if (usesNavmeRoutes()) return getLiveConnection(true);
     if (hybrid?.returning) await hybrid.returning;
     if (hybrid?.active) return getLiveConnection(true);
     if (!navmeTourUrl) return getLiveConnection(true);
