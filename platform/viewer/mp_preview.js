@@ -3212,6 +3212,17 @@ function wfDbg(level, source, message, meta) {
 
   // Hybrid lifecycle: NavMe owns browsing; a single deferred Showcase owns routes.
   let hybrid = null, hybridRequest = 0;
+  let hybridLoadingVisible = false;
+  function showHybridLoading(show) {
+    hybridLoadingVisible = show;
+    const frame = hybrid?.frame;
+    if (!frame || hybrid.active) return;
+    frame.style.opacity = show ? "1" : "0";
+    frame.style.pointerEvents = show ? "auto" : "none";
+    frame.style.zIndex = show ? "2" : "1";
+    if (show) { frame.removeAttribute("aria-hidden"); frame.removeAttribute("tabindex"); }
+    else { frame.setAttribute("aria-hidden", "true"); frame.tabIndex = -1; }
+  }
   function disposeHybrid() {
     const h = hybrid; hybrid = null;
     if (!h) return;
@@ -3241,13 +3252,15 @@ function wfDbg(level, source, message, meta) {
       // Sized but invisible: some browsers suspend a display:none Showcase.
       frame.style.cssText = "position:absolute;width:100%;height:100%;inset:0;opacity:0;pointer-events:none;border:0;";
       const url = new URL(showcaseUrl(config.applicationKey, startSweep, {nativeStartup:false}));
+      url.searchParams.set("m", config.modelId);
       url.searchParams.set("dh", "0");
       const loaded = new Promise((resolve, reject) => {
-        const timer = setTimeout(() => reject(new Error("Walkthrough load timed out")), 45000);
+        const timer = setTimeout(() => reject(new Error("Walkthrough load timed out")), 90000);
         frame.addEventListener("load", () => { clearTimeout(timer); resolve(); }, {once:true});
         frame.addEventListener("error", () => { clearTimeout(timer); reject(new Error("Walkthrough failed to load")); }, {once:true});
       });
       frame.src = url.toString(); $("mpFrame").parentElement.appendChild(frame);
+      showHybridLoading(hybridLoadingVisible);
       await Promise.all([loaded, loadSdkScript()]);
       if (hybrid !== h) return null;
       const sdk = await window.MP_SDK.connect(frame, config.applicationKey, "");
@@ -3259,7 +3272,7 @@ function wfDbg(level, source, message, meta) {
       return h;
     })();
     h.promise = Promise.race([prepare, new Promise((_, reject) => {
-      h.deadline = setTimeout(() => reject(new Error("Walkthrough preparation timed out")), 45000);
+      h.deadline = setTimeout(() => reject(new Error("Walkthrough preparation timed out")), 120000);
     })]).finally(() => clearTimeout(h.deadline)).catch(error => {
       if (hybrid === h) disposeHybrid();
       console.warn("[Hybrid] preparation failed", error.message);
@@ -3274,11 +3287,15 @@ function wfDbg(level, source, message, meta) {
     const button = document.createElement("button");
     button.type = "button"; button.textContent = "Preparing walkthrough… Cancel";
     button.style.cssText = "position:fixed;bottom:24px;left:50%;transform:translateX(-50%);z-index:9999;padding:12px 20px;border-radius:20px;border:0;background:white;color:#123;";
-    button.onclick = () => { hybridRequest++; button.remove(); };
+    button.onclick = () => { hybridRequest++; showHybridLoading(false); button.remove(); };
     document.body.appendChild(button);
+    // Let visitors interact with Showcase's launch or verification screen.
+    // An invisible frame cannot complete a browser-required interaction.
+    showHybridLoading(true);
     const h = await warmMatterport(); button.remove();
     if (request !== hybridRequest) return null;
     if (!h || hybrid !== h || h.identity !== viewerIdentity()) {
+      showHybridLoading(false);
       toast("Walkthrough could not load. Your NavMe map is still available. Please try again."); return null;
     }
     clearTimeout(h.expiry);
@@ -3294,6 +3311,7 @@ function wfDbg(level, source, message, meta) {
   }
   function returnToNavme() {
     hybridRequest++;
+    showHybridLoading(false);
     const h = hybrid;
     if (!h?.active) return;
     focusGen++; cancelWalkTo(); cancelPlayback();

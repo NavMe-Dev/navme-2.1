@@ -375,6 +375,7 @@
     const providerStyle = document.createElement("style");
     providerStyle.textContent = `
       #mapProviderSwitch { position:fixed; top:64px; right:12px; z-index:1200; display:flex; gap:4px; padding:4px; border-radius:24px; background:#fff; box-shadow:0 2px 12px #0003; }
+      #mapProviderSwitch[hidden] { display:none; }
       #mapProviderSwitch button { border:0; border-radius:20px; padding:10px 14px; background:transparent; color:#263238; font:600 13px system-ui,sans-serif; cursor:pointer; }
       #mapProviderSwitch button[aria-pressed="true"] { background:#1675f8; color:white; }
       #mapProviderSwitch button:focus-visible { outline:3px solid #7db4ff; outline-offset:2px; }
@@ -384,7 +385,7 @@
       @media(max-width:600px) { #mapProviderSwitch { top:auto; bottom:calc(88px + env(safe-area-inset-bottom)); right:12px; } }
     `;
     document.head.appendChild(providerStyle);
-    for (const [provider, label] of [["navme", "NavMe Map"], ["matterport", "Matterport Map"], ["dollhouse", "Dollhouse"]]) {
+    for (const [provider, label] of [["dollhouse", "Dollhouse"]]) {
       const button = document.createElement("button");
       button.type = "button"; button.textContent = label; button.dataset.provider = provider;
       button.addEventListener("click", () => {
@@ -402,6 +403,7 @@
       const requested = new URLSearchParams(location.search).get("tourProvider");
       const provider = ready ? (document.body.classList.contains("navme-tour-bg") ? "navme" : "matterport") : (requested || "navme");
       group.classList.toggle("matterport", provider === "matterport");
+      group.hidden = provider !== "matterport";
       for (const button of group.querySelectorAll("button")) button.setAttribute("aria-pressed", String(button.dataset.provider === provider));
     };
     new MutationObserver(sync).observe(document.body, {attributes:true,attributeFilter:["class"]});
