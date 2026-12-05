@@ -74,6 +74,14 @@ function wfDbg(level, source, message, meta) {
     }
   }
 
+  function isCoarseClient() {
+    try {
+      return isIOSClient() || /Android|Mobi|Tablet/i.test(navigator.userAgent || "")
+        || (navigator.maxTouchPoints || 0) > 0
+        || !!(window.matchMedia && matchMedia("(pointer:coarse)").matches);
+    } catch (_) { return false; }
+  }
+
   function $(id) { return document.getElementById(id); }
 
   function toast(msg) {
@@ -2314,6 +2322,12 @@ function wfDbg(level, source, message, meta) {
     return isCurrent();
   }
 
+  async function showDollhouse() {
+    const sdk = mpSdk || getLiveConnection()?.sdk;
+    if (!sdk) return false;
+    return ensureDollhouse(sdk, () => sdk === mpSdk || sdk === getLiveConnection()?.sdk);
+  }
+
   /**
    * Re-centre the Dollhouse camera on the whole building's bounding-box centre instead
    * of leaving Showcase's own default framing, which here lands off-centre (the model
@@ -3464,7 +3478,9 @@ function wfDbg(level, source, message, meta) {
     if (!current()) return false;
     // iOS WebKit is much more sensitive to the Quickstart + dollhouse burst.
     // Let Showcase use its native, incremental startup there instead.
-    const nativeStartup = isIOSClient();
+    // Avoid Matterport quickstart's full startup burst on phones. Native,
+    // incremental startup still keeps the initial Dollhouse available via dh=1.
+    const nativeStartup = isCoarseClient();
     const url = navmeTourUrl ? (() => {
       const embed = new URL(navmeTourUrl);
       embed.searchParams.set("ui", "0");
@@ -4158,7 +4174,7 @@ function wfDbg(level, source, message, meta) {
   window.MpPreview = {
     open, close, showBackground, recoverBackground, focusAt, focusPoi, restoreScanPoint, setFloor, zoomBy, resetView, toggleHomeView, currentScanPoint, setRouteMarkers, clearRouteMarkers,
     prepareWalk, nearestIndexForPoint, walkToIndex, cancelWalkTo, moveTo,
-    currentSweepIndex, totalSweepStops, sweepPointAt, pickOnMap, getLiveConnection,
+    currentSweepIndex, totalSweepStops, sweepPointAt, pickOnMap, getLiveConnection, showDollhouse,
     thumbnailSweepNodes, pauseForPlanNavigation, getStepImageContext, captureStepImage
   };
 })();

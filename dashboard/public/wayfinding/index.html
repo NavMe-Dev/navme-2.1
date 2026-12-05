@@ -1,0 +1,384 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#1a73e8">
+<base href="/">
+<!-- iOS Safari does not support Element.requestFullscreen() for ordinary pages (WebKit
+     restricts it to <video>) — there is no JS-only fix for that. These tags make "Add to
+     Home Screen" launch with zero browser chrome (status bar only), which is the only way
+     to get a true full-screen experience on iPhone. Android Chrome gets real fullscreen
+     from mp_background.js's requestFullscreen() call instead; these tags are harmless
+     no-ops there. -->
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<title>NavMe</title>
+<link rel="icon" type="image/png" href="img/favicon.png">
+<link rel="apple-touch-icon" href="img/apple-touch-icon.png">
+
+<link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="preconnect" href="https://my.matterport.com">
+<script>
+window.WF_ROUTE_ALIASES={"/gcu-omr":{b:"gcu",mp:"1"},"/unc-charlotte":{b:"uncc-main-campus",mp:"1"}};
+window.WFQuery=function(){var q=new URLSearchParams(location.search),p=location.pathname.replace(/\/$/,"")||"/",a=window.WF_ROUTE_ALIASES[p];if(a)Object.keys(a).forEach(function(k){if(!q.has(k))q.set(k,a[k]);});return q;};
+</script>
+<script src="viewer_lifecycle.js?v=20261116lifecycle1"></script>
+<script src="wf-config.js"></script>
+<script src="wf-boot.js?v=20261203navfix1"></script>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Roboto:wght@400;500;700&display=swap">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Material+Symbols+Rounded:opsz,wght,FILL,GRAD@20..48,400,0..1,0&display=block">
+<script>if(WFQuery().get("mp")!=="1")document.write('<link rel="stylesheet" href="https://js.arcgis.com/4.34/esri/themes/light/main.css">');</script>
+<link rel="stylesheet" href="dev.css">
+<link rel="stylesheet" href="ui.css?v=20261116credittext1">
+<!-- open-source libs loaded BEFORE the ArcGIS AMD loader so their UMD wrappers attach to window -->
+<script>if(WFQuery().get("mp")!=="1")document.write('<script src="vendor/ngraph.graph.min.js"><\/script><script src="vendor/ngraph.path.min.js"><\/script><script src="vendor/turf.min.js"><\/script>');</script>
+<script src="vendor/fuse.min.js"></script>
+<!-- Keep the established eager Recast runtime in the regular map viewer. Only mp=1
+     defers it, preventing its WASM/binary import from competing with Matterport startup. -->
+<script>if(WFQuery().get("mp")!=="1")document.write('<script src="vendor/recast-navigation.js"><\/script>');</script>
+<script src="wf_navmesh_route.js?v=20261121iosmemory1"></script>
+<script src="wf_navmesh_bridge.js?v=20261026lazy1"></script>
+<script>if(WFQuery().get("mp")!=="1")document.write('<script src="navmesh_route.js?v=20260930access2"><\/script><script src="routing.js?v=20261116feet1"><\/script>');</script>
+<script src="tour_modes_config.js?v=20260930access2"></script>
+<script src="access_config.js?v=20260930access2"></script>
+<script src="bundle_preview.js?v=20260930access2"></script>
+<script>if(WFQuery().get("mp")!=="1")document.write('<script src="https://js.arcgis.com/4.34/"><\/script>');</script>
+</head>
+<body class="booting">
+<div id="viewDiv" role="application" aria-label="Map" data-i18n-aria-label="viewer.map"></div>
+
+<div id="ui" class="ui">
+  <header id="top" class="top">
+    <div id="searchBox" class="searchbox" role="search" data-ux="buildings">
+      <button id="btnMenu" class="ib" aria-label="Open menu" data-i18n-aria-label="viewer.menu"><span class="ms">menu</span></button>
+      <button type="button" id="btnBrand" class="brand-mark" aria-label="NavMe"><img src="img/navme-logo.png" alt="" width="32" height="32"></button>
+      <button type="button" id="bldgChip" class="bldg-chip" aria-haspopup="listbox" aria-expanded="false" hidden>
+        <span class="ms fill chip-ic" aria-hidden="true">apartment</span>
+        <span class="chip-txt"><span class="chip-name" id="bldgChipName">Building</span><span class="chip-sub" id="bldgChipSub"></span></span>
+        <span class="ms chip-chev" aria-hidden="true">expand_more</span>
+      </button>
+      <input id="q" type="search" placeholder="Search places or venues" data-i18n-placeholder="viewer.searchPlacesOrVenues" aria-label="Search places or venues" data-i18n-aria-label="viewer.searchPlacesOrVenues"
+             role="combobox" aria-autocomplete="list" aria-expanded="false" aria-controls="acList" autocomplete="off" spellcheck="false">
+      <button id="btnClearQ" class="ib" aria-label="Clear search" data-i18n-aria-label="viewer.clearSearch" hidden><span class="ms">close</span></button>
+      <span class="sep" aria-hidden="true"></span>
+      <button id="btnDirQuick" class="ib blue" aria-label="Directions" data-i18n-aria-label="viewer.directions" hidden><span class="ms fill">directions</span></button>
+    </div>
+    <div id="dirBox" class="dirbox" hidden>
+      <div class="dirrow">
+        <button id="btnDirBack" class="ib" aria-label="Close directions" data-i18n-aria-label="viewer.closeDirections"><span class="ms">arrow_back</span></button>
+        <div class="dirfields">
+          <label class="dfield from-field"><span class="ms dot-o" aria-hidden="true">trip_origin</span>
+            <input id="fromQ" placeholder="Choose starting point" data-i18n-placeholder="viewer.startPoint" aria-label="Starting point" data-i18n-aria-label="viewer.startPointAria" role="combobox" aria-autocomplete="list" aria-controls="acList" autocomplete="off">
+          </label>
+          <div id="fromMeta" class="from-meta" hidden>
+            <span id="fromAcc" class="acc-chip"></span>
+            <button type="button" id="fromNotRight" class="linkish" data-i18n="viewer.notRight">Not right?</button>
+          </div>
+          <label class="dfield"><span class="ms pin-d fill" aria-hidden="true">location_on</span>
+            <input id="toQ" placeholder="Choose destination" data-i18n-placeholder="viewer.destination" aria-label="Destination" data-i18n-aria-label="viewer.destinationAria" role="combobox" aria-autocomplete="list" aria-controls="acList" autocomplete="off"></label>
+        </div>
+        <div class="dir-side-btns">
+          <button id="btnSwap" class="ib" aria-label="Swap start and destination" data-i18n-aria-label="viewer.swap"><span class="ms">swap_vert</span></button>
+          <button id="btnDirX" class="ib" aria-label="Close directions" data-i18n-aria-label="viewer.closeDirections"><span class="ms">close</span></button>
+        </div>
+      </div>
+      <div class="modes" role="radiogroup" aria-label="Travel mode" data-i18n-aria-label="viewer.travelMode">
+        <button class="mode on" data-mode="walk" role="radio" aria-checked="true"><span class="ms">directions_walk</span><span data-i18n="viewer.walking">Walking</span></button>
+      </div>
+    </div>
+    <ul id="acList" class="ac" role="listbox" aria-label="Suggestions" data-i18n-aria-label="viewer.suggestions" hidden></ul>
+    <button type="button" id="acClose" class="ac-close ib" aria-label="Close suggestions" data-i18n-aria-label="common.close" hidden><span class="ms">close</span></button>
+    <div id="chipsWrap" class="chips-wrap">
+      <div id="chips" class="chips" role="toolbar" aria-label="Filter places by category" data-i18n-aria-label="viewer.filterByCategory"></div>
+    </div>
+    <div id="weatherRow" class="weather-row" hidden><div id="weatherBadge" class="weather-badge" role="status" aria-live="polite"><span class="ms" data-weather-icon aria-hidden="true"></span><span data-weather-temperature></span></div></div>
+  </header>
+
+  <section id="sheet" class="sheet" aria-label="Details" data-i18n-aria-label="viewer.details" data-state="peek">
+    <div id="sheetHandle" class="handle" role="button" tabindex="0" aria-label="Expand or collapse panel" data-i18n-aria-label="viewer.expandCollapse"><span></span></div>
+    <button type="button" id="sheetClose" class="sheet-close" aria-label="Close" data-i18n-aria-label="common.close"><span class="ms">close</span></button>
+    <div id="sheetBody" class="sheetbody"></div>
+  </section>
+
+  <div id="navBanner" class="navbanner" hidden role="status" aria-live="assertive">
+    <span id="navIcon" class="ms big" aria-hidden="true">straight</span>
+    <div class="navtxt"><div id="navDist" class="navdist"></div><div id="navText" class="navtext"></div></div>
+    <img id="navThumb" class="navthumb" alt="" hidden>
+  </div>
+  <div id="navBar" class="navbar" hidden>
+    <div class="eta"><div id="navEta" class="etabig"></div><div id="navRem" class="etasub"></div></div>
+    <button id="navPrev" class="ib round" aria-label="Previous step" data-i18n-aria-label="viewer.prevStep"><span class="ms">chevron_left</span></button>
+    <button id="navNext" class="ib round blue-bg" aria-label="Next step" data-i18n-aria-label="viewer.nextStep"><span class="ms">chevron_right</span></button>
+    <button id="navExit" class="pill red" aria-label="Exit navigation" data-i18n-aria-label="viewer.exit" data-i18n="viewer.exit">Exit</button>
+  </div>
+
+  <div id="ctrlsTop" class="ctrls ctop">
+    <button id="btnLayers" class="fab" aria-label="Map layers" data-i18n-aria-label="viewer.mapLayers" aria-haspopup="dialog"><span class="ms">layers</span></button>
+    <button id="btn3D" class="fab txt" aria-label="Switch to 3D view" data-i18n-aria-label="viewer.switch3d">3D</button>
+    <button id="btnLabels" class="fab" aria-pressed="false" aria-label="Show place labels" data-i18n-aria-label="viewer.toggleLabels" title="Labels"><span class="ms">label</span></button>
+  </div>
+  <div id="ctrls" class="ctrls cbot">
+    <div id="floorPicker" class="floorpicker" hidden>
+      <button type="button" id="floorToggle" class="fab floor-stack" aria-haspopup="true" aria-expanded="false" aria-label="Floors" data-i18n-aria-label="viewer.floor" title="Floors">
+        <span class="ms">layers</span><span id="floorToggleLabel" class="floor-stack-label"></span>
+      </button>
+      <div id="floorList" class="fp-list" role="radiogroup" aria-label="Floor" data-i18n-aria-label="viewer.floor"></div>
+    </div>
+    <button id="btnAmenities" class="fab" aria-label="Amenities" title="Amenities"><span class="ms">signpost</span></button>
+    <button id="btnMe" class="fab me" aria-label="Your location" data-i18n-aria-label="viewer.yourLocation"><span class="ms">my_location</span></button>
+    <div class="fabgroup zoomg">
+      <button id="btnZoomIn" class="fab flat" aria-label="Zoom in" data-i18n-aria-label="viewer.zoomIn"><span class="ms">add</span></button>
+      <button id="btnZoomOut" class="fab flat" aria-label="Zoom out" data-i18n-aria-label="viewer.zoomOut"><span class="ms">remove</span></button>
+    </div>
+  </div>
+
+  <div class="viewer-credit">
+    <span class="viewer-credit-copy"><span>Powered by</span><strong>MetaDigi Labs Inc.</strong></span>
+  </div>
+
+  <div id="layersPop" class="pop" role="dialog" aria-label="Map type and details" data-i18n-aria-label="viewer.mapType" hidden>
+    <div class="pophead"><span data-i18n="viewer.mapType">Map type</span><button id="btnLayersClose" class="ib sm" aria-label="Close" data-i18n-aria-label="common.close"><span class="ms">close</span></button></div>
+    <div class="styles">
+      <button class="sty" data-style="map"><img src="img/style_map.jpg" alt=""><span data-i18n="viewer.map">Map</span></button>
+      <button class="sty" data-style="satellite"><img src="img/style_satellite.jpg" alt=""><span data-i18n="viewer.satellite">Satellite</span></button>
+      <button class="sty" data-style="light"><img src="img/style_light.jpg" alt=""><span data-i18n="viewer.light">Light</span></button>
+      <button class="sty" data-style="dark"><img src="img/style_dark.jpg" alt=""><span data-i18n="viewer.dark">Dark</span></button>
+    </div>
+    <div class="pophead sm" data-i18n="viewer.mapDetails">Map details</div>
+    <label class="tog" hidden><span class="ms">image</span><span data-i18n="viewer.photoFloorPlan">Photo floor plan</span><input type="checkbox" id="togPhoto"><i></i></label>
+    <label class="tog"><span class="ms">hub</span><span data-i18n="viewer.debugGraph">Debug: sweep graph</span><input type="checkbox" id="togGraph"><i></i></label>
+    <div class="pophead sm" data-i18n="viewer.map3dLayers">3D layers</div>
+    <label class="tog"><span class="ms">domain</span><span data-i18n="viewer.hideShell">Hide 3D structure (glass building)</span><input type="checkbox" id="togHideShell"><i></i></label>
+    <label class="tog"><span class="ms">location_city</span><span data-i18n="viewer.hideOsmBlocks">Hide 3D map buildings (grey blocks)</span><input type="checkbox" id="togHideOsmBlocks"><i></i></label>
+    <label class="tog"><span class="ms">view_in_ar</span><span data-i18n="viewer.hideMesh">Hide mesh (Matterpak)</span><input type="checkbox" id="togHideMesh"><i></i></label>
+    <label class="tog"><span class="ms">photo_camera</span><span data-i18n="viewer.realMesh">Real mesh (Matterpak photos)</span><input type="checkbox" id="togRealMesh"><i></i></label>
+    <label class="tog"><span class="ms">apartment</span><span data-i18n="viewer.solidBuildings">3D buildings (solid)</span><input type="checkbox" id="togSolidBuildings"><i></i></label>
+    <div class="meshEdgeRow">
+      <div class="pophead sm" data-i18n="viewer.meshBorderColor">Mesh border colour</div>
+      <div class="swatches" id="meshEdgeSwatches" role="group" aria-label="Mesh border colour">
+        <button type="button" class="swatch live" id="meshEdgeLive" data-rgb="110,110,120" disabled
+          style="background:linear-gradient(135deg,#9aa,#889,#a98)" aria-label="Live colour (from scan)"
+          data-i18n-aria-label="viewer.meshBorderLive" aria-pressed="false" title="Loading scan colour…"></button>
+        <button type="button" class="swatch on" data-rgb="110,110,120" style="background:rgb(110,110,120)" aria-label="Grey" aria-pressed="true"></button>
+        <button type="button" class="swatch" data-rgb="25,116,210" style="background:rgb(25,116,210)" aria-label="Navy blue" aria-pressed="false"></button>
+        <button type="button" class="swatch" data-rgb="249,171,0" style="background:rgb(249,171,0)" aria-label="Amber" aria-pressed="false"></button>
+        <button type="button" class="swatch" data-rgb="0,191,165" style="background:rgb(0,191,165)" aria-label="Teal" aria-pressed="false"></button>
+        <button type="button" class="swatch" data-rgb="255,255,255" style="background:rgb(255,255,255)" aria-label="White" aria-pressed="false"></button>
+        <input type="color" id="meshEdgeCustom" class="swatch-custom" value="#6e6e78" aria-label="Custom border colour" data-i18n-aria-label="viewer.meshBorderCustom">
+      </div>
+      <div class="ctrl-label sm"><span data-i18n="viewer.meshBorderIntensity">Border intensity</span><span id="meshEdgeIntensityVal">80%</span></div>
+      <input type="range" id="meshEdgeIntensity" min="0" max="100" value="80" aria-label="Mesh border intensity" data-i18n-aria-label="viewer.meshBorderIntensity">
+    </div>
+  </div>
+
+  <nav id="drawer" class="drawer" aria-label="Menu" hidden>
+    <button type="button" class="drawhead" aria-labelledby="drawerVenueName" aria-describedby="drawerVenueSubtitle"><img src="img/navme-logo.png" alt="NavMe" width="40" height="40" style="border-radius:50%;object-fit:cover"><span class="drawhead-text"><b id="drawerVenueName" data-bname aria-live="polite">Venue information</b><span id="drawerVenueSubtitle" class="muted" data-i18n="viewer.sidebarSubtitle">NavMe Indoor Navigation</span></span></button>
+    <button type="button" class="ib drawer-close" id="drawerClose" aria-label="Close menu"><span class="ms">close</span></button>
+    <h2 class="drawer-section" data-i18n="viewer.sidebarExplore">Explore</h2>
+    <button class="ditem" data-act="building"><span class="ms">apartment</span><span data-i18n="viewer.campusInformation">Campus information</span></button>
+    <button class="ditem" data-act="search"><span class="ms">search</span><span data-i18n="viewer.findPlace">Find a place</span></button>
+    <button class="ditem" data-act="directions"><span class="ms">directions</span><span data-i18n="viewer.getDirections">Get directions</span></button>
+    <button class="ditem" data-act="recent"><span class="ms">history</span><span data-i18n="viewer.recentSearches">Recent searches</span></button>
+    <button class="ditem" data-act="saved"><span class="ms">bookmark</span><span>Saved places</span></button>
+    <h2 class="drawer-section" data-i18n="viewer.sidebarAppearance">Accessibility &amp; appearance</h2>
+    <label class="ditem tog"><span class="ms">text_increase</span><span data-i18n="viewer.largeText">Large text</span><input type="checkbox" id="togLarge"><i></i></label>
+    <label class="ditem appearance-row"><span class="ms">contrast</span><span data-i18n="viewer.appearance">Appearance</span><select id="appearanceSelect" aria-label="Appearance"><option value="light" data-i18n="viewer.lightAppearance">Light</option><option value="dark" data-i18n="viewer.darkAppearance">Dark</option></select></label>
+    <input type="checkbox" id="togHC" hidden aria-hidden="true" tabindex="-1">
+    <button class="ditem lang-row" id="langSwitcher" data-act="language"><span class="ms">translate</span><span data-i18n="common.language">Language</span><span class="ditem-sub" id="langCurrentLabel"></span></button>
+    <h2 class="drawer-section" data-i18n="viewer.sidebarSupport">Share &amp; support</h2>
+    <button class="ditem" data-act="share"><span class="ms">share</span><span data-i18n="viewer.shareView">Share this view</span></button>
+    <button class="ditem" data-act="help"><span class="ms">help</span><span data-i18n="viewer.helpSupport">Help &amp; support</span></button>
+    <button class="ditem" data-act="about"><span class="ms">info</span><span data-i18n="viewer.aboutLicences">About &amp; licences</span></button>
+    <button class="ditem" data-act="dev"><span class="ms">code</span><span data-i18n="viewer.developer">Developer</span></button>
+    <div id="viewerAccount" class="viewer-account">
+      <button class="ditem viewer-account-action" data-act="account"><span class="ms">account_circle</span><span id="viewerAccountLabel">Sign in to view your profile</span></button>
+      <button class="ditem viewer-account-signout" id="viewerAccountSignOut" type="button" hidden><span class="ms">logout</span><span>Sign out</span></button>
+    </div>
+  </nav>
+  <div id="scrim" class="scrim" hidden></div>
+
+  <div id="accountSheet" class="loc-modal" hidden role="dialog" aria-modal="true" aria-labelledby="accountTitle">
+    <div class="loc-panel viewer-account-panel">
+      <header class="loc-head"><h2 id="accountTitle">Sign in</h2><button type="button" id="accountClose" class="loc-close" aria-label="Close"><span class="ms">close</span></button></header>
+      <p class="muted" id="accountHint">Sign in with your phone number, or create a free Wayfinding account.</p>
+      <div id="accountProfile" class="viewer-account-profile" hidden>
+        <div class="viewer-profile-avatar"><span class="ms">account_circle</span></div>
+        <strong id="accountProfileEmail"></strong>
+        <p class="muted">Your account is ready to share your location in Wayfinding.</p>
+        <div class="loc-actions"><button type="button" class="pill" id="accountSignOut">Sign out</button><button type="button" class="pill primary" id="accountProfileClose">Done</button></div>
+      </div>
+      <form id="accountForm" class="viewer-account-form" autocomplete="on">
+        <label id="accountNameWrap" hidden>Name<input id="accountName" type="text" autocomplete="name"></label>
+        <label>Phone number<input id="accountPhone" type="tel" inputmode="tel" autocomplete="tel" required aria-describedby="accountPhoneHint"><small id="accountPhoneHint" class="phone-hint">Enter 7–15 digits, including country code if needed.</small></label>
+        <p id="accountError" class="viewer-account-error" hidden></p>
+        <div class="loc-actions"><button type="submit" class="pill primary" id="accountSubmit">Sign in</button><button type="button" class="pill" id="accountCancel">Cancel</button></div>
+        <button type="button" class="account-switch" id="accountCreate">Create an account</button>
+      </form>
+    </div>
+  </div>
+  <div id="savePlaceSheet" class="loc-modal" hidden role="dialog" aria-modal="true" aria-labelledby="savePlaceTitle">
+    <div class="loc-panel viewer-account-panel save-place-panel">
+      <header class="loc-head"><h2 id="savePlaceTitle">Save this place</h2><button type="button" id="savePlaceClose" class="loc-close" aria-label="Close"><span class="ms">close</span></button></header>
+      <p class="muted" id="savePlaceHint">Save this place for quick access later.</p>
+      <label class="save-place-label">Place name<input id="savePlaceName" type="text" maxlength="80" autocomplete="off"></label>
+      <p id="savePlaceError" class="viewer-account-error" hidden></p>
+      <div class="loc-actions save-place-actions"><button type="button" class="pill primary" id="savePlaceConfirm">Save place</button></div>
+    </div>
+  </div>
+
+  <div id="me" class="me-dot" hidden aria-hidden="true"><div class="cone"></div><div class="pulse"></div><div class="core"></div></div>
+  <div id="toast" class="toast" role="status" aria-live="polite" hidden></div>
+</div>
+
+<div id="devWrap" hidden>
+<div id="panel" class="card">
+  <div class="title"><span data-bname></span> <span class="sub">developer panel</span></div>
+  <div class="row">
+    <button id="btnZoom">Zoom to building</button>
+    <button id="btnDim" data-mode="2D">Switch to 3D</button>
+  </div>
+  <div class="row" id="styleBar" role="group" aria-label="Map style">
+    <span class="lbl">Map</span>
+    <button class="bstyle active" data-style="satellite">Satellite</button>
+    <button class="bstyle" data-style="map">Map</button>
+    <button class="bstyle" data-style="light">Light</button>
+    <button class="bstyle" data-style="dark">Dark</button>
+  </div>
+  <div class="row" id="photoRow" style="display:none"><label class="chk"><input type="checkbox" id="photoPlan"> Photo floor plan (colorplan / 3D mesh)</label></div>
+  <div class="row" id="floorBar" role="group" aria-label="Floor">
+    <span class="lbl">Floor</span>
+    <span id="devFloors"></span>
+    <button class="floor" data-floor="none">Off</button>
+  </div>
+  <div class="row">
+    <button id="btnLocalize">Localize</button>
+    <span id="hint" class="hint"></span>
+  </div>
+  <pre id="out" class="out" aria-live="polite">Tap “Localize”, then tap the map to set “I’m here”.</pre>
+  <div class="sec">Directions</div>
+  <div class="row"><span class="lbl w">From</span><select id="fromSel"></select></div>
+  <div class="row"><span class="lbl w">To</span><input id="toInput" list="poiList" placeholder="Search destination…" autocomplete="off"><datalist id="poiList"></datalist></div>
+  <div class="row"><label class="chk"><input type="checkbox" id="stepFree"> Step-free (avoid stairs/steps)</label></div>
+  <div class="row"><button id="btnRoute" class="primary">Route</button><button id="btnClear">Clear</button><button id="btnExport" title="Ordered sweep ids + XYZ (Matterport SDK-ready)">Export JSON</button></div>
+  <div class="row"><label class="chk"><input type="checkbox" id="showGraph"> Show sweep graph (debug)</label></div>
+  <div class="row"><label class="chk"><input type="checkbox" id="showNavmesh"> Show navmesh (debug) — blue=low floor, red=high floor</label></div>
+  <div id="routeSummary" class="summary"></div>
+  <ol id="steps" class="steps"></ol>
+</div>
+<div id="status" class="status"></div>
+
+</div>
+
+
+
+
+  <div id="shareSheet" class="loc-modal" hidden role="dialog" aria-modal="true" aria-labelledby="shTitle">
+    <div class="loc-panel share-panel">
+      <header class="loc-head">
+        <h2 id="shTitle" data-i18n="viewer.shareTitle">Share Location</h2>
+        <button type="button" id="shClose" class="loc-close" aria-label="Close" data-i18n-aria-label="common.close"><span class="ms">close</span></button>
+      </header>
+      <p class="muted loc-chooser-hint" data-i18n="viewer.shareHint">Choose what you want to share.</p>
+      <div class="share-kinds" role="radiogroup" aria-label="What to share">
+        <label class="share-kind" id="shKindViewLab">
+          <input type="radio" name="shareKind" value="view" id="shKindView">
+          <span class="share-kind-ic"><span class="ms">map</span></span>
+          <span class="share-kind-txt"><strong data-i18n="viewer.shareKindView">Share Map View</strong><span class="muted" data-i18n="viewer.shareKindViewHint">Share this map's position and view</span></span>
+        </label>
+        <label class="share-kind" id="shKindPlaceLab" hidden>
+          <input type="radio" name="shareKind" value="place" id="shKindPlace">
+          <span class="share-kind-ic"><span class="ms">place</span></span>
+          <span class="share-kind-txt"><strong data-i18n="viewer.shareKindPlace">Share a Place</strong><span class="muted" id="shPlaceName"></span></span>
+        </label>
+        <label class="share-kind" id="shKindDirLab">
+          <input type="radio" name="shareKind" value="dir" id="shKindDir">
+          <span class="share-kind-ic dir"><span class="ms">directions</span></span>
+          <span class="share-kind-txt"><strong data-i18n="viewer.shareKindDir">Share Directions</strong><span class="muted" data-i18n="viewer.shareKindDirHint">Share a route the recipient can follow</span></span>
+        </label>
+      </div>
+      <div id="shareDirFields" class="share-dir" hidden>
+        <label class="share-field"><span data-i18n="viewer.shareFrom">From</span>
+          <select id="shFrom" aria-label="From"></select></label>
+        <label class="share-field"><span data-i18n="viewer.shareTo">To</span>
+          <select id="shTo" aria-label="To"></select></label>
+      </div>
+      <p class="share-preview muted" id="shPreview" aria-live="polite" hidden></p>
+      <div class="loc-actions share-actions">
+        <button type="button" class="pill primary" id="shCopy"><span class="ms">content_copy</span><span data-i18n="viewer.copyLink">Copy link</span></button>
+        <button type="button" class="pill" id="shNative" hidden><span class="ms">share</span><span data-i18n="viewer.shareNative">Share…</span></button>
+        <button type="button" class="pill" id="shCancel" data-i18n="common.cancel">Cancel</button>
+      </div>
+    </div>
+  </div>
+
+  <div id="locateChooser" class="loc-modal" hidden role="dialog" aria-modal="true" aria-labelledby="lcTitle">
+    <div class="loc-panel loc-chooser">
+      <header class="loc-head">
+        <h2 id="lcTitle" data-i18n="viewer.locateChooserTitle">How should we find you?</h2>
+        <button type="button" id="lcClose" class="loc-close" aria-label="Close" data-i18n-aria-label="common.close"><span class="ms">close</span></button>
+      </header>
+      <p class="muted loc-chooser-hint" data-i18n="viewer.locateChooserHint">Choose one — we only ask for permission after you pick.</p>
+      <div class="loc-actions loc-chooser-alt">
+        <button type="button" class="pill primary" id="lcPickMap"><span class="ms">touch_app</span><span data-i18n="viewer.pickOnMap">Pick on map</span></button>
+        <button type="button" class="pill" id="lcCancel"><span data-i18n="common.cancel">Cancel</span></button>
+      </div>
+    </div>
+  </div>
+
+  <!-- "Use image" goes straight to the camera (see openLocateModal() in ui.js) — this
+       hidden input + its file-picked handler is all that's left of what used to be a
+       chooser modal. Status/results surface via toast(), not a dedicated status element. -->
+  <input id="locFile" type="file" accept="image/*" capture="environment" hidden>
+
+  <!-- Matterport route preview overlay -->
+  <div id="mpOverlay" class="mp-overlay" hidden role="dialog" aria-modal="true" aria-label="Preview">
+    <div class="mp-panel">
+      <header class="mp-bar">
+        <div class="mp-title"><span class="ms">play_circle</span><span>Preview</span></div>
+        <div class="mp-dest-label" id="mpDest" hidden></div>
+        <div class="mp-dest-label mp-instr" id="mpInstr" hidden></div>
+        <div class="mp-step" id="mpStep">—</div>
+        <div class="mp-actions">
+          <button type="button" class="mp-btn" id="mpPlay" aria-label="Play"><span class="ms">play_arrow</span></button>
+          <button type="button" class="mp-btn" id="mpPause" aria-label="Pause"><span class="ms">pause</span></button>
+          <button type="button" class="mp-btn" id="mpStop" aria-label="Stop"><span class="ms">stop</span></button>
+          <a class="mp-btn" id="mpOpenTab" href="#" target="_blank" rel="noopener" aria-label="Open in new tab"><span class="ms">open_in_new</span></a>
+        </div>
+      </header>
+      <div class="mp-status" id="mpStatus" hidden></div>
+      <div class="mp-frame-wrap">
+        <iframe id="mpFrame" title="Matterport digital twin" allow="xr-spatial-tracking;gyroscope;accelerometer;autoplay;fullscreen" allowfullscreen></iframe>
+        <div id="mpBgLoading" class="mp-bg-loading" hidden><div class="mp-bg-spinner" aria-hidden="true"></div><div id="mpBgLoadingText"></div></div>
+        <div id="mpDirArrow" class="mp-dir-arrow" hidden aria-hidden="true"><div class="mp-dir-arr" aria-hidden="true">➤</div></div>
+        <div id="mpDistHud" class="mp-dist-hud" hidden aria-hidden="true"><span class="mp-dist-val" id="mpDistRem">—</span><span class="mp-dist-leg" id="mpDistLegRow" hidden><span class="mp-dist-sep" aria-hidden="true">·</span><span class="mp-dist-leg-val" id="mpDistLeg">—</span></span></div>
+        <div class="mp-dock" id="mpDock" hidden>
+          <div class="mp-dock-eta" id="mpDockEta" hidden>
+            <div class="mp-dock-lbl" id="mpDockLbl" data-i18n="viewer.routeDistance">Distance</div>
+            <div class="mp-dock-val" id="mpDockDist">—</div>
+          </div>
+          <div class="nav-time" id="mpDockTime" hidden><div class="nav-time-label" id="mpDockTimeLabel" data-i18n="viewer.previewTime">Preview time</div><div class="nav-time-value" id="mpDockTimeValue">00:00</div></div>
+          <button type="button" class="mp-exit" id="mpExit" aria-label="Exit tour">Exit</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+<script src="locales/i18n.js?v=20261013lang3"></script>
+<script src="wf_debug.js?v=20260930access2"></script>
+<script>if(WFQuery().get("mp")!=="1")document.write('<script src="wf_mesh_overlay.js?v=20261005overlay8"><\/script>');</script>
+<script>document.write('<script src="'+(WFQuery().get("mp")==="1"?'mp_app.js?v=20261203navfix1':'app.js?v=20261203navfix1')+'"><\/script>');</script>
+<script src="venue_info.js?v=20261024sidebar1"></script>
+<script src="category_markers.js?v=20261026alldollhouse1"></script>
+<script src="preview_timing.js?v=20261116previewtime1"></script>
+<script src="mp_preview.js?v=20261205mobile1"></script>
+<script src="mp_background.js?v=20261205mobile1"></script>
+<script src="threed_nav.js?v=20261116previewtime1"></script>
+<script src="/ar_webxr/launch.js"></script>
+<script src="wf_chat.js?v=20261116nofloors1"></script>
+<script src="explore.js?v=20261116nofloors1"></script>
+<script src="ui.js?v=20261203navfix1"></script>
+<script src="weather.js?v=20261116nochipmenu1"></script>
+</body>
+</html>

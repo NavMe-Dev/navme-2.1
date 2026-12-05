@@ -26,7 +26,7 @@ window.WFQuery=function(){var q=new URLSearchParams(location.search),p=location.
 </script>
 <script src="viewer_lifecycle.js?v=20261116lifecycle1"></script>
 <script src="wf-config.js"></script>
-<script src="wf-boot.js?v=20261116unconly1"></script>
+<script src="wf-boot.js?v=20261203navfix1"></script>
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Roboto:wght@400;500;700&display=swap">
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Material+Symbols+Rounded:opsz,wght,FILL,GRAD@20..48,400,0..1,0&display=block">
 <script>if(WFQuery().get("mp")!=="1")document.write('<link rel="stylesheet" href="https://js.arcgis.com/4.34/esri/themes/light/main.css">');</script>
@@ -126,6 +126,7 @@ window.WFQuery=function(){var q=new URLSearchParams(location.search),p=location.
       </button>
       <div id="floorList" class="fp-list" role="radiogroup" aria-label="Floor" data-i18n-aria-label="viewer.floor"></div>
     </div>
+    <button id="btnAmenities" class="fab" aria-label="Amenities" title="Amenities"><span class="ms">signpost</span></button>
     <button id="btnMe" class="fab me" aria-label="Your location" data-i18n-aria-label="viewer.yourLocation"><span class="ms">my_location</span></button>
     <div class="fabgroup zoomg">
       <button id="btnZoomIn" class="fab flat" aria-label="Zoom in" data-i18n-aria-label="viewer.zoomIn"><span class="ms">add</span></button>
@@ -180,6 +181,7 @@ window.WFQuery=function(){var q=new URLSearchParams(location.search),p=location.
     <button class="ditem" data-act="search"><span class="ms">search</span><span data-i18n="viewer.findPlace">Find a place</span></button>
     <button class="ditem" data-act="directions"><span class="ms">directions</span><span data-i18n="viewer.getDirections">Get directions</span></button>
     <button class="ditem" data-act="recent"><span class="ms">history</span><span data-i18n="viewer.recentSearches">Recent searches</span></button>
+    <button class="ditem" data-act="saved"><span class="ms">bookmark</span><span>Saved places</span></button>
     <h2 class="drawer-section" data-i18n="viewer.sidebarAppearance">Accessibility &amp; appearance</h2>
     <label class="ditem tog"><span class="ms">text_increase</span><span data-i18n="viewer.largeText">Large text</span><input type="checkbox" id="togLarge"><i></i></label>
     <label class="ditem appearance-row"><span class="ms">contrast</span><span data-i18n="viewer.appearance">Appearance</span><select id="appearanceSelect" aria-label="Appearance"><option value="light" data-i18n="viewer.lightAppearance">Light</option><option value="dark" data-i18n="viewer.darkAppearance">Dark</option></select></label>
@@ -190,8 +192,41 @@ window.WFQuery=function(){var q=new URLSearchParams(location.search),p=location.
     <button class="ditem" data-act="help"><span class="ms">help</span><span data-i18n="viewer.helpSupport">Help &amp; support</span></button>
     <button class="ditem" data-act="about"><span class="ms">info</span><span data-i18n="viewer.aboutLicences">About &amp; licences</span></button>
     <button class="ditem" data-act="dev"><span class="ms">code</span><span data-i18n="viewer.developer">Developer</span></button>
+    <div id="viewerAccount" class="viewer-account">
+      <button class="ditem viewer-account-action" data-act="account"><span class="ms">account_circle</span><span id="viewerAccountLabel">Sign in to view your profile</span></button>
+      <button class="ditem viewer-account-signout" id="viewerAccountSignOut" type="button" hidden><span class="ms">logout</span><span>Sign out</span></button>
+    </div>
   </nav>
   <div id="scrim" class="scrim" hidden></div>
+
+  <div id="accountSheet" class="loc-modal" hidden role="dialog" aria-modal="true" aria-labelledby="accountTitle">
+    <div class="loc-panel viewer-account-panel">
+      <header class="loc-head"><h2 id="accountTitle">Sign in</h2><button type="button" id="accountClose" class="loc-close" aria-label="Close"><span class="ms">close</span></button></header>
+      <p class="muted" id="accountHint">Sign in with your phone number, or create a free Wayfinding account.</p>
+      <div id="accountProfile" class="viewer-account-profile" hidden>
+        <div class="viewer-profile-avatar"><span class="ms">account_circle</span></div>
+        <strong id="accountProfileEmail"></strong>
+        <p class="muted">Your account is ready to share your location in Wayfinding.</p>
+        <div class="loc-actions"><button type="button" class="pill" id="accountSignOut">Sign out</button><button type="button" class="pill primary" id="accountProfileClose">Done</button></div>
+      </div>
+      <form id="accountForm" class="viewer-account-form" autocomplete="on">
+        <label id="accountNameWrap" hidden>Name<input id="accountName" type="text" autocomplete="name"></label>
+        <label>Phone number<input id="accountPhone" type="tel" inputmode="tel" autocomplete="tel" required aria-describedby="accountPhoneHint"><small id="accountPhoneHint" class="phone-hint">Enter 7–15 digits, including country code if needed.</small></label>
+        <p id="accountError" class="viewer-account-error" hidden></p>
+        <div class="loc-actions"><button type="submit" class="pill primary" id="accountSubmit">Sign in</button><button type="button" class="pill" id="accountCancel">Cancel</button></div>
+        <button type="button" class="account-switch" id="accountCreate">Create an account</button>
+      </form>
+    </div>
+  </div>
+  <div id="savePlaceSheet" class="loc-modal" hidden role="dialog" aria-modal="true" aria-labelledby="savePlaceTitle">
+    <div class="loc-panel viewer-account-panel save-place-panel">
+      <header class="loc-head"><h2 id="savePlaceTitle">Save this place</h2><button type="button" id="savePlaceClose" class="loc-close" aria-label="Close"><span class="ms">close</span></button></header>
+      <p class="muted" id="savePlaceHint">Save this place for quick access later.</p>
+      <label class="save-place-label">Place name<input id="savePlaceName" type="text" maxlength="80" autocomplete="off"></label>
+      <p id="savePlaceError" class="viewer-account-error" hidden></p>
+      <div class="loc-actions save-place-actions"><button type="button" class="pill primary" id="savePlaceConfirm">Save place</button></div>
+    </div>
+  </div>
 
   <div id="me" class="me-dot" hidden aria-hidden="true"><div class="cone"></div><div class="pulse"></div><div class="core"></div></div>
   <div id="toast" class="toast" role="status" aria-live="polite" hidden></div>
@@ -330,20 +365,20 @@ window.WFQuery=function(){var q=new URLSearchParams(location.search),p=location.
     </div>
   </div>
 
-<script src="/locales/i18n.js?v=20261013lang3"></script>
+<script src="locales/i18n.js?v=20261013lang3"></script>
 <script src="wf_debug.js?v=20260930access2"></script>
 <script>if(WFQuery().get("mp")!=="1")document.write('<script src="wf_mesh_overlay.js?v=20261005overlay8"><\/script>');</script>
-<script>document.write('<script src="'+(WFQuery().get("mp")==="1"?'mp_app.js?v=20261116cameraview1':'app.js?v=20261116nofloors1')+'"><\/script>');</script>
+<script>document.write('<script src="'+(WFQuery().get("mp")==="1"?'mp_app.js?v=20261203navfix1':'app.js?v=20261203navfix1')+'"><\/script>');</script>
 <script src="venue_info.js?v=20261024sidebar1"></script>
 <script src="category_markers.js?v=20261026alldollhouse1"></script>
 <script src="preview_timing.js?v=20261116previewtime1"></script>
-<script src="mp_preview.js?v=20261123autocourtyard1"></script>
-<script src="mp_background.js?v=20261123autocourtyard1"></script>
+<script src="mp_preview.js?v=20261205mobile1"></script>
+<script src="mp_background.js?v=20261205mobile1"></script>
 <script src="threed_nav.js?v=20261116previewtime1"></script>
 <script src="/ar_webxr/launch.js"></script>
 <script src="wf_chat.js?v=20261116nofloors1"></script>
 <script src="explore.js?v=20261116nofloors1"></script>
-<script src="ui.js?v=20261123location1"></script>
+<script src="ui.js?v=20261203navfix1"></script>
 <script src="weather.js?v=20261116nochipmenu1"></script>
 </body>
 </html>

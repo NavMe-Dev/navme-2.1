@@ -21,6 +21,9 @@
   });
 
   document.body.classList.add("mp-bg-mode");
+  const isIOS = /iPad|iPhone|iPod/.test(navigator.userAgent || "")
+    || (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
+  if (isIOS) document.body.classList.add("mp-ios");
   // Light is the default theme; dark only applies if the user explicitly picked it
   // via ui.js's Light theme toggle (localStorage wf_theme).
   try {
@@ -63,6 +66,11 @@
       top:-56px !important; height:calc(100% + 144px) !important; min-height:0 !important;
       width:100% !important; left:0 !important; border:0 !important;
     }
+    body.mp-bg-mode.navme-tour-bg .mp-frame-wrap #mpFrame {
+      top:0 !important; height:100% !important;
+    }
+    /* The tour stays in walkthrough mode here; the standalone site keeps its full controls. */
+    body.mp-bg-mode.navme-tour-bg #btnMe, body.mp-bg-mode.navme-tour-bg .mp-category-markers, body.mp-bg-mode.navme-tour-bg .mp-route-markers { display:none !important; }
     /* ArcGIS-only map controls and the dev-only Map Layers panel (style/photo-plan/graph/
        mesh-debug toggles) — meaningless once the map itself is hidden. */
     body.mp-bg-mode #btn3D, body.mp-bg-mode #btnLayers, body.mp-bg-mode #btnLabels,
@@ -358,10 +366,52 @@
   let resolveBackground;
   window.__mpBackgroundPromise = new Promise(resolve => { resolveBackground = resolve; });
 
+  function mountMapProviderSwitch() {
+    if (document.getElementById("mapProviderSwitch")) return;
+    const group = document.createElement("div");
+    group.id = "mapProviderSwitch";
+    group.setAttribute("role", "group");
+    group.setAttribute("aria-label", "Map provider");
+    const providerStyle = document.createElement("style");
+    providerStyle.textContent = `
+      #mapProviderSwitch { position:fixed; top:64px; right:12px; z-index:1200; display:flex; gap:4px; padding:4px; border-radius:24px; background:#fff; box-shadow:0 2px 12px #0003; }
+      #mapProviderSwitch button { border:0; border-radius:20px; padding:10px 14px; background:transparent; color:#263238; font:600 13px system-ui,sans-serif; cursor:pointer; }
+      #mapProviderSwitch button[aria-pressed="true"] { background:#1675f8; color:white; }
+      #mapProviderSwitch button:focus-visible { outline:3px solid #7db4ff; outline-offset:2px; }
+      #mapProviderSwitch [data-provider="dollhouse"] { display:none; }
+      #mapProviderSwitch.matterport [data-provider="dollhouse"] { display:block; }
+      @media(max-width:600px) { #mapProviderSwitch { top:auto; bottom:calc(88px + env(safe-area-inset-bottom)); right:12px; } }
+    `;
+    document.head.appendChild(providerStyle);
+    for (const [provider, label] of [["navme", "NavMe Map"], ["matterport", "Matterport Map"], ["dollhouse", "Dollhouse"]]) {
+      const button = document.createElement("button");
+      button.type = "button"; button.textContent = label; button.dataset.provider = provider;
+      button.addEventListener("click", () => {
+        if (provider === "dollhouse") { void window.MpPreview?.showDollhouse?.(); return; }
+        if (button.getAttribute("aria-pressed") === "true") return;
+        const url = new URL(location.href);
+        url.searchParams.set("tourProvider", provider);
+        // A fresh viewer session disconnects the previous SDK and preserves building/deep-link parameters.
+        location.assign(url.toString());
+      });
+      group.appendChild(button);
+    }
+    const sync = () => {
+      const ready = document.body.classList.contains("mp-startup-complete");
+      const requested = new URLSearchParams(location.search).get("tourProvider");
+      const provider = ready ? (document.body.classList.contains("navme-tour-bg") ? "navme" : "matterport") : (requested || "navme");
+      group.classList.toggle("matterport", provider === "matterport");
+      for (const button of group.querySelectorAll("button")) button.setAttribute("aria-pressed", String(button.dataset.provider === provider));
+    };
+    new MutationObserver(sync).observe(document.body, {attributes:true,attributeFilter:["class"]});
+    document.body.appendChild(group); sync();
+  }
+
   let booted = false;
   function boot() {
     if (booted) return;
     booted = true;
+    mountMapProviderSwitch();
     watchForBgLoading();
     if (!window.MpPreview || !window.MpPreview.showBackground) {
       window.WFStartup.fail(); resolveBackground(false); return;
