@@ -26,7 +26,7 @@ test('mesh flight crosses intermediate scans without loading their panoramas or 
     requestAnimationFrame:f=>queueMicrotask(()=>{now+=50;f(now)})};
   vm.createContext(ctx);vm.runInContext(source.slice(source.indexOf('  const TRAVEL_EYE_OFFSET'),source.indexOf('  return{flyRoute};')),ctx);
   const stats={},release=await ctx.flyRoute([0,1,2,3],{yaw:0,pitch:0,hfov:90},900,stats,()=>startCount++);
-  assert.equal(stats.eyeHeightOffset,.5);assert(heights.every(z=>Math.abs(z-2.1)<1e-9));
+  assert.equal(stats.eyeHeightOffset,.5);assert.equal(heights[0],1.6);assert.equal(heights.at(-1),1.6);assert.equal(Math.max(...heights),2.1);
   assert.equal(vm.runInContext('panoEyeZ(S[0])',ctx),1.6);
   assert.deepEqual(loaded,[0,3]);assert.deepEqual(pairs,[[0,3]]);assert.equal(startCount,1);
   assert(positions.some(x=>x>1&&x<2));assert.equal(positions.at(-1),3);
