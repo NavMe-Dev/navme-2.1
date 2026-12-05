@@ -15,17 +15,32 @@ class Vector{
   normalize(){const n=Math.sqrt(this.lengthSq())||1;return this.set(this.x/n,this.y/n,this.z/n)}
   crossVectors(a,b){return this.set(a.y*b.z-a.z*b.y,a.z*b.x-a.x*b.z,a.x*b.y-a.y*b.x)}
 }
-test('mesh flight crosses intermediate scans without loading their panoramas or resetting the blend',async()=>{
-  let now=0,startCount=0;const loaded=[],pairs=[],blends=[],positions=[],heights=[];
-  const ctx={lost:false,mobile:false,THREE:{Vector3:Vector},S:[0,1,2,3].map(x=>({x,y:0,z:1.6})),
+async function simulateFlight(scans,ids){
+  let now=0,startCount=0;const loaded=[],pairs=[],blends=[],positions=[],heights=[],cameraYs=[];
+  const ctx={lost:false,mobile:false,THREE:{Vector3:Vector},S:scans,
     performance:{now:()=>now},panoramaBlobs:new Map(),panoramas:new Map(),cache:new Map(),warm:new Map(),
     prewarm:async()=>{},panorama:async id=>{loaded.push(id)},applyPair:(a,b)=>pairs.push([a,b]),resize(){},
     camera:{position:new Vector(),aspect:1,lookAt(){}},scene:{},el:{style:{}},
-    bgUniforms:Object.fromEntries(['uForward','uRight','uUp','uTan'].map(k=>[k,{value:new Vector()}])),panoUniforms:{uBlend:{value:0}},
-    renderer:{render(){blends.push(ctx.panoUniforms.uBlend.value)}},onPose:p=>{if(p){positions.push(p.x);heights.push(p.z)}},
+    bgUniforms:Object.fromEntries(['uForward','uRight','uUp','uTan'].map(k=>[k,{value:new Vector()}])),panoUniforms:{uBlend:{value:0},uPatchFlight:{value:0}},
+    renderer:{render(){blends.push(ctx.panoUniforms.uBlend.value)}},onPose:p=>{if(p){positions.push(p.x);heights.push(p.z);cameraYs.push(p.y)}},
     requestAnimationFrame:f=>queueMicrotask(()=>{now+=50;f(now)})};
   vm.createContext(ctx);vm.runInContext(source.slice(source.indexOf('  const TRAVEL_EYE_OFFSET'),source.indexOf('  return{flyRoute};')),ctx);
-  const stats={},release=await ctx.flyRoute([0,1,2,3],{yaw:0,pitch:0,hfov:90},900,stats,()=>startCount++);
+  const stats={},release=await ctx.flyRoute(ids,{yaw:0,pitch:0,hfov:90},900,stats,()=>startCount++);
+  return {ctx,stats,release,loaded,pairs,blends,positions,heights,cameraYs,startCount};
+}
+test('long flights use intermediate photos while the camera stays on its route',async()=>{
+  const scans=[0,8,16,24].map((x,id)=>({id,x,y:id===1||id===2?1:0,z:1.6}));
+  const f=await simulateFlight(scans,[0,3]);
+  assert.deepEqual(Array.from(f.stats.photoScans),[0,1,2,3]);
+  assert.deepEqual(f.pairs,[[0,1],[1,2],[2,3]]);
+  assert(f.cameraYs.every(y=>y===0));
+  assert.equal(f.ctx.panoUniforms.uPatchFlight.value,1);
+  f.release();
+});
+test('short mesh flights cross intermediate scans with only their endpoint photos',async()=>{
+  const {ctx,stats,release,loaded,pairs,blends,positions,heights,startCount}=await simulateFlight(
+    [0,1,2,3].map(x=>({id:x,x,y:0,z:1.6})),[0,1,2,3]);
+  assert.equal(ctx.panoUniforms.uPatchFlight.value,0);
   assert.equal(stats.eyeHeightOffset,.5);assert.equal(heights[0],1.6);assert.equal(heights.at(-1),1.6);assert.equal(Math.max(...heights),2.1);
   assert.equal(vm.runInContext('panoEyeZ(S[0])',ctx),1.6);
   assert.deepEqual(loaded,[0,3]);assert.deepEqual(pairs,[[0,3]]);assert.equal(startCount,1);
