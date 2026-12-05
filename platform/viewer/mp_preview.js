@@ -3212,7 +3212,7 @@ function wfDbg(level, source, message, meta) {
 
   // Hybrid lifecycle: NavMe owns browsing; a single deferred Showcase owns routes.
   let hybrid = null, hybridRequest = 0;
-  let hybridLoadingVisible = false;
+  let hybridLoadingVisible = false, hybridLastError = "";
   function showHybridLoading(show) {
     hybridLoadingVisible = show;
     const frame = hybrid?.frame;
@@ -3240,7 +3240,7 @@ function wfDbg(level, source, message, meta) {
     const identity = viewerIdentity();
     if (hybrid && hybrid.identity !== identity) disposeHybrid();
     if (hybrid) { if (!hybrid.active) expireHybrid(hybrid); return hybrid.promise; }
-    const h = {identity, active:false, sdk:null, frame:null}; hybrid = h;
+    const h = {identity, active:false, sdk:null, frame:null}; hybrid = h; hybridLastError = "";
     const prepare = (async () => {
       const config = await resolveConfig(true);
       if (hybrid !== h || identity !== viewerIdentity()) return null;
@@ -3276,6 +3276,7 @@ function wfDbg(level, source, message, meta) {
     })]).finally(() => clearTimeout(h.deadline)).catch(error => {
       if (hybrid === h) disposeHybrid();
       console.warn("[Hybrid] preparation failed", error.message);
+      hybridLastError = String(error.message || error);
       return null;
     });
     return h.promise;
@@ -3296,7 +3297,9 @@ function wfDbg(level, source, message, meta) {
     if (request !== hybridRequest) return null;
     if (!h || hybrid !== h || h.identity !== viewerIdentity()) {
       showHybridLoading(false);
-      toast("Walkthrough could not load. Your NavMe map is still available. Please try again."); return null;
+      toast(/key\/referrer mismatch/i.test(hybridLastError)
+        ? "Walkthrough unavailable: this website must be added to the Matterport SDK key’s allowed domains."
+        : "Walkthrough could not load. Your NavMe map is still available. Please try again."); return null;
     }
     clearTimeout(h.expiry);
     focusGen++; cancelWalkTo(); cancelPlayback();

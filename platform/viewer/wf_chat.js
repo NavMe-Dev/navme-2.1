@@ -1,7 +1,7 @@
 /* NavMe public chat widget (Option 3 phase 1).
    Floating FAB + sheet; same-origin POST /api/v1/public/chat. No LLM keys in the browser. */
 (function () {
-  const API_CONFIG = "/api/v1/public/config";
+  const API_CONFIG = (window.WF_CONFIG?.apiBase || "/api/v1/public/").replace(/\/?$/, "/") + "config";
   const API_CHAT = "/api/v1/public/chat";
   const STATE = { open: false, busy: false, enabled: false, configured: true, history: [] };
 

@@ -107,6 +107,7 @@ function unproject(sx,sy,B){B=B||basis();return norm(add(B.F,add(mul(B.R,(sx-B.W
 
 /* ---------- overlay drawing: floor cursor, measurements, tag stems ---------- */
 let hover=null,mouse=null,dragging=false,dirty=true,measureStart=null;
+let scanHits=[];
 function ring(P,n,r,B,style){
   let a=Math.abs(n[2])<0.9?norm(cross(n,[0,0,1])):[1,0,0];const b=cross(n,a);const pts=[];
   for(let i=0;i<=40;i++){const t=i/40*2*Math.PI;const q=project(add(P,add(mul(a,r*Math.cos(t)),mul(b,r*Math.sin(t)))),B);if(!q)return;pts.push(q);}
@@ -132,9 +133,17 @@ function drawOverlay(){
     if(L.t){const mx=(p[0]+q[0])/2,my=(p[1]+q[1])/2,w=ctx.measureText(L.t).width+12;ctx.fillStyle='rgba(0,0,0,.75)';ctx.fillRect(mx-w/2,my-11,w,22);ctx.fillStyle='#ffc107';ctx.textAlign='center';ctx.textBaseline='middle';ctx.fillText(L.t,mx,my);}}
   // tag stems
   if(tagsVisible){for(const t of OB['tag.data'].get()){const s=tagScreen[t.id];if(!s||!s.vis)continue;ctx.lineWidth=1.5;ctx.strokeStyle='rgba(255,255,255,.85)';ctx.beginPath();ctx.moveTo(s.a[0],s.a[1]);ctx.lineTo(s.t[0],s.t[1]);ctx.stroke();ctx.fillStyle='#fff';ctx.beginPath();ctx.arc(s.a[0],s.a[1],2.5,0,7);ctx.fill();}}
-  // Matterport-style ring cursor
+  // Small rings at the actual neighbouring scan positions.
+  scanHits=[];
+  for(const id of NB[cur]||[]){const s=S[id];if(!s||id===cur||Math.abs(s.floor-S[cur].floor)>.7)continue;
+    const P=[s.x,s.y,s.floor+.04],q=project(P,B);if(!q||q[0]<0||q[0]>W||q[1]<0||q[1]>H||!seen(P))continue;
+    const radius=Math.min(.09,6*q[2]/B.f);
+    ring(P,[0,0,1],radius,B,{stroke:'rgba(255,255,255,.9)',fill:'rgba(0,0,0,.12)',w:1.5});
+    scanHits.push({id,x:q[0],y:q[1]});
+  }
+  // Small surface cursor
   if(hover&&!dragging&&!transitioning){
-    const r=hover.floor?0.3:0.16;
+    const r=hover.floor?0.08:0.06;
     ring(hover.position,hover.normal,r*1.04,B,{stroke:'rgba(0,0,0,.25)',w:4});
     ring(hover.position,hover.normal,r,B,{stroke:measureMode?'rgba(255,193,7,.95)':'rgba(255,255,255,.92)',fill:measureMode?'rgba(255,193,7,.12)':'rgba(255,255,255,.14)',w:2.2});
     if(hover.floor&&!measureMode)ring(hover.position,hover.normal,r*0.45,B,{stroke:'rgba(255,255,255,.55)',w:1.5});
@@ -227,13 +236,8 @@ function sweepForPoint(P){const c=S[cur],dc=Math.hypot(c.x-P[0],c.y-P[1]);let be
 let goChain=Promise.resolve();
 let goPending=0;
 function goTo(id,opts={}){goPending++;const p=goChain.then(()=>goTo1(id,opts)).finally(()=>{goPending--;});goChain=p.catch(()=>{});return p;}
-/* ---------- Matterport-style transition (v2, GPU-safe) ----------
-   1. start fetching exactly the tiles the target view needs, in parallel (Pannellum itself loads them one by one)
-   2. freeze the current, fully drawn frame into an overlay canvas (drawImage right after render(), same task)
-   3. dolly: zoom that frozen frame toward the target point (CSS transform, no FOV change on the old pano, so no tile-level switch)
-   4. loadScene underneath at the same world yaw; keep the overlay up until the new view is actually drawn
-      (patched renderer.isLoading/tileStats: all nodes loaded, or at least the lower levels after a grace period)
-   5. crossfade. The overlay hides the switch the whole time, so a black or half-loaded canvas is never visible. */
+/* Panorama-only scan changes: retain the old image while the next loads,
+   then reveal the destination in small pieces without moving through geometry. */
 const reduceMotion=window.matchMedia?matchMedia('(prefers-reduced-motion: reduce)'):{matches:false};
 let xf=null,xfx=null,xfToken=0;
 function xfCanvas(){if(!xf){xf=document.createElement('canvas');xf.id='xfade';
@@ -311,25 +315,13 @@ function prefetchView(id,yaw,pitch,hfov){const {urls}=viewTiles(id,yaw,pitch,hfo
   return n;}
 window.__navmeViewTiles=viewTiles;
 let transitioning=false;window.__xfStats=[];
-let XFD=null; // depth transition renderer (xfdepth.js); null -> 2D zoom + crossfade
-function depthFlyOK(id,yaw,pitch,hfov){const a=S[cur],b=S[id];if(Math.hypot(a.x-b.x,a.y-b.y)>9)return false;if(!XFD.allowed(cur,id))return false;
-  // only inside the view envelope that was QA-checked for this move (looking roughly along the walk)
-  const E=XFD.envelope(),trav=Math.atan2(-(b.y-a.y),b.x-a.x)*180/Math.PI,dy=Math.abs(((yaw-trav+540)%360)-180);
-  if(EMBED)return Math.hypot(b.x-a.x,b.y-a.y)<=4.5&&Math.abs(b.z-a.z)<0.75&&!!NB[cur]?.includes(id);
-  if(dy>E.yaw||pitch<E.pitchMin||pitch>E.pitchMax||hfov>E.hfovMax)return false;return visibleFromCur(b);}
-function connectedFlightPath(from,to){
-  // Traverse the complete graph without copying paths or imposing a scan-count limit.
-  const queue=[from],parent=new Map([[from,null]]);
-  for(let i=0;i<queue.length;i++){const node=queue[i];if(node===to){const path=[];for(let n=to;n!=null;n=parent.get(n))path.push(n);return path.reverse();}
-    for(const next of NB[node]||[]){if(parent.has(next))continue;parent.set(next,node);queue.push(next);}}
-  return null;
-}
 async function goTo1(id,opts={}){
   id=+id;if(!(id>=0&&id<S.length))throw new Error('unknown sweep '+id);
-  let kind=String(opts.transition||'fly').replace(/^transition\./,'');if(!['fly','fade','instant'].includes(kind))kind='fly';
+  let kind=String(opts.transition||'fade').replace(/^transition\./,'');
+  kind=kind==='instant'||reduceMotion.matches?'instant':'fade';
   const fromOther=mode!==MODES.INSIDE;
   if(reduceMotion.matches&&kind==='fly')kind='fade';
-  const T=Math.max(0,Math.min(4000,opts.transitionTime!=null?+opts.transitionTime:(kind==='fly'?900:500)));
+  const T=kind==='instant'?0:220;
   const rot=opts.worldRotation ? {...opts.worldRotation,y:panoYaw(opts.worldRotation.y,id)} : (opts.rotation||{});
   if(id===cur){if(rot.x!=null||rot.y!=null)await new Promise(resolve=>{let done=false;const finish=()=>{if(!done){done=true;resolve();}};viewer.lookAt(rot.x!=null?rot.x:viewer.getPitch(),rot.y!=null?rot.y:viewer.getYaw(),opts.zoom||undefined,kind==='instant'?false:600,finish);setTimeout(finish,750);});
     if(fromOther){if(opts.dhSnap){setMode(MODES.INSIDE,{transition:'instant'});const c=xfCanvas();c.style.transition='opacity 400ms ease-out';c.style.opacity='0';await sleep(430);}
@@ -351,93 +343,30 @@ async function goTo1(id,opts={}){
     if(c.width<16){const r=viewer.getRenderer(),gl=r&&r.getCanvas();if(gl&&gl.width){c.width=gl.width;c.height=gl.height;}else{const dpr=window.__navmeDpr||1;c.width=Math.max(16,Math.round((c.clientWidth||innerWidth)*dpr));c.height=Math.max(16,Math.round((c.clientHeight||innerHeight)*dpr));}}
     const faces=await facesP;st.preview=drawPreview(c,faces,yaw,pitch,hf);
     setMode(MODES.INSIDE,{transition:'instant'});if(kind==='fly')kind='fade';st.kind=kind;}}
-  let done=false;
-  if(kind==='fly'&&!fromOther&&cur>=0&&T>0){
-    let path;
-    if(Array.isArray(opts.path)&&opts.path.length){
-      // The navigation service already supplied this route; the sparse scan graph
-      // must not reject it or substitute a different route between its vertices.
-      const requested=[cur,...opts.path.map(Number),id].filter((n,i,a)=>i===0||n!==a[i-1]);
-      if(requested.every(n=>Number.isInteger(n)&&S[n])){path=requested;st.pathSource='navigation';}
-      else{path=null;st.pathError='Invalid scan in navigation route';}
-    }else{
-      path=connectedFlightPath(cur,id);
-      // Clickable, directly visible scans can be absent from the exported neighbour graph.
-      if(!path&&Math.abs(S[id].floor-S[cur].floor)<.75){
-        await loadDepth(cur,false).catch(()=>null);
-        if(visibleFromCur(S[id])){path=[cur,id];st.pathSource='visible-direct';}
-      }
-      if(!path)st.pathError='No connected or visible scan path';
-    }
-    if(path&&path.length>1){let releaseSurface;try{
-      const surface=await ensureSurfaceTravel();
-      const a=S[path[0]],b=S[path[1]],flightYaw=Math.atan2(-(b.y-a.y),b.x-a.x)*180/Math.PI;
-      const scanEye=s=>(Number.isFinite(s.z)?s.z:(Number.isFinite(s.floor)?s.floor:0))+0.5;
-      const flightPitch=Math.atan2(scanEye(b)-scanEye(a),Math.hypot(b.x-a.x,b.y-a.y))*180/Math.PI;
-      const endA=S[path.at(-2)],endB=S[path.at(-1)];
-      const endYaw=Math.atan2(-(endB.y-endA.y),endB.x-endA.x)*180/Math.PI;
-      const endPitch=Math.atan2(scanEye(endB)-scanEye(endA),Math.hypot(endB.x-endA.x,endB.y-endA.y))*180/Math.PI;
-      // Turn in the panorama while stationary, then translate through the panorama-projected surfaces.
-      await API.Camera.rotateTo(panoYaw(flightYaw,prev),flightPitch,{speed:450});
-      st.mode='textured-flight';st.travelWorldYaw=flightYaw;
-      const localYaw=panoYaw(endYaw,id);let destinationReady;
-      releaseSurface=await surface.flyRoute(path,{yaw:flightYaw,pitch:flightPitch,hfov:h0},T,st,()=>{
-        // Prepare the destination behind the opaque mesh while the flight is moving.
-        destinationReady=new Promise(res=>{moving={id,res};setTimeout(()=>{if(moving&&moving.id===id){moving=null;res(id);}},15000);viewer.loadScene('s'+id,endPitch,localYaw,h0);})
-          .then(()=>waitDrawn(0,10000)).then(()=>raf2());
-      });
-      const arrivalWait=performance.now();await destinationReady;st.arrivalWaitMs=Math.round(performance.now()-arrivalWait);done=true;
-    }catch(error){st.pathError=String(error.message||error);}
-    finally{if(releaseSurface)releaseSurface();}}
-  }
-
-  // depth fly (Matterport-style): camera moves through depth meshes of A and B with both panoramas projected onto them
-  if(!done&&kind==='fly'&&XFD&&!fromOther&&cur>=0&&T>0&&depthFlyOK(id,worldYaw(yaw0,cur),p0,h0)&&depthFlyOK(id,worldYaw(yaw,id),pitch,hf)){
-    const from=cur,dist=Math.hypot(S[id].x-S[from].x,S[id].y-S[from].y);
-    st.prepMs=await XFD.prepare(from,id,EMBED?2400:900);
-    if(st.prepMs>=0&&token===xfToken){st.mode='depth';
-      const T2=opts.transitionTime!=null?T:Math.round(Math.max(800,Math.min(1200,700+160*dist)));st.T=T2;
-      try{await XFD.fly(from,id,{yaw:worldYaw(yaw0,from),pitch:p0,hfov:h0},{yaw:worldYaw(yaw,id),pitch,hfov:hf},T2,st);}catch(e){console.warn('depth fly',e);}
-      st.dollyMs=Math.round(performance.now()-t0);
-      await new Promise(res=>{moving={id,res};setTimeout(()=>{if(moving&&moving.id===id){moving=null;res(id);}},15000);viewer.loadScene('s'+id,pitch,yaw,hf);});
-      const w=await waitDrawn(700,10000);st.tileWaitMs=Math.round(w.ms);st.drawn=w.how;st.tiles=w.s?`${w.s.loaded}/${w.s.n}@L${w.s.level}`:null;
-      await raf2();
-      await XFD.hide(!EMBED&&token===xfToken?240:0);done=true;}
-    else st.mode='fallback';}
-  if(!done){
-  // 2. freeze a complete frame of the current view (wait briefly if it is still refining)
-  //    Coming from the floor plan or dollhouse, the pano buffer is often empty (black). Paint a low-res preview of B instead.
-  let snap=false;const c=xfCanvas();
-  if(fromOther){snap=!!st.preview;if(snap){c.style.opacity='1';c.style.transition='none';}}
-  else{await waitDrawn(0,350);snap=snapshot();}
-  // 3. dolly toward the target on the frozen frame
-  let s1=1;
-  if(kind==='fly'&&!EMBED&&snap&&cur>=0&&T>0){const t=S[id],cs=S[cur];const dist=Math.hypot(t.x-cs.x,t.y-cs.y);
-    s1=1/Math.max(0.66,1-0.11*Math.min(dist,3));
-    let o=project([t.x,t.y,t.floor!=null?t.floor+0.05:cam()[2]-1.5]);const W=c.clientWidth,H=c.clientHeight;
-    if(!o||o[0]<0||o[0]>W||o[1]<0||o[1]>H)o=null;
-    const ox=o?Math.min(W*0.85,Math.max(W*0.15,o[0])):W/2,oy=o?Math.min(H*0.8,Math.max(H*0.3,o[1]-H*0.12)):H/2;
-    c.style.transformOrigin=`${ox}px ${oy}px`;void c.offsetWidth;
-    c.style.transition=`transform ${Math.round(T*0.45)}ms cubic-bezier(.45,0,.55,1)`;c.style.transform=`scale(${s1.toFixed(4)})`;
-    await sleep(T*0.45);}
-  st.dollyMs=Math.round(performance.now()-t0);
-  // 4. switch underneath and wait until the new view is really drawn
+  // Keep the old panorama visible until the destination has actually rendered.
+  const c=xfCanvas();let snap=fromOther?!!st.preview:false;
+  if(!fromOther){await waitDrawn(0,350);snap=snapshot();}
   await new Promise(res=>{moving={id,res};setTimeout(()=>{if(moving&&moving.id===id){moving=null;res(id);}},15000);
     viewer.loadScene('s'+id,pitch,yaw,hf);});
-  if(snap){
-    const w=await waitDrawn(kind==='instant'?1000:1800,10000);st.tileWaitMs=Math.round(w.ms);st.drawn=w.how;st.tiles=w.s?`${w.s.loaded}/${w.s.n}@L${w.s.level}`:null;
-    await raf2(); // the new frame has been composited at least once
-    // 5. reveal
-    if(token===xfToken&&(kind==='instant'||(EMBED&&kind==='fly'))){
-      // A failed geometry flight must not silently become a two-image fade.
-      // Reveal the loaded destination directly; retain the reason for diagnostics.
-      if(kind==='fly'){st.mode='instant-fallback';st.fallbackReason=st.pathError||(XFD?'No usable connected depth path':'Depth renderer unavailable');}
-      c.style.transition='none';c.style.opacity='0';}
-    else if(token===xfToken){const fadeMs=Math.round(kind==='fly'?T*0.55:T);
-      c.style.transition=`opacity ${fadeMs}ms ease-out, transform ${fadeMs}ms ease-out`;void c.offsetWidth;
-      c.style.opacity='0';if(kind==='fly'&&!EMBED)c.style.transform=`scale(${(s1*1.08).toFixed(4)})`;
-      await sleep(fadeMs+30);}
-  }}
+  const drawn=await waitDrawn(0,10000);st.drawn=drawn.how;
+  await raf2();
+  if(snap&&token===xfToken){
+    // Clear small pieces of the old image to reveal the new panorama underneath.
+    // No geometry, camera flight, zoom, or intermediate scans.
+    c.style.background='transparent';c.style.transition='none';c.style.transform='none';
+    if(T>0)await new Promise(resolve=>{
+      const cols=12,rows=8,total=cols*rows,start=performance.now();let cleared=0;
+      const frame=now=>{
+        if(token!==xfToken){resolve();return;}
+        const count=Math.min(total,Math.floor((now-start)/T*total));
+        while(cleared<count){const tile=(cleared++*37)%total;
+          const x=tile%cols,y=Math.floor(tile/cols);
+          xfx.clearRect(Math.floor(x*c.width/cols),Math.floor(y*c.height/rows),Math.ceil(c.width/cols)+1,Math.ceil(c.height/rows)+1);}
+        if(count===total)resolve();else requestAnimationFrame(frame);
+      };requestAnimationFrame(frame);
+    });
+    c.style.opacity='0';st.mode='panorama-reveal';
+  }
   if(token===xfToken&&holdAngle&&(rot.x!=null||rot.y!=null)){
     await API.Camera.rotateTo(arrivalYaw,arrivalPitch,{speed:650});st.arrivalTurn=true;
   }
@@ -454,7 +383,6 @@ function onSceneLoaded(){
     {OB['room.current'].set(r?roomInfo(ROOM_BY_ID[r]):null);emit('room.enter',r?roomInfo(ROOM_BY_ID[r]):null);}
   $('#hroom').textContent=r?`${ROOM_BY_ID[r].name} (${ROOM_BY_ID[r].number})`:(OB['floor.current'].get()?.name||'—');$('#hpos').textContent=`position ${id+1}/${S.length}`;
   loadDepth(id,false).then(()=>{dirty=true;layoutTags();}).catch(()=>{});
-  if(XFD&&XFD.hasFrom(id))setTimeout(()=>{if(cur===id&&!transitioning)XFD.prefetch(id);},400);
   if(measureMode)loadDepth(id,true).catch(()=>{});
   if(moving&&moving.id===id){moving.res(id);moving=null;}
   idle(()=>prefetchNeighbors(id));mapUpdate();fpUpdateCur();dh&&dh.setCurrent(id);dirty=true;}
@@ -482,7 +410,7 @@ function prefetchNeighbors(id){
 /* warm the exact tiles of the sweep under the cursor, so a click usually finds them cached */
 let hpTimer=null,hpLast=-1;
 function hoverPrefetch(){if(!hover||transitioning||mode!==MODES.INSIDE)return;const id=sweepForPoint(hover.position);if(id==null||id===hpLast||id===cur)return;
-  clearTimeout(hpTimer);hpTimer=setTimeout(()=>{hpLast=id;prefetchView(id,panoYaw(worldYaw(viewer.getYaw()),id),viewer.getPitch(),viewer.getHfov());if(XFD&&XFD.allowed(cur,id))XFD.prefetch(id);},120);}
+  clearTimeout(hpTimer);hpTimer=setTimeout(()=>{hpLast=id;prefetchView(id,panoYaw(worldYaw(viewer.getYaw()),id),viewer.getPitch(),viewer.getHfov());},120);}
 /* ---------- input on the panorama ---------- */
 let measureMode=false;
 /* Tap detection: do not depend on a synthetic click (iOS Safari suppresses click after
@@ -523,7 +451,8 @@ function handlePanoTap(sx,sy){
   if(measureMode){if(hover)measureClick(hover.position);return;}
   if(tagPlacement){if(hover){const cb=tagPlacement;tagPlacement=null;cb(hover);}return;}
   closeTag();
-  let id=hover?sweepForPoint(hover.position):null;
+  const hit=scanHits.map(h=>({...h,d:Math.hypot(h.x-sx,h.y-sy)})).filter(h=>h.d<=18).sort((a,b)=>a.d-b.d)[0];
+  let id=hit?hit.id:(hover?sweepForPoint(hover.position):null);
   if(id==null)id=sweepInCone(unproject(sx,sy),40);
   if(id!=null)navOnce(id);}
 function nearestSweepWorld(view,cx,cy,radius){
@@ -709,13 +638,6 @@ async function enterWalkthroughFromDollhouse(id,info={}){id=+id;if(!(id>=0&&id<S
     const snap=snapshotDh();
     return await goTo(id,{transition:'fade',rotation:rot,fromDollhouse:true,dhSnap:snap,transitionTime:info.fadeMs!=null?+info.fadeMs:500});}
   finally{dhEntering=false;}}
-let surfaceTravelLoading=null,surfacePose=null;
-function ensureSurfaceTravel(){
-  if(!surfaceTravelLoading)surfaceTravelLoading=import('./surface-travel.js?v=20261204routeflight17')
-    .then(mod=>mod.createSurfaceTravel({host:$('#inside'),assetUrl:A,S,loadDepth,mobile:IS_MOBILE,onPose:(point,view)=>{surfacePose=point?{sweep:cur,mode,position:point,rotation:{x:view.pitch,y:panoYaw(view.yaw,cur)},worldRotation:{x:view.pitch,y:view.yaw},hfov:view.hfov}:null;lastPose='';if(!point){const s=S[cur],pose={sweep:cur,mode,position:{x:s.x,y:s.y,z:s.z},rotation:{x:viewer.getPitch(),y:viewer.getYaw()},worldRotation:{x:viewer.getPitch(),y:worldYaw(viewer.getYaw(),cur)},hfov:viewer.getHfov()};OB['camera.pose'].set(pose);emit('camera.move',pose);}}}))
-    .catch(error=>{surfaceTravelLoading=null;throw error;});
-  return surfaceTravelLoading;
-}
 function ensureDollhouse(){if(dh)return Promise.resolve(dh);if(dhLoading)return dhLoading;
   const dhFile=/^dh[2345]$/.test(Q.get('dh')||'')?Q.get('dh'):undefined;
   dhLoading=import('./dollhouse.js?v=20261205cloudflight8').then(mod=>mod.createDollhouse($('#dh'),{assetUrl:A,M,S,ROOMS,PLAN,dhFile,mobile:IS_MOBILE,touch:IS_TOUCH,onSweep:(id,info)=>enterWalkthroughFromDollhouse(id,Object.assign({source:'click'},info||{})),
@@ -873,7 +795,6 @@ window.addEventListener('message',async e=>{const m=e.data;if(!m||m.__navme!==1|
 /* ---------- main loop ---------- */
 let lastPose='';
 function loop(){requestAnimationFrame(loop);if(!viewer||cur<0)return;
-  if(surfacePose){OB['camera.pose'].set(surfacePose);emit('camera.move',surfacePose);return;}
   const key=viewer.getYaw().toFixed(2)+':'+viewer.getPitch().toFixed(2)+':'+viewer.getHfov().toFixed(1)+':'+cur+':'+mode;
   if(key!==lastPose){lastPose=key;const s=S[cur];const pose={sweep:cur,mode,position:{x:s.x,y:s.y,z:s.z},rotation:{x:+viewer.getPitch().toFixed(2),y:+viewer.getYaw().toFixed(2)},worldRotation:{x:+viewer.getPitch().toFixed(2),y:+worldYaw(viewer.getYaw(),cur).toFixed(2)},hfov:+viewer.getHfov().toFixed(1)};
     OB['camera.pose'].set(pose);emit('camera.move',pose);dirty=true;wedgeUpdate(mini,2.2);if(mode===MODES.FLOORPLAN)wedgeUpdate(fpv,2.5);
@@ -901,10 +822,6 @@ Promise.all(['meta.json','rooms.json','plan.json','tour.json'].map(f=>fetch(A(f)
   viewer=pannellum.viewer('pano',{default:{firstScene:'s'+first,sceneFadeDuration:400,autoLoad:true,compass:false,keyboardZoom:false,disableKeyboardCtrl:true,mouseZoom:!EMBED,doubleClickZoom:!EMBED&&!IS_MOBILE,showZoomCtrl:!EMBED&&!IS_MOBILE,showFullscreenCtrl:!Q.has('embed')&&!IS_IOS},scenes});
   if(Q.has('debug'))window.__pv=viewer;
   viewer.on('load',onSceneLoaded);
-  // depth moves only for QA-approved moves listed in xfdepth_ok.json (empty list -> renderer never created, no extra downloads)
-  if(!EMBED&&window.NavmeXFDepth&&Q.get('xf')!=='legacy'){const goXF=()=>{try{const lowMem=(navigator.deviceMemory&&navigator.deviceMemory<=4)||/Mobi|Android|iPhone|iPad/i.test(navigator.userAgent);
-    const X=window.NavmeXFDepth({host:$('#inside'),A,pad,loadDepth,S,lowMem,okUrl:'xfdepth_ok.json',allowAll:Q.get('xf')==='all'||EMBED,cr1:+Q.get('xfcr1')||0,cr2:+Q.get('xfcr2')||0,ccos:+Q.get('xfccos')||0,step:+Q.get('xfstep')||0,mode:Q.get('xfmode')||(EMBED?'proj':''),hi:Q.get('xfhi')==='1',dlon:+Q.get('xfdlon')||0,dz:+Q.get('xfdz')||0,dx:+Q.get('xfdx')||0,dy:+Q.get('xfdy')||0});XFD=X.ok?X:null;if(Q.has('debug'))window.__xfd=XFD;}catch(e){console.warn('xfdepth disabled',e);XFD=null;}};
-    if(Q.get('xf')==='all'||EMBED)goXF();else fetch('xfdepth_ok.json',{cache:'no-cache'}).then(r=>r.ok?r.json():null).then(j=>{if(j&&Array.isArray(j.pairs)&&j.pairs.length)goXF();}).catch(()=>{});}
   mini=planSVG($('#map'),{small:true});bindSvgTap(mini,{radius:IS_TOUCH?5.5:4});
   setTags(tags,false);
   initInput();initTrimButton();initTrims();

@@ -4,7 +4,8 @@
 (function () {
   "use strict";
   const $ = id => document.getElementById(id);
-  const J = u => fetch(u).then(r => { if (!r.ok) throw new Error("Data request failed (" + r.status + ")"); return r.json(); });
+  const J = u => fetch(u.startsWith('/api/v1/public/')
+    ? (window.WF_CONFIG?.apiBase || '/api/v1/public/').replace(/\/?$/, '/') + u.slice('/api/v1/public/'.length) : u).then(r => { if (!r.ok) throw new Error("Data request failed (" + r.status + ")"); return r.json(); });
   const R = 6378137;
   let CFG, currentFloor, lastLoc = null, lastRoute = null;
 
