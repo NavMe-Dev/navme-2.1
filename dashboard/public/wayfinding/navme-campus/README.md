@@ -1,0 +1,1 @@
+UNCC hybrid overview wrapper. Based on navme-maps/maps/uncc-main-campus. Panorama, cloud assets and vendor dependencies remain on their existing hosts. Local adaptations add category labels and on-demand cloud detail. Keep the platform and dashboard copies synchronized.

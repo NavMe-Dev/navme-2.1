@@ -1,0 +1,423 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>NavMe Master Portal</title>
+  <link rel="icon" type="image/png" href="http://localhost:8780/img/favicon.png">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
+  <style>
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body {
+      font-family: "Inter", -apple-system, BlinkMacSystemFont, sans-serif;
+      background: radial-gradient(circle at 50% 20%, #1e2640 0%, #0d111c 100%);
+      color: #f1f5f9;
+      min-height: 100vh;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      padding: 24px;
+    }
+    .brand {
+      display: flex;
+      align-items: center;
+      gap: 12px;
+      margin-bottom: 28px;
+    }
+    .brand img {
+      width: 44px;
+      height: 44px;
+      border-radius: 10px;
+      box-shadow: 0 4px 16px rgba(0,0,0,0.4);
+    }
+    .brand h1 {
+      font-size: 26px;
+      font-weight: 700;
+      letter-spacing: -0.5px;
+      background: linear-gradient(135deg, #ffffff 40%, #94a3b8 100%);
+      -webkit-background-clip: text;
+      -webkit-text-fill-color: transparent;
+    }
+    .badge {
+      display: inline-block;
+      font-size: 11px;
+      font-weight: 600;
+      letter-spacing: 0.5px;
+      text-transform: uppercase;
+      padding: 4px 10px;
+      border-radius: 20px;
+      background: rgba(59, 130, 246, 0.15);
+      color: #60a5fa;
+      border: 1px solid rgba(59, 130, 246, 0.3);
+      margin-bottom: 12px;
+    }
+    /* Login Card */
+    .login-container {
+      background: rgba(26, 32, 53, 0.7);
+      backdrop-filter: blur(16px);
+      -webkit-backdrop-filter: blur(16px);
+      border: 1px solid rgba(255, 255, 255, 0.08);
+      border-radius: 20px;
+      padding: 36px 32px;
+      width: 100%;
+      max-width: 420px;
+      box-shadow: 0 20px 40px rgba(0, 0, 0, 0.5);
+      text-align: center;
+    }
+    .login-container h2 {
+      font-size: 20px;
+      font-weight: 600;
+      margin-bottom: 6px;
+    }
+    .login-container p {
+      font-size: 13px;
+      color: #94a3b8;
+      margin-bottom: 24px;
+    }
+    .form-group {
+      text-align: left;
+      margin-bottom: 18px;
+    }
+    .form-group label {
+      display: block;
+      font-size: 13px;
+      font-weight: 500;
+      color: #cbd5e1;
+      margin-bottom: 6px;
+    }
+    .form-group input {
+      width: 100%;
+      padding: 12px 14px;
+      background: rgba(15, 23, 42, 0.6);
+      border: 1px solid rgba(255, 255, 255, 0.12);
+      border-radius: 10px;
+      color: #fff;
+      font-size: 14px;
+      transition: all 0.2s;
+    }
+    .form-group input:focus {
+      outline: none;
+      border-color: #3b82f6;
+      box-shadow: 0 0 0 3px rgba(59, 130, 246, 0.25);
+    }
+    .btn-login {
+      width: 100%;
+      padding: 13px;
+      background: linear-gradient(135deg, #2563eb, #1d4ed8);
+      border: none;
+      border-radius: 10px;
+      color: #fff;
+      font-size: 15px;
+      font-weight: 600;
+      cursor: pointer;
+      box-shadow: 0 4px 14px rgba(37, 99, 235, 0.4);
+      transition: all 0.2s;
+      margin-top: 8px;
+    }
+    .btn-login:hover {
+      background: linear-gradient(135deg, #3b82f6, #2563eb);
+      transform: translateY(-1px);
+      box-shadow: 0 6px 20px rgba(37, 99, 235, 0.5);
+    }
+    .btn-login:disabled {
+      opacity: 0.6;
+      cursor: not-allowed;
+    }
+    .error-msg {
+      color: #f87171;
+      font-size: 13px;
+      margin-top: 14px;
+      display: none;
+    }
+
+    /* Portal (Two Cards) Screen */
+    .portal-container {
+      display: none;
+      width: 100%;
+      max-width: 900px;
+      animation: fadeIn 0.4s ease-out forwards;
+    }
+    @keyframes fadeIn {
+      from { opacity: 0; transform: translateY(12px); }
+      to { opacity: 1; transform: translateY(0); }
+    }
+    .portal-header {
+      text-align: center;
+      margin-bottom: 40px;
+    }
+    .portal-header h2 {
+      font-size: 28px;
+      font-weight: 700;
+      margin-bottom: 8px;
+    }
+    .portal-header p {
+      color: #94a3b8;
+      font-size: 15px;
+    }
+    .cards-grid {
+      display: grid;
+      grid-template-columns: repeat(2, 1fr);
+      gap: 28px;
+    }
+    @media (max-width: 700px) {
+      .cards-grid { grid-template-columns: 1fr; }
+    }
+    .app-card {
+      background: rgba(26, 32, 53, 0.7);
+      backdrop-filter: blur(16px);
+      -webkit-backdrop-filter: blur(16px);
+      border: 1px solid rgba(255, 255, 255, 0.08);
+      border-radius: 20px;
+      padding: 36px 30px;
+      cursor: pointer;
+      transition: all 0.25s cubic-bezier(0.16, 1, 0.3, 1);
+      position: relative;
+      overflow: hidden;
+      display: flex;
+      flex-direction: column;
+      justify-content: space-between;
+      min-height: 260px;
+    }
+    .app-card:hover {
+      transform: translateY(-6px);
+      border-color: rgba(59, 130, 246, 0.4);
+      box-shadow: 0 16px 36px rgba(0, 0, 0, 0.4), 0 0 28px rgba(59, 130, 246, 0.15);
+    }
+    .app-card .icon-box {
+      width: 58px;
+      height: 58px;
+      border-radius: 14px;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      margin-bottom: 20px;
+      font-size: 26px;
+    }
+    .card-spatial .icon-box {
+      background: linear-gradient(135deg, rgba(147, 51, 234, 0.2), rgba(79, 70, 229, 0.3));
+      border: 1px solid rgba(147, 51, 234, 0.4);
+      color: #c084fc;
+    }
+    .card-platform .icon-box {
+      background: linear-gradient(135deg, rgba(37, 99, 235, 0.2), rgba(14, 165, 233, 0.3));
+      border: 1px solid rgba(37, 99, 235, 0.4);
+      color: #38bdf8;
+    }
+    .app-card h3 {
+      font-size: 22px;
+      font-weight: 700;
+      margin-bottom: 8px;
+    }
+    .app-card p {
+      font-size: 14px;
+      color: #94a3b8;
+      line-height: 1.5;
+      margin-bottom: 24px;
+    }
+    .card-footer {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding-top: 18px;
+      border-top: 1px solid rgba(255, 255, 255, 0.06);
+    }
+    .card-footer span {
+      font-size: 13px;
+      font-weight: 600;
+      color: #38bdf8;
+      display: flex;
+      align-items: center;
+      gap: 6px;
+    }
+    .card-spatial .card-footer span {
+      color: #c084fc;
+    }
+    .logout-bar {
+      margin-top: 36px;
+      text-align: center;
+    }
+    .btn-logout {
+      background: none;
+      border: 1px solid rgba(255, 255, 255, 0.15);
+      color: #94a3b8;
+      font-size: 13px;
+      font-weight: 500;
+      padding: 8px 18px;
+      border-radius: 8px;
+      cursor: pointer;
+      transition: all 0.2s;
+    }
+    .btn-logout:hover {
+      background: rgba(255, 255, 255, 0.05);
+      color: #f1f5f9;
+      border-color: rgba(255, 255, 255, 0.3);
+    }
+  </style>
+</head>
+<body>
+
+  <div class="brand">
+    <img src="http://localhost:8780/img/favicon.png" alt="NavMe">
+    <h1>NavMe Master Portal</h1>
+  </div>
+
+  <!-- Login Form -->
+  <div class="login-container" id="loginCard">
+    <div class="badge">Master Access</div>
+    <h2>Super Admin Sign In</h2>
+    <p>Sign in once to access Spatial Studio and Platform</p>
+
+    <form id="masterLoginForm">
+      <div class="form-group">
+        <label for="adminEmail">Admin Email</label>
+        <input type="email" id="adminEmail" value="superadmin@navme.space" required autofocus>
+      </div>
+      <div class="form-group">
+        <label for="adminPassword">Password</label>
+        <input type="password" id="adminPassword" value="Superadmin" required>
+      </div>
+      <button type="submit" class="btn-login" id="loginBtn">Sign In</button>
+      <div class="error-msg" id="errMsg">Invalid email or password</div>
+    </form>
+  </div>
+
+  <!-- Two Cards Dashboard -->
+  <div class="portal-container" id="portalView">
+    <div class="portal-header">
+      <div class="badge">Signed in as Super Admin</div>
+      <h2>Select Destination</h2>
+      <p>Choose an environment to auto-login directly</p>
+    </div>
+
+    <div class="cards-grid">
+      <!-- Card 1: Spatial Studio -->
+      <div class="app-card card-spatial" id="btnSpatial">
+        <div>
+          <div class="icon-box">🌌</div>
+          <h3>Spatial Studio</h3>
+          <p>3D Digital Twin editor, Matterport alignment, POI configuration, media panels, and space analytics.</p>
+        </div>
+        <div class="card-footer">
+          <small style="color: #64748b;">Port 3001</small>
+          <span>Open Studio &rarr;</span>
+        </div>
+      </div>
+
+      <!-- Card 2: Platform -->
+      <div class="app-card card-platform" id="btnPlatform">
+        <div>
+          <div class="icon-box">🏛️</div>
+          <h3>Platform</h3>
+          <p>Indoor wayfinding management, navmesh generation, building publishing, elevators, and public routes.</p>
+        </div>
+        <div class="card-footer">
+          <small style="color: #64748b;">Port 8780</small>
+          <span>Open Platform &rarr;</span>
+        </div>
+      </div>
+    </div>
+
+    <div class="logout-bar">
+      <button class="btn-logout" id="logoutBtn">Log out</button>
+    </div>
+  </div>
+
+  <script>
+    const SUPERADMIN_EMAIL = "superadmin@navme.space";
+    const SUPERADMIN_PASS = "Superadmin";
+    const PLATFORM_API = "http://localhost:8780/api/v1";
+
+    const loginCard = document.getElementById("loginCard");
+    const portalView = document.getElementById("portalView");
+    const loginForm = document.getElementById("masterLoginForm");
+    const errMsg = document.getElementById("errMsg");
+
+    function checkExistingAuth() {
+      const isAuth = sessionStorage.getItem("navme_master_auth") === "true";
+      if (isAuth) {
+        showPortal();
+      }
+    }
+
+    function showPortal() {
+      loginCard.style.display = "none";
+      portalView.style.display = "block";
+    }
+
+    loginForm.addEventListener("submit", (e) => {
+      e.preventDefault();
+      const email = document.getElementById("adminEmail").value.trim().toLowerCase();
+      const pass = document.getElementById("adminPassword").value;
+
+      if (email === SUPERADMIN_EMAIL.toLowerCase() && pass === SUPERADMIN_PASS) {
+        sessionStorage.setItem("navme_master_auth", "true");
+        sessionStorage.setItem("navme_superadmin_session", JSON.stringify({
+          email: SUPERADMIN_EMAIL,
+          password: SUPERADMIN_PASS,
+          at: Date.now()
+        }));
+        errMsg.style.display = "none";
+        showPortal();
+      } else {
+        errMsg.style.display = "block";
+      }
+    });
+
+    document.getElementById("logoutBtn").addEventListener("click", () => {
+      sessionStorage.removeItem("navme_master_auth");
+      sessionStorage.removeItem("navme_superadmin_session");
+      portalView.style.display = "none";
+      loginCard.style.display = "block";
+    });
+
+    // Auto-login to Spatial Studio
+    document.getElementById("btnSpatial").addEventListener("click", () => {
+      const studioWindow = window.open("http://localhost:3001/access", "_blank");
+      // Pre-seed credentials so Spatial Studio recognizes the superadmin session
+      try {
+        const payload = JSON.stringify({
+          email: SUPERADMIN_EMAIL,
+          password: SUPERADMIN_PASS,
+          at: Date.now()
+        });
+        localStorage.setItem("navme_superadmin_session", payload);
+        sessionStorage.setItem("navme_superadmin_session", payload);
+      } catch (err) {}
+    });
+
+    // Auto-login to Platform Admin
+    document.getElementById("btnPlatform").addEventListener("click", async () => {
+      try {
+        // Authenticate with platform API
+        const res = await fetch(PLATFORM_API + "/auth/login", {
+          method: "POST",
+          headers: { "Content-Type": "application/x-www-form-urlencoded" },
+          body: new URLSearchParams({
+            username: SUPERADMIN_EMAIL,
+            password: SUPERADMIN_PASS
+          })
+        });
+
+        if (res.ok) {
+          const data = await res.json();
+          if (data.access_token) {
+            // Write token to localStorage for localhost:8780
+            localStorage.setItem("wf_admin_token", data.access_token);
+            // Open Platform admin with token pre-authenticated
+            window.open("http://localhost:8780/admin/#/", "_blank");
+            return;
+          }
+        }
+      } catch (err) {
+        console.error("Platform login failed:", err);
+      }
+      // Fallback
+      window.open("http://localhost:8780/admin/#/login", "_blank");
+    });
+
+    checkExistingAuth();
+  </script>
+</body>
+</html>

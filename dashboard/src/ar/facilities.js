@@ -225,6 +225,9 @@ export async function saveFacilityToDb(index, { translate = true, logAction } = 
     pos_x: facility.pos_x,
     pos_y: facility.pos_y,
     pos_z: facility.pos_z,
+    expected_pos_x: facility.expected_pos_x ?? facility.pos_x,
+    expected_pos_y: facility.expected_pos_y ?? facility.pos_y,
+    expected_pos_z: facility.expected_pos_z ?? facility.pos_z,
     is_active: facility.is_active,
   };
 

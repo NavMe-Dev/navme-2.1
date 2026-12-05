@@ -23,7 +23,38 @@ export function parseMatterportModelId(input) {
  * Prefer media_type=matterport; also accept model + mime marker for DBs
  * that have not applied the matterport check-constraint migration yet.
  */
+export const NAVME_TOUR_MIME = 'application/vnd.navme.tour';
+export const NAVME_MAPS_ORIGIN = 'https://navme-maps.onrender.com';
+
+/** Accept a map slug or its public NavMe Maps URL. */
+export function parseNavmeMapSlug(input) {
+  const raw = String(input || '').trim();
+  if (/^[a-z0-9]+(?:-[a-z0-9]+)*$/i.test(raw)) return raw.toLowerCase();
+  try {
+    const url = new URL(raw);
+    if (url.origin !== NAVME_MAPS_ORIGIN) return '';
+    const match = url.pathname.match(/^\/maps\/([a-z0-9]+(?:-[a-z0-9]+)*)\/?$/i);
+    return match ? match[1].toLowerCase() : '';
+  } catch { return ''; }
+}
+
+export function navmeMapUrl(input, mode = '') {
+  const slug = parseNavmeMapSlug(input);
+  if (!slug) return '';
+  const url = new URL(`/maps/${slug}/`, NAVME_MAPS_ORIGIN);
+  if (mode) url.searchParams.set('mode', mode);
+  return url.toString();
+}
+
+export function isNavmeTourMediaRow(item) {
+  if (String(item?.mime_type || '') === NAVME_TOUR_MIME) return true;
+  if (item?.metadata?.tour_provider === 'navme_maps') return true;
+  return Boolean(parseNavmeMapSlug(item?.media_url || item?.url)) && String(item?.media_url || item?.url || '').startsWith(NAVME_MAPS_ORIGIN + '/maps/');
+}
+
 export function isMatterportMediaRow(item) {
+  if (isNavmeTourMediaRow(item)) return true;
+
   if (!item) return false;
   if (item.media_type === 'matterport') return true;
   if (String(item.mime_type || '') === 'application/vnd.matterport.space') return true;

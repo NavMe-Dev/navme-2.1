@@ -107,7 +107,7 @@ test('a closed or replaced directions session cannot apply a pending arrival aim
 function previewController() {
   const c=environment();
   const source=read('mp_preview.js').replace('  window.MpPreview = {', `
-    window.__preview={bind:function(sdk,model){mpSdk=sdk;modelId=model||'test-model';},prepare:prepareRoute,face:faceAlongRoute};
+    window.__preview={bind:function(sdk,model){mpSdk=sdk;modelId=model||'test-model';},useNavme:function(url){navmeTourUrl=url;},prepare:prepareRoute,face:faceAlongRoute};
     window.MpPreview = {`);
   vm.runInContext(source,c);
   return c;
@@ -208,6 +208,54 @@ test('selecting a POI loads its fresh camera viewpoint and restores its exact sc
   assert.equal(zooms,0,'a saved view does not apply the legacy preview zoom');
   assert.deepEqual(plain({...poi,camera_viewpoint:before.camera_viewpoint}),before);
   assert.deepEqual(messages,[]);
+});
+
+test('NavMe POI selection maps the saved camera position to its own scan',async()=>{
+  const {c,sdk,requests,messages}=cameraScenario();
+  sdk.sdk.Model.getData=async()=>({sweeps:[
+    {id:'marker-near',position:{x:10,y:0,z:-20}},
+    {id:'saved-sweep',position:{x:50,y:0,z:6}}
+  ]});
+  c.__preview.useNavme('https://navme-maps.onrender.com/maps/uncc-main-campus/');
+  assert.equal(await c.MpPreview.focusPoi(savedPoi()),true);
+  assert.equal(requests.length,1);
+  assert.equal(sdk.calls[0].sid,'saved-sweep');
+  assert.deepEqual(sdk.calls[0].opts.rotation,{x:-12.5,y:38});
+  assert.deepEqual(sdk.rotations[0],sdk.calls[0].opts.rotation);
+  assert.deepEqual(messages,[]);
+});
+
+test('NavMe Starbucks uses the saved standing position and camera direction',async()=>{
+  const c=previewController(),sdk=fakeSdk();
+  sdk.sdk.Model.getData=async()=>({sweeps:[
+    {id:'starbucks-near',position:{x:179.17958,y:0.41555,z:-2.25090}},
+    {id:'starbucks-backed',position:{x:182.65231,y:0.4,z:-4.15206}}
+  ]});
+  c.__preview.bind(sdk.sdk);
+  c.__preview.useNavme('https://navme-maps.onrender.com/maps/uncc-main-campus/');
+  c.fetch=async()=>savedResponse(savedView({camera_position:{x:182.65231,y:1.44146,z:-4.15206},
+    camera_rotation:{pitch:23.06498,yaw:121.02749}}),'saved',{location_id:'starbucks'});
+  const poi={id:'starbucks',x:179.8464,y:2.7561,z:0.4,
+    expected_x:179.846400643209,expected_y:2.75606834072173,expected_z:2.19042532940068};
+  assert.equal(await c.MpPreview.focusPoi(poi),true);
+  assert.equal(sdk.calls[0].sid,'starbucks-backed');
+  assert.deepEqual(sdk.calls[0].opts.rotation,{x:23.06498,y:121.02749});
+  assert.deepEqual(sdk.rotations[0],sdk.calls[0].opts.rotation);
+});
+
+test('NavMe unsaved POI backs up to a connected scan for a framed view',async()=>{
+  const c=previewController(),sdk=fakeSdk();
+  sdk.sdk.Model.getData=async()=>({sweeps:[
+    {id:'near',position:{x:179.18,y:0.415,z:-2.25},neighbors:['backed']},
+    {id:'backed',position:{x:182.65,y:0.4,z:-4.15},neighbors:['near']}
+  ]});
+  c.__preview.bind(sdk.sdk);c.__preview.useNavme('https://navme-maps.onrender.com/maps/uncc-main-campus/');
+  c.fetch=async()=>({ok:false,status:404});
+  const poi={id:'starbucks',x:179.8464,y:2.7561,z:0.4,
+    expected_x:179.8464,expected_y:2.7561,expected_z:2.1904};
+  assert.equal(await c.MpPreview.focusPoi(poi),true);
+  assert.equal(sdk.calls[0].sid,'backed');
+  assert.ok(sdk.calls[0].opts.rotation.x<40);
 });
 
 test('selecting again uses a replacement saved on the server without reloading the model',async()=>{

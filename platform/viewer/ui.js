@@ -114,8 +114,9 @@ function wfDbg(level, source, message, meta) {
     const p = S[which];
     if (!p || p === "me") return;
     if (which === "to") {
-      const face = (p.expected_x != null) ? { x: p.expected_x, y: p.expected_y, z: p.expected_z } : { x: p.x, y: p.y, z: p.z };
-      if (window.MpPreview.focusPoi) window.MpPreview.focusPoi(p, { legacyFace: face });
+      const face = p.rotation || ((p.expected_x != null) ? { x: p.expected_x, y: p.expected_y, z: p.expected_z } : { x: p.x, y: p.y, z: p.z });
+      if (p.is_scan_point && window.MpPreview.restoreScanPoint) window.MpPreview.restoreScanPoint(p, p.rotation);
+      else if (window.MpPreview.focusPoi) window.MpPreview.focusPoi(p, { legacyFace: face });
       else window.MpPreview.focusAt({ x: p.x, y: p.y, z: p.z }, face);
     } else {
       if (window.MpPreview.focusPoi) window.MpPreview.focusPoi(p, { legacyFace: null });
@@ -534,11 +535,29 @@ function wfDbg(level, source, message, meta) {
     if (poiId) u.searchParams.set("to", poiId);
     location.href = u.toString();
   }
+  const normCat = v => String(v || "").trim().toLowerCase().replace(/[^a-z0-9]+/g, "_").replace(/^_|_$/g, "");
+  function matchesCategory(p, catKey) {
+    if (!p) return false;
+    if (!catKey || catKey === ALL_CAT) return true;
+    const k = normCat(catKey);
+    return p.category === catKey || p.category_id === catKey || p.categoryId === catKey ||
+      normCat(p.category) === k || normCat(p.category_name) === k ||
+      (Array.isArray(p.category_ids) && p.category_ids.includes(catKey)) ||
+      (Array.isArray(p.categories) && p.categories.some(x => x === catKey || normCat(x) === k));
+  }
   function search(txt, local) {
     txt = (txt || "").trim();
     if (!txt) return null;
-    const res = fuse.search(txt, { limit: 30 }).map(r => r.item);
-    if (!local && rfuse) res.push(...rfuse.search(txt, { limit: 10 }).map(r => r.item));
+    const run = q => {
+      const r = fuse.search(q, { limit: 30 }).map(x => x.item);
+      if (!local && rfuse) r.push(...rfuse.search(q, { limit: 10 }).map(x => x.item));
+      return r;
+    };
+    let res = run(txt);
+    if (!res.length && txt.includes(" · ")) {
+      const stripped = txt.split(" · ")[0].trim();
+      if (stripped) res = run(stripped);
+    }
     return res;
   }
   function renderAc(input, extra) {
@@ -572,13 +591,13 @@ function wfDbg(level, source, message, meta) {
     const selectedCategory = directionSearch ? directionCategories[input.id] : ALL_CAT;
     let res = search(txt, localOnly);
     if (directionSearch) {
-      res = (res || POIS.slice()).filter(p => selectedCategory === ALL_CAT || p.category === selectedCategory);
+      res = (res || POIS.slice()).filter(p => matchesCategory(p, selectedCategory));
       syncCategoryButtons(selectedCategory);
     }
     const list = $("acList"); let html = ""; acItems = [];
     if (extra) extra.forEach(x => { acItems.push(x); html += `<li role="option" id="ac${acItems.length - 1}"><span class="ic" style="background:${x.color}"><span class="ms fill">${x.icon}</span></span><span class="t"><b>${esc(x.label)}</b><div class="s">${esc(x.sub || "")}</div></span></li>`; });
     if (directionSearch && !txt.trim()) {
-      const remembered = recent().filter(id => selectedCategory === ALL_CAT || byId[id].category === selectedCategory);
+      const remembered = recent().filter(id => byId[id] && matchesCategory(byId[id], selectedCategory));
       if (remembered.length) {
         html += `<li class="hdr" role="presentation">${esc(t("viewer.recent"))}</li>`;
         remembered.forEach(id => { acItems.push({ poi: byId[id] }); html += itemHtml(byId[id], true, acItems.length - 1); });
@@ -592,6 +611,11 @@ function wfDbg(level, source, message, meta) {
     } else if (!res) {
       const rc = recent();
       if (rc.length) { html += `<li class="hdr" role="presentation">${esc(t("viewer.recent"))}</li>`; rc.forEach(id => { acItems.push({ poi: byId[id] }); html += itemHtml(byId[id], true, acItems.length - 1); }); }
+      const allRemaining = POIS.filter(p => !rc.includes(p.id)).sort((a, c) => String(a.name).localeCompare(String(c.name), undefined, { numeric: true }));
+      if (allRemaining.length) {
+        html += `<li class="hdr" role="presentation">${esc(t("viewer.allCategories") || "All")} (${allRemaining.length})</li>`;
+        allRemaining.forEach(p => { acItems.push({ poi: p }); html += itemHtml(p, false, acItems.length - 1); });
+      }
       // Cross-building places only on the building-picker screen; places mode stays in-building.
       if (input === $("q") && S.uxMode === "buildings") (WF.others || []).forEach(b => {
         const items = REMOTE.filter(p => p._remote.slug === b.slug).sort((a, c) => a.name.localeCompare(c.name, undefined, { numeric: true }));
@@ -601,6 +625,11 @@ function wfDbg(level, source, message, meta) {
       });
     } else if (!res.length) html += `<li class="hdr ac-message" role="presentation">${esc(t("viewer.noMatches", { q: txt }))}</li>`;
     else res.forEach(p => { acItems.push({ poi: p }); html += itemHtml(p, false, acItems.length - 1); });
+    const savedMatches = !directionSearch ? savedSearchMatches(txt) : [];
+    if (savedMatches.length) {
+      html += `<li class="hdr" role="presentation">Saved places</li>`;
+      savedMatches.forEach(item => { acItems.push({ saved: item }); html += `<li role="option" id="ac${acItems.length - 1}" aria-label="${esc(item.label || item.name)}"><span class="ic" style="background:rgba(26,115,232,.12)"><span class="ms fill">bookmark</span></span><span class="t"><b>${esc(item.label || item.name)}</b><div class="s">Saved place · ${esc(item.category || "Scan point")}</div></span></li>`; });
+    }
     if (!html) {
       list.innerHTML = "";
       acSel = -1;
@@ -630,6 +659,7 @@ function wfDbg(level, source, message, meta) {
     const it = acItems[i]; if (!it) return;
     const target = acTarget; closeAc();
     if (it.building) { enterBuilding(it.building.slug); return; }
+    if (it.saved) { const p = it.saved.is_scan_point ? savedScanPointPlace(it.saved) : byId[it.saved.id]; if (p) { target.value = p.name; selectPlace(p, { fly: true }); } return; }
     if (it.poi && it.poi._remote) { goBuilding(it.poi._remote.slug, it.poi.id); return; }
     if (target === $("q")) { if (it.poi) { pushRecent(it.poi.id); target.value = it.poi.name; target.blur(); setUxMode("places"); selectPlace(it.poi, { fly: true }); } }
     else {
@@ -699,6 +729,7 @@ function wfDbg(level, source, message, meta) {
       q.focus();
     };
     $("btnDirQuick").onclick = () => { setUxMode("places"); S.to = S.place || null; S.from = wf.lastLoc ? "me" : null; openDirections(); };
+    if ($("btnAmenities")) $("btnAmenities").onclick = () => { S.venueTab = "facilities"; showBuildingHome(); };
     if ($("bldgChip")) $("bldgChip").onclick = () => { showBuildingPicker(); try { $("q").focus(); } catch (e) {} };
     if ($("btnBrand")) $("btnBrand").onclick = () => { showBuildingPicker(); };
     // Start inside the current venue. The NavMe logo is the explicit entry point
@@ -709,6 +740,7 @@ function wfDbg(level, source, message, meta) {
   // ---------------- chips ----------------
   // Horizontally scrolling category chips; All opens the category directory.
   const ALL_CAT = "__all__";
+  const FAC_CAT = "__facilities__";
   function chipBtnHtml(c, l, icon, color) {
     return `<button class="chip" data-cat="${c}" aria-pressed="false"><span class="ms" style="color:${color}">${icon}</span>${l}</button>`;
   }
@@ -736,11 +768,19 @@ function wfDbg(level, source, message, meta) {
         event.preventDefault();
         event.stopPropagation();
         if (S.mode === "dir") {
-          const input = $(S.dirFocus === "from" ? "fromQ" : "toQ");
-          directionCategories[input.id] = button.dataset.cat;
-          input.focus();
-          renderAc(input);
-          closeSheet();
+          const input = $(S.dirFocus === "to" ? "toQ" : "fromQ");
+          const catKey = button.dataset.cat;
+          if (input) directionCategories[input.id] = catKey;
+          closeAc();
+          syncCategoryButtons(catKey);
+          document.body.classList.add("mp-sheet-shift");
+          if (catKey === ALL_CAT) {
+            showCategoryDirectory("half");
+          } else {
+            const items = POIS.filter(p => matchesCategory(p, catKey));
+            const title = (CHIPS().find(x => x[0] === catKey) || [, catKey])[1];
+            showCategoryList(items, title, "half");
+          }
           return;
         }
         toggleChip(button.dataset.cat);
@@ -793,18 +833,17 @@ function wfDbg(level, source, message, meta) {
       S.mode = "list"; showCategoryDirectory("half");
       return;
     }
-    const norm = v => String(v || "").trim().toLowerCase().replace(/[^a-z0-9]+/g, "_").replace(/^_|_$/g, "");
-    const matchesCat = (p, catKey) => {
-      const k = norm(catKey);
-      return p.category === catKey || p.category_id === catKey || p.categoryId === catKey ||
-        norm(p.category) === k || norm(p.category_name) === k ||
-        (Array.isArray(p.category_ids) && p.category_ids.includes(catKey)) ||
-        (Array.isArray(p.categories) && p.categories.some(x => x === catKey || norm(x) === k));
-    };
-    const items = POIS.filter(p => memberIds ? memberIds.has(String(p.id)) : matchesCat(p, S.filter));
+    if (S.filter === FAC_CAT) {
+      S.categoryPoiIds = null;
+      S.venueTab = "facilities";
+      showBuildingHome();
+      return;
+    }
+    const items = POIS.filter(p => memberIds ? memberIds.has(String(p.id)) : matchesCategory(p, S.filter));
     const title = (CHIPS().find(x => x[0] === c) || [, c])[1];
     S.categoryPoiIds = memberIds ? items.map(p => String(p.id)) : null;
-    S.mode = "list"; showCategoryList(items, title, "half");
+    S.mode = "list"; showCategoryList(items, title, "peek");
+    document.body.classList.add("mp-sheet-shift");
     if (items.length) {
       const fl = items.map(p => p.floor); const F = fl.includes(wf.currentFloor()) ? wf.currentFloor() : fl[0]; wf.setFloor(F);
       fitLonLat(items.map(p => p.lonlat), 1.8);
@@ -815,10 +854,10 @@ function wfDbg(level, source, message, meta) {
       const ids = new Set(S.categoryPoiIds);
       return POIS.filter(p => ids.has(String(p.id)));
     }
-    return S.filter === ALL_CAT ? POIS.slice() : POIS.filter(p => p.category === S.filter || p.category_id === S.filter || p.categoryId === S.filter || (Array.isArray(p.category_ids) && p.category_ids.includes(S.filter)) || (Array.isArray(p.categories) && p.categories.includes(S.filter)));
+    return S.filter === ALL_CAT ? POIS.slice() : POIS.filter(p => matchesCategory(p, S.filter));
   }
   function showCategoryList(items, title, state) {
-    if (S.filter === ALL_CAT) { showCategoryDirectory(state); return; }
+    if (S.filter === ALL_CAT && S.mode !== "dir") { showCategoryDirectory(state); return; }
     setSheet(listHtml(items, title), state || "half");
     $("sheet").classList.add("category-list");
     bindList(items);
@@ -831,7 +870,19 @@ function wfDbg(level, source, message, meta) {
     setSheet(`<h1 class="pname">${esc(t("viewer.allCategories") || "All")}</h1><ul class="category-directory">${rows}</ul>`, state || "half");
     $("sheet").classList.add("category-list");
     $("sheetBody").querySelectorAll("[data-list-category]").forEach(button => {
-      button.onclick = () => toggleChip(button.dataset.listCategory);
+      button.onclick = () => {
+        const key = button.dataset.listCategory;
+        if (S.mode === "dir") {
+          const input = $(S.dirFocus === "to" ? "toQ" : "fromQ");
+          if (input) directionCategories[input.id] = key;
+          syncCategoryButtons(key);
+          const items = POIS.filter(p => matchesCategory(p, key));
+          const title = (CHIPS().find(x => x[0] === key) || [, key])[1];
+          showCategoryList(items, title, "half");
+          return;
+        }
+        toggleChip(key);
+      };
     });
   }
   function listHtml(items, title) {
@@ -840,7 +891,30 @@ function wfDbg(level, source, message, meta) {
       return `<li data-id="${p.id}" tabindex="0" role="button" aria-label="${esc(p.name)}"><span class="ic" style="background:${rgb(c.color)}"><span class="ms fill">${c.icon}</span></span><div style="flex:1;min-width:0"><div>${esc(p.name)}</div><div class="muted">${esc(c.label)}</div></div>${sfBadge(p, true)}</li>`; }).join("") + "</ul>";
   }
   function bindList(items) {
-    $("sheetBody").querySelectorAll(".list li").forEach(li => { const go = () => selectPlace(byId[li.dataset.id], { fly: true }); li.onclick = go; li.onkeydown = (e) => { if (e.key === "Enter") go(); }; });
+    $("sheetBody").querySelectorAll(".list li").forEach(li => {
+      const go = () => {
+        const p = byId[li.dataset.id];
+        if (!p) return;
+        if (S.mode === "dir") {
+          const which = S.dirFocus === "to" ? "to" : "from";
+          S[which] = p;
+          pushRecent(p.id);
+          if (which === "from") S.locMeta = null;
+          syncDirFields();
+          if (S.from && S.to) computeRoute();
+          else {
+            const other = $(which === "from" ? "toQ" : "fromQ");
+            S.dirFocus = which === "from" ? "to" : "from";
+            closeSheet();
+            if (other) other.focus();
+          }
+          return;
+        }
+        selectPlace(p, { fly: true });
+      };
+      li.onclick = go;
+      li.onkeydown = (e) => { if (e.key === "Enter") go(); };
+    });
   }
 
   // ---------------- place card ----------------
@@ -1085,6 +1159,7 @@ function wfDbg(level, source, message, meta) {
       <div class="actions actions-row1">
         <button class="pill primary pill-sm" id="pDir"><span class="ms fill">directions</span>${esc(t("viewer.directions"))}</button>
         <button class="pill pill-sm" id="p3d"><span class="ms">view_in_ar</span>${esc(isMpMode() ? (t("viewer.viewInAr") || "View in AR") : t("viewer.viewIn3d"))}</button>
+        <button class="pill pill-sm pill-icon" id="pSave" aria-label="Save place" title="Save place"><span class="ms">bookmark_border</span></button>
         <button class="pill pill-sm pill-icon" id="pShare" aria-label="${esc(t("viewer.share"))}" title="${esc(t("viewer.share"))}"><span class="ms">share</span></button>
       </div>
       ${galleryUrls.length > 1 ? `<div class="photo-gallery" aria-label="${esc(t("viewer.photoOf", { name: p.name }))}">${galleryUrls.map((u, i) => `<img class="photo gallery-img" src="${esc(u)}" alt="${esc(i === 0 ? t("viewer.photoOf", { name: p.name }) : t("viewer.photoNear", { name: p.name }))}" loading="lazy" decoding="async">`).join("")}</div>`
@@ -1097,6 +1172,8 @@ function wfDbg(level, source, message, meta) {
         ${!shop && (p.description || p.note) ? `<li><span class="ms">info</span><div>${esc(p.description || p.note)}</div></li>` : ""}
       </ul>`, o.sheet || (isMpMode() ? "placeMp" : "half"));
     $("pDir").onclick = () => { S.to = p; S.from = wf.lastLoc ? "me" : defaultFrom(p); openDirections(); };
+    const saveButton = $("pSave");
+    if (saveButton) { syncSavedButton(saveButton, p); saveButton.onclick = () => toggleSavedPlace(p); }
     $("pShare").onclick = share;
     if (shop) bindShopTabs($("sheetBody"));
     // ArcGIS's 3D fly-to needs the map view, which MP mode hides entirely (mp_background.js)
@@ -1273,7 +1350,7 @@ function wfDbg(level, source, message, meta) {
       fetchData: async slug => {
         const base = ((window.WF_CONFIG && WF_CONFIG.apiBase) || "/api/v1/public/").replace(/\/?$/, "/");
         const response = await fetch(base + "buildings/" + encodeURIComponent(slug) + "/explore", {cache: "no-cache"});
-        if (!response.ok) throw new Error("Explore unavailable");
+        if (!response.ok) return { building_slug: slug, pois: (WF.cfg && WF.cfg.pois) || [], categories: (WF.cfg && WF.cfg.categories) || [], facilities: (WF.cfg && WF.cfg.facilities) || [] };
         return response.json();
       },
       apply: () => {
@@ -1320,7 +1397,95 @@ function wfDbg(level, source, message, meta) {
       } else if (state.status === "error") {
         panel.innerHTML = venueMessage(exploreText("viewer.exploreErrorTitle", "Couldn't load places"), exploreText("viewer.exploreErrorBody", "We're having trouble showing places right now. Please try again."), true);
       } else if (tab === "facilities") {
-        panel.innerHTML = `<ul class="venue-facilities">${facilities.map(f => `<li><span class="ms" aria-hidden="true">${esc(LUCIDE_TO_MS[f.icon_key] || "info")}</span><div><strong>${esc(f.facility_name)}</strong>${f.facility_category ? `<div class="muted">${esc(f.facility_category)}</div>` : ""}</div></li>`).join("")}</ul>`;
+        const grouped = new Map();
+        facilities.forEach(f => {
+          const g = String(f.facility_category || "Amenities").trim() || "Amenities";
+          if (!grouped.has(g)) grouped.set(g, []);
+          grouped.get(g).push(f);
+        });
+        const refPos = (wf && wf.lastLoc) || { x: 0, y: 0, z: 0 };
+        const distMeters = f => Math.round(Math.hypot((Number(f.pos_x) || 0) - (refPos.x || 0), (Number(f.pos_z) || 0) - (refPos.z || 0)));
+        const fmtWalk = m => `${m} m · ${Math.max(1, Math.round(m / 75))} min`;
+        const facById = new Map(facilities.map(f => [String(f.id), f]));
+        const goFacility = f => {
+          if (!f) return;
+          const px = Number(f.pos_x ?? f.x ?? 0), py = Number(f.pos_y ?? f.y ?? 0), pz = Number(f.pos_z ?? f.z ?? 0);
+          const hasExp = !!(Number(f.expected_pos_x) || Number(f.expected_pos_y) || Number(f.expected_pos_z));
+          const ex = hasExp ? Number(f.expected_pos_x) : px, ey = hasExp ? Number(f.expected_pos_y) : py, ez = hasExp ? Number(f.expected_pos_z) : pz;
+          const poiLike = {
+            id: f.id, name: f.facility_name, category: f.facility_category || "Amenities",
+            floor: f.floor || (wf && wf.currentFloor && wf.currentFloor()) || "",
+            x: px, y: -pz, z: py,
+            sdk: { x: px, y: py, z: pz },
+            is_facility: true,
+            expected_x: ex, expected_y: -ez, expected_z: ey,
+            pos_x: px, pos_y: py, pos_z: pz,
+            expected_pos_x: ex, expected_pos_y: ey, expected_pos_z: ez,
+            lonlat: [px, -pz]
+          };
+          if (!byId[poiLike.id]) {
+            byId[poiLike.id] = poiLike;
+            if (!POIS.some(x => String(x.id) === String(poiLike.id))) POIS.push(poiLike);
+            if (typeof buildSearchIndex === "function") buildSearchIndex();
+          }
+          selectPlace(poiLike, { fly: true });
+        };
+
+        const renderGrid = (filterTxt = "") => {
+          const q = filterTxt.trim().toLowerCase();
+          const entries = [...grouped.entries()].filter(([gName, items]) =>
+            !q || gName.toLowerCase().includes(q) || items.some(f => f.facility_name.toLowerCase().includes(q))
+          );
+          const tiles = entries.map(([gName, items]) => {
+            const iconName = esc(LUCIDE_TO_MS[items[0].icon_key] || "info");
+            return `<button type="button" class="fac-tile" data-fac-cat="${esc(gName)}" style="display:flex;flex-direction:column;align-items:center;justify-content:center;gap:6px;padding:12px 6px;border:1px solid #e2e8f0;border-radius:12px;background:#f8fafc;cursor:pointer;text-align:center">
+              <span style="width:36px;height:36px;border-radius:10px;background:#e0edff;color:#2563eb;display:flex;align-items:center;justify-content:center"><span class="ms" style="font-size:20px">${iconName}</span></span>
+              <span style="font-size:12px;font-weight:600;color:#0f172a;line-height:1.2">${esc(gName)}</span>
+              <span class="muted" style="font-size:11px">${items.length}</span>
+            </button>`;
+          }).join("");
+          panel.innerHTML = `<div style="display:flex;flex-direction:column;gap:10px">
+            <input type="search" id="facSearchInput" value="${esc(filterTxt)}" placeholder="Search nearby facilities..." style="width:100%;box-sizing:border-box;padding:8px 12px;border:1px solid #cbd5e1;border-radius:10px;font-size:13px" />
+            <div style="display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px">${tiles || `<div class="muted" style="grid-column:1/-1;padding:12px 0">No matching facilities</div>`}</div>
+          </div>`;
+          const inp = panel.querySelector("#facSearchInput");
+          if (inp) {
+            inp.oninput = () => renderGrid(inp.value);
+          }
+          panel.querySelectorAll(".fac-tile").forEach(btn => {
+            btn.onclick = () => renderCategoryResults(btn.dataset.facCat);
+          });
+        };
+
+        const renderCategoryResults = (gName) => {
+          const items = (grouped.get(gName) || []).slice().sort((a, b) => distMeters(a) - distMeters(b));
+          const listHtml = items.map(f => {
+            const m = distMeters(f);
+            const iconName = esc(LUCIDE_TO_MS[f.icon_key] || "info");
+            return `<li><button type="button" class="fac-res-btn" data-fac-id="${esc(f.id)}" style="width:100%;display:flex;align-items:center;gap:10px;padding:10px 6px;border:0;border-bottom:1px solid #e2e8f0;background:none;text-align:left;cursor:pointer">
+              <span style="width:36px;height:36px;border-radius:10px;background:#e0edff;color:#2563eb;display:flex;align-items:center;justify-content:center;flex-shrink:0"><span class="ms" style="font-size:20px">${iconName}</span></span>
+              <div style="flex:1;min-width:0">
+                <div style="font-weight:600;font-size:14px;color:#0f172a">${esc(f.facility_name)}</div>
+                <div class="muted" style="font-size:12px"><span class="ms" style="font-size:14px;vertical-align:middle">directions_walk</span> ${fmtWalk(m)}${f.floor ? ` · ${esc(f.floor)}` : ""}</div>
+              </div>
+              <span class="ms muted" style="font-size:18px">chevron_right</span>
+            </button></li>`;
+          }).join("");
+          panel.innerHTML = `<div>
+            <div style="display:flex;align-items:center;gap:8px;margin-bottom:8px">
+              <button type="button" id="facBackBtn" style="border:1px solid #cbd5e1;background:#fff;border-radius:8px;padding:4px 8px;cursor:pointer;display:flex;align-items:center"><span class="ms" style="font-size:18px">arrow_back</span></button>
+              <strong style="font-size:15px">Nearby ${esc(gName)} (${items.length})</strong>
+            </div>
+            <ul style="list-style:none;margin:0;padding:0">${listHtml}</ul>
+          </div>`;
+          const back = panel.querySelector("#facBackBtn");
+          if (back) back.onclick = () => renderGrid();
+          panel.querySelectorAll(".fac-res-btn").forEach(btn => {
+            btn.onclick = () => goFacility(facById.get(btn.dataset.facId));
+          });
+        };
+
+        renderGrid();
       } else {
         const cards = WFExplore.cards(POIS, state.data, {venue: slug, venueName: info.name,
           thumbnail: thumbFor, shops: WF.shopsByPoiId || {}, localize: localized});
@@ -1370,11 +1535,7 @@ function wfDbg(level, source, message, meta) {
     renderVenueTab(); ensureExplore();
   }
   function showHome() {
-    // Mobile open: building gallery. Deep links / desk: places for current building.
-    const q = pageQuery();
-    const deep = !!(q.get("to") || q.get("from") || q.get("me") || q.get("mode") === "dir");
-    if (isMobileUx() && !deep && S.uxMode !== "places") showBuildingPicker();
-    else showBuildingHome();
+    showBuildingHome();
   }
   function buildingSwitcherHtml(opts) {
     opts = opts || {};
@@ -1910,6 +2071,8 @@ function wfDbg(level, source, message, meta) {
     if (isMpMode() && window.MpPreview && window.MpPreview.prepareWalk) {
       let total = 0;
       try { total = await window.MpPreview.prepareWalk(mpRoutePayload()); } catch (_) { /* ignore */ }
+      if (S.mode !== "nav") return;
+      if (!total && document.body.classList.contains("navme-tour-bg")) { exitNav(); return; }
       if (total) {
         const pt0 = window.MpPreview.sweepPointAt ? window.MpPreview.sweepPointAt(0) : null;
         updateNavBannerChrome(pt0 ? nearestNavStepIndex(pt0) : 0);
@@ -2028,6 +2191,7 @@ function wfDbg(level, source, message, meta) {
     if (s.type === "arrive" && !isMpMode()) toast(t("viewer.youArrived", { name: nameOf(S.to) }));
   }
   function exitNav() {
+    window.MpPreview?.returnToNavme?.();
     if (isMpMode() && window.MpPreview && window.MpPreview.cancelWalkTo) window.MpPreview.cancelWalkTo();
     S.mode = "dir"; S.sim = null; document.body.classList.remove("nav");
     $("navBanner").hidden = true; $("navBar").hidden = true; placeMe(); applyPadding();
@@ -2421,10 +2585,20 @@ function wfDbg(level, source, message, meta) {
         if (btn.disabled) return;
         btn.disabled = true;
         btn.setAttribute("aria-busy", "true");
-        if (typeof closeDirectionsIfOpen === "function") closeDirectionsIfOpen();
-        document.body.classList.remove("nav", "dir");
+        // Keep an already-entered From/To route visible while the Matterport
+        // camera switches between Inside and Dollhouse. The directions sheet
+        // should not be discarded just because the user wants the overview.
+        if (S.mode === "dir" || S.route) document.body.classList.add("dir");
         window.MpPreview.toggleHomeView().then(res => {
           if (!res || res.stale) return;
+          if (window.MpPreview.setRouteMarkers && S.route) {
+            const points = (S.route.smoothed && S.route.smoothed.length ? S.route.smoothed : S.route.nodes) || [];
+            const first = points[0], last = points[points.length - 1];
+            if (first && last) window.MpPreview.setRouteMarkers([
+              { kind: "from", position: first, label: S.from === "me" ? "Your location" : nameOf(S.from) },
+              { kind: "to", position: last, label: nameOf(S.to) || "Destination" },
+            ]);
+          }
           btn.classList.toggle("on", !!(res && res.active));
           btn.querySelector(".ms").textContent = (res && res.active) ? "arrow_back" : "my_location";
           if (res.ok === false) toast(t("viewer.mpViewFailed"));
@@ -2579,6 +2753,7 @@ function wfDbg(level, source, message, meta) {
     window.addEventListener("resize", () => { if (!sh.hidden) setSheetState(sh.dataset.state || "peek"); });
   }
   function closeSheet() {
+    document.body.classList.remove("mp-sheet-shift");
     const sh = $("sheet");
     sh.hidden = true;
     sh.style.height = "";
@@ -2595,6 +2770,125 @@ function wfDbg(level, source, message, meta) {
 
   // ---------------- drawer / menu ----------------
   let drawerReturnFocus = null;
+  const ACCOUNT_KEY = "navme_wayfinding_account";
+  let accountCreateMode = false;
+  function accountSession() {
+    try { return JSON.parse(localStorage.getItem(ACCOUNT_KEY) || "null"); } catch (_) { return null; }
+  }
+  function setAccountUi() {
+    const session = accountSession();
+    const label = $("viewerAccountLabel");
+    const shareButton = document.querySelector(".viewer-account-share");
+    if (label) label.textContent = session?.phone ? `Profile · ${session.fullName || session.phone}` : "Sign in to view your profile";
+    if (shareButton) shareButton.hidden = !session?.phone;
+    const signout = $("viewerAccountSignOut");
+    if (signout) signout.hidden = !session?.phone;
+  }
+  function openAccountSheet() {
+    const sheet = $("accountSheet"); if (!sheet) return;
+    const session = accountSession();
+    $("accountTitle").textContent = session?.phone ? "Your profile" : (accountCreateMode ? "Create a Wayfinding account" : "Sign in to Wayfinding");
+    $("accountHint").textContent = session?.phone ? `Signed in as ${session.fullName || session.phone}. Your location is shared only when you choose Share my location.` : (accountCreateMode ? "Enter your name and phone number." : "Sign in with your phone number.");
+    $("accountName").value = session?.fullName || "";
+    $("accountPhone").value = session?.phone || "";
+    $("accountError").hidden = true;
+    $("accountProfile").hidden = !session?.phone;
+    $("accountProfileEmail").textContent = session?.fullName ? `${session.fullName} · ${session.phone}` : (session?.phone || "");
+    $("accountForm").hidden = !!session?.phone;
+    $("accountNameWrap").hidden = !accountCreateMode || !!session?.phone;
+    $("accountName").required = accountCreateMode && !session?.phone;
+    $("accountSubmit").textContent = accountCreateMode ? "Create account" : "Sign in";
+    $("accountCreate").textContent = accountCreateMode ? "Already have an account? Sign in" : "Create an account";
+    sheet.hidden = false;
+    $("accountName").focus();
+  }
+  function closeAccountSheet() { if ($("accountSheet")) $("accountSheet").hidden = true; }
+  function normalizePhoneInput(value) {
+    const raw = String(value || "").trim();
+    const hasPlus = raw.startsWith("+");
+    const digits = raw.replace(/\D/g, "").slice(0, 15);
+    return { digits, normalized: (hasPlus ? "+" : "") + digits };
+  }
+  function formatPhoneInput(value) {
+    const { digits } = normalizePhoneInput(value);
+    if (!digits) return "";
+    // Keep the common US presentation shown in the design reference while
+    // leaving other countries in readable international groups.
+    if (digits.length === 11 && digits.startsWith("1")) return `+1 (${digits.slice(1, 4)}) ${digits.slice(4, 7)}-${digits.slice(7)}`;
+    if (digits.length === 10) return `${digits.slice(0, 3)} ${digits.slice(3, 6)} ${digits.slice(6)}`;
+    return digits.replace(/(\d{3})(?=\d)/g, "$1 ").trim();
+  }
+  function validatePhoneInput(showState = true) {
+    const input = $("accountPhone"), hint = $("accountPhoneHint");
+    if (!input) return false;
+    const { digits } = normalizePhoneInput(input.value);
+    const valid = digits.length >= 7 && digits.length <= 15;
+    if (showState) {
+      input.classList.toggle("phone-invalid", !!digits && !valid);
+      input.classList.toggle("phone-valid", valid);
+      input.setAttribute("aria-invalid", valid ? "false" : "true");
+      if (hint) { hint.classList.toggle("invalid", !!digits && !valid); hint.textContent = valid ? "Phone number looks good." : (digits ? "Enter 7–15 digits, including country code if needed." : "Enter 7–15 digits, including country code if needed."); }
+    }
+    return valid;
+  }
+  function signOutViewerAccount() {
+    localStorage.removeItem(ACCOUNT_KEY);
+    setAccountUi();
+    closeAccountSheet();
+    toast("Signed out of Wayfinding.");
+  }
+  async function signInViewerAccount(event) {
+    event.preventDefault();
+    const name = $("accountName").value.trim();
+    const phone = normalizePhoneInput($("accountPhone").value).normalized;
+    const error = $("accountError"), submit = $("accountSubmit");
+    error.hidden = true; submit.disabled = true;
+    try {
+      if (!validatePhoneInput(true)) throw new Error("Enter a valid phone number with 7–15 digits.");
+      const sb = window.WF_SUPABASE;
+      if (!sb) throw new Error("Account service is still loading. Try again.");
+      if (accountCreateMode) {
+        if (!name) throw new Error("Enter your name.");
+        const response = await fetch(`${sb.url}/rpc/wayfinding_register`, {
+          method: "POST", headers: { apikey: sb.anonKey, Authorization: `Bearer ${sb.anonKey}`, "Content-Type": "application/json" },
+          body: JSON.stringify({ p_name: name, p_phone: phone })
+        });
+        const rows = response.ok ? await response.json() : null;
+        const profile = Array.isArray(rows) ? rows[0] : rows;
+        if (!response.ok || !profile?.id) throw new Error("Could not create account. Check the name and phone number.");
+        localStorage.setItem(ACCOUNT_KEY, JSON.stringify({ fullName: profile.full_name, phone: profile.phone, userId: profile.id }));
+        accountCreateMode = false; setAccountUi();
+        const pendingAfterCreate = pendingSavePlace;
+        closeAccountSheet();
+        if (pendingAfterCreate) openSavePlace(pendingAfterCreate);
+        else toast("Account created.");
+        return;
+      }
+      const response = await fetch(`${sb.url}/rpc/wayfinding_login`, {
+        method: "POST", headers: { apikey: sb.anonKey, Authorization: `Bearer ${sb.anonKey}`, "Content-Type": "application/json" },
+        body: JSON.stringify({ p_phone: phone })
+      });
+      const rows = response.ok ? await response.json() : null;
+      const profile = Array.isArray(rows) ? rows[0] : rows;
+      if (!profile?.id) throw new Error("No account found for this phone number. Choose Create an account first.");
+      localStorage.setItem(ACCOUNT_KEY, JSON.stringify({ fullName: profile.full_name, phone: profile.phone, userId: profile.id }));
+      setAccountUi();
+      const pendingAfterLogin = pendingSavePlace;
+      closeAccountSheet();
+      if (pendingAfterLogin) openSavePlace(pendingAfterLogin);
+      else toast("Signed in.");
+    } catch (err) {
+      error.textContent = String(err?.message || "Could not sign in."); error.hidden = false;
+    } finally { submit.disabled = false; }
+  }
+  function shareMyLocation() {
+    const session = accountSession();
+    if (!session?.phone) { openAccountSheet(); return; }
+    if (!wf.lastLoc) { toast("Tap the location button first, then try again."); return; }
+    const url = shareUrl({ kind: "view", includeMe: true });
+    if (navigator.share && !isDesk()) navigator.share({ title: "My NavMe location", url }).catch(() => {});
+    else copyText(url);
+  }
   function syncSidebarPreferences() {
     $("togLarge").checked = document.body.classList.contains("large");
     const light = !document.body.classList.contains("dark");
@@ -2604,6 +2898,135 @@ function wfDbg(level, source, message, meta) {
   function focusVenueSearch() {
     closeDirectionsIfOpen(); setUxMode("places");
     $("q").focus(); $("q").select(); renderAc($("q"));
+  }
+  function savedPlacesKey() {
+    const slug = (WF.building && WF.building.slug) || (WF.cfg && WF.cfg.slug) || "default";
+    const account = accountSession();
+    const owner = account?.userId || account?.phone || "guest";
+    return `navme_saved_places:${slug}:${owner}`;
+  }
+  // Keep a building-independent phone backup as well as the legacy per-building
+  // key. This prevents saved places disappearing when the published building slug
+  // or the login RPC's user id changes between viewer sessions.
+  function savedPlacesPhoneKey() {
+    const phone = String(accountSession()?.phone || "").replace(/\D/g, "");
+    return phone ? `navme_saved_places:v2:${phone}` : null;
+  }
+  function savedPlaces() {
+    try {
+      const keys = [savedPlacesKey(), savedPlacesPhoneKey()].filter(Boolean);
+      const account = accountSession();
+      // Read older keys for this account and merge them into the canonical phone
+      // key, recovering places created before the viewer switched to Matterport.
+      for (let i = 0; i < localStorage.length; i++) {
+        const key = localStorage.key(i) || "";
+        if (key.startsWith("navme_saved_places:") && (account?.userId && key.endsWith(`:${account.userId}`) || account?.phone && key.endsWith(`:${account.phone}`))) keys.push(key);
+      }
+      const merged = new Map();
+      keys.forEach(key => {
+        const value = JSON.parse(localStorage.getItem(key) || "[]");
+        if (Array.isArray(value)) value.forEach(item => { if (item && item.id != null) merged.set(String(item.id), item); });
+      });
+      const out = [...merged.values()].sort((a, b) => Number(b.savedAt || 0) - Number(a.savedAt || 0)).slice(0, 50);
+      const canonical = savedPlacesPhoneKey();
+      if (canonical && out.length) localStorage.setItem(canonical, JSON.stringify(out));
+      return out;
+    } catch (_) { return []; }
+  }
+  function savedSearchMatches(query) {
+    if (!accountSession()?.phone) return [];
+    const q = String(query || "").trim().toLowerCase();
+    return savedPlaces().filter(item => !q || `${item.label} ${item.name} ${item.category}`.toLowerCase().includes(q));
+  }
+  function savedPlaceId(p) {
+    if (p && p.id != null && String(p.id).trim()) return String(p.id);
+    const coords = [p?.lon, p?.lat, p?.x, p?.y, p?.z].map(v => v == null ? "" : Number(v).toFixed ? Number(v).toFixed(5) : String(v)).join(",");
+    return `place:${String(p?.name || "saved").trim().toLowerCase()}|${String(p?.floor || "")}|${coords}`;
+  }
+  function savePlace(p, label) {
+    const id = savedPlaceId(p);
+    const items = savedPlaces().filter(x => String(x.id) !== id);
+    items.unshift({ id, name: p.name, label: label || p.name, category: p.is_scan_point ? "Scan point" : cat(p).label, floor: p.floor || "", code: p.code || "", x: p.x, y: p.y, z: p.z, rotation: p.rotation || null, scanId: p.scanId || null, is_scan_point: !!p.is_scan_point, savedAt: Date.now() });
+    const value = JSON.stringify(items.slice(0, 50));
+    localStorage.setItem(savedPlacesKey(), value);
+    const phoneKey = savedPlacesPhoneKey();
+    if (phoneKey) localStorage.setItem(phoneKey, value);
+  }
+  function removeSavedPlace(id) {
+    const value = JSON.stringify(savedPlaces().filter(x => String(x.id) !== String(id)));
+    localStorage.setItem(savedPlacesKey(), value);
+    const phoneKey = savedPlacesPhoneKey();
+    if (phoneKey) localStorage.setItem(phoneKey, value);
+  }
+  function isSavedPlace(p) { return savedPlaces().some(x => String(x.id) === savedPlaceId(p)); }
+  function syncSavedButton(button, p) {
+    const saved = isSavedPlace(p); button.classList.toggle("on", saved); button.querySelector(".ms").textContent = saved ? "bookmark" : "bookmark_border"; button.title = saved ? "Remove saved place" : "Save place";
+  }
+  let pendingSavePlace = null;
+  function openSavePlace(p, options = {}) {
+    if (!p) { toast("Open a place or scan point first, then choose Save place."); return; }
+    pendingSavePlace = p;
+    if (!accountSession()?.phone) {
+      closeSavePlace();
+      openAccountSheet();
+      toast("Sign in before saving a place.");
+      return;
+    }
+    $("savePlaceName").value = options.custom ? "" : (savedPlaces().find(item => String(item.id) === savedPlaceId(p))?.label || p.name || "Saved place");
+    $("savePlaceError").hidden = true;
+    $("savePlaceHint").hidden = true;
+    $("savePlaceConfirm").textContent = "Save place";
+    $("savePlaceSheet").hidden = false;
+    $("savePlaceName").focus();
+    $("savePlaceName").select();
+  }
+  function closeSavePlace() { pendingSavePlace = null; $("savePlaceSheet").hidden = true; }
+  function toggleSavedPlace(p) {
+    if (!accountSession()?.phone) { openSavePlace(p); return; }
+    openSavePlace(p);
+  }
+  function showSavedPlaces(state) {
+    if (!accountSession()?.phone) {
+      closeSheet();
+      openAccountSheet();
+      toast("Sign in to view and save places.");
+      return;
+    }
+    S.mode = "saved";
+    const items = savedPlaces();
+    const rows = items.map(item => `<li><button type="button" class="recent-open" data-saved-open="${esc(item.id)}"><span class="ic" style="background:rgba(26,115,232,.12)"><span class="ms fill" aria-hidden="true">bookmark</span></span><span class="recent-text"><span>${esc(item.label || item.name)}</span><span class="muted">${esc(item.name)} · ${esc(item.category || "Place")}</span></span></button><button type="button" class="ib recent-remove" data-saved-remove="${esc(item.id)}" aria-label="Remove ${esc(item.label || item.name)}"><span aria-hidden="true">×</span></button></li>`).join("");
+    setSheet(`<div class="saved-title-row"><h1 class="pname">Saved places${items.length ? ` <span class="muted">(${items.length})</span>` : ""}</h1><button type="button" class="pill primary saved-add-btn" id="savedAddCurrent"><span class="ms">bookmark_add</span> Add</button></div>${items.length ? `<ul class="list recent-list">${rows}</ul>` : `<p class="muted">Go to a place or scan point, open its details, and save it with your own name.</p>`}`, state || "half");
+    $("savedAddCurrent").onclick = async () => {
+      const matterportActive = isMpMode() || document.body.classList.contains("mp-bg-mode");
+      if (matterportActive && window.MpPreview?.currentScanPoint) {
+        const point = await window.MpPreview.currentScanPoint();
+        if (point) { openSavePlace({ ...point, id: `scan:${point.scanId || point.x + ":" + point.y}`, name: "Scan point", floor: point.floorIndex || "", is_scan_point: true }, { custom: true }); return; }
+        openSavePlace({ id: `scan:pending:${Date.now()}`, name: "Scan point", is_scan_point: true, _needsCapture: true }, { custom: true });
+        return;
+      }
+      if (S.place) { openSavePlace(S.place, { custom: true }); return; }
+      toast("Open a POI or stand at a Matterport scan point first.");
+    };
+    $("sheetBody").querySelectorAll("[data-saved-open]").forEach(button => button.onclick = async () => {
+      const item = items.find(x => String(x.id) === button.dataset.savedOpen);
+      if (item?.is_scan_point && isMpMode() && window.MpPreview?.thumbnailSweepNodes && !(wf.nav.nodes || []).length) {
+        const nodes = await window.MpPreview.thumbnailSweepNodes();
+        if (nodes?.length) wf.nav.nodes = nodes;
+      }
+      const p = item && item.is_scan_point ? savedScanPointPlace(item) : byId[button.dataset.savedOpen];
+      if (p) selectPlace(p, { fly: true });
+    });
+    $("sheetBody").querySelectorAll("[data-saved-remove]").forEach(button => button.onclick = () => { removeSavedPlace(button.dataset.savedRemove); showSavedPlaces($("sheet").dataset.state); });
+  }
+  function savedScanPointPlace(item) {
+    const nodes = (wf && wf.nav && wf.nav.nodes) || [];
+    let nearest = null, best = Infinity;
+    nodes.forEach(n => {
+      if (n.x == null || n.y == null || item.x == null || item.y == null) return;
+      const d = Math.hypot(Number(n.x) - Number(item.x), Number(n.y) - Number(item.y));
+      if (d < best) { best = d; nearest = n; }
+    });
+    return { id: nearest?.id || item.id, name: item.label || item.name || "Saved scan point", code: item.scanId || "", category: "Scan point", floor: item.floor || (nearest && nearest.floor) || "", x: Number(item.x), y: Number(item.y), z: Number(item.z || 0), rotation: item.rotation || null, is_scan_point: true };
   }
   function showRecentSearches(state) {
     S.mode = "recent";
@@ -2644,6 +3067,36 @@ function wfDbg(level, source, message, meta) {
   function bindDrawer() {
     $("btnMenu").onclick = openDrawer; $("scrim").onclick = closeDrawer;
     $("drawerClose").onclick = closeDrawer;
+    setAccountUi();
+    $("accountClose").onclick = closeAccountSheet;
+    $("accountCancel").onclick = closeAccountSheet;
+    $("accountSheet").addEventListener("click", event => { if (event.target === $("accountSheet")) closeAccountSheet(); });
+    $("accountForm").addEventListener("submit", signInViewerAccount);
+    $("accountPhone").addEventListener("input", event => {
+      const raw = event.target.value;
+      const formatted = formatPhoneInput(raw);
+      if (raw !== formatted) event.target.value = formatted;
+      validatePhoneInput(true);
+    });
+    $("accountPhone").addEventListener("blur", () => validatePhoneInput(true));
+    $("accountCreate").onclick = () => { accountCreateMode = !accountCreateMode; openAccountSheet(); };
+    $("accountSignOut").onclick = signOutViewerAccount;
+    $("viewerAccountSignOut").onclick = signOutViewerAccount;
+    $("accountProfileClose").onclick = closeAccountSheet;
+    $("savePlaceClose").onclick = closeSavePlace;
+    $("savePlaceSheet").addEventListener("click", event => { if (event.target === $("savePlaceSheet")) closeSavePlace(); });
+    $("savePlaceConfirm").onclick = async () => {
+      if (!pendingSavePlace) return;
+      const label = $("savePlaceName").value.trim();
+      if (!label) { $("savePlaceError").textContent = "Enter a name for this saved place."; $("savePlaceError").hidden = false; return; }
+      if (pendingSavePlace._needsCapture) {
+        const point = await window.MpPreview?.currentScanPoint?.();
+        if (!point) { $("savePlaceError").textContent = "Matterport is still positioning the camera. Stay on the scan point and press Save again."; $("savePlaceError").hidden = false; return; }
+        pendingSavePlace = { ...pendingSavePlace, ...point, id: `scan:${point.scanId || point.x + ":" + point.y}`, name: "Scan point", _needsCapture: false };
+      }
+      const wasSaved = isSavedPlace(pendingSavePlace);
+      savePlace(pendingSavePlace, label); const p = pendingSavePlace; closeSavePlace(); toast(wasSaved ? "Saved place updated." : "Saved to Saved places."); const button = $("pSave"); if (button && p) syncSavedButton(button, p);
+    };
     $("btnMenu").setAttribute("aria-controls", "drawer");
     $("btnMenu").setAttribute("aria-expanded", "false");
     const dh = document.querySelector(".drawhead");
@@ -2656,12 +3109,16 @@ function wfDbg(level, source, message, meta) {
     };
     $("appearanceSelect").onchange = () => { $("togHC").checked = $("appearanceSelect").value === "light"; $("togHC").onchange(); };
     $("drawer").querySelectorAll("button.ditem").forEach(b => b.onclick = () => {
+      if (b.id === "viewerAccountSignOut") { signOutViewerAccount(); return; }
       const a = b.dataset.act; closeDrawer();
       if (a === "building") { closeDirectionsIfOpen(); showBuildingHome(); setSheetState("half"); }
       if (a === "search") focusVenueSearch();
       if (a === "directions") { closeDirectionsIfOpen(); openDirections(); }
       if (a === "recent") { closeDirectionsIfOpen(); showRecentSearches(); }
+      if (a === "saved") { closeDirectionsIfOpen(); showSavedPlaces(); }
       if (a === "share") share();
+      if (a === "account") openAccountSheet();
+      if (a === "share-location") shareMyLocation();
       if (a === "language") showLanguageSheet();
       if (a === "help") { closeDirectionsIfOpen(); showHelp(); }
       if (a === "dev") { const d = $("devWrap"); d.hidden = !d.hidden; toast(d.hidden ? t("viewer.devHidden") : t("viewer.devShown")); }

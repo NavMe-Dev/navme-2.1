@@ -603,6 +603,37 @@ function bootEditor(container) {
       void setMatterportSelectedLabel(null);
       return;
     }
+    const facIdx = facilityPanel.getSelectedIndex?.() ?? -1;
+    if (facIdx >= 0 && facIdx < facilitiesData.length && facilitiesData[facIdx]?.id) {
+      const fac = facilitiesData[facIdx];
+      const label = String(fac.facility_name || 'Amenity');
+      const key = matterportSelectionKey('facility', fac.id);
+      if (key && matterportMoveDismissedKey === key) {
+        setMatterportMoveTarget(null);
+        void setMatterportSelectedLabel({ kind: 'facility', id: fac.id, label });
+        return;
+      }
+      if (key && matterportMoveDismissedKey && matterportMoveDismissedKey !== key) {
+        matterportMoveDismissedKey = null;
+      }
+      const editingExpected =
+        facilityPanel.getXyzEditTarget?.() === 'expected' && isSuperAdminMapRole();
+      const moveX = Number(editingExpected ? (fac.expected_pos_x ?? fac.pos_x) : fac.pos_x) || 0;
+      const moveY = Number(editingExpected ? (fac.expected_pos_y ?? fac.pos_y) : fac.pos_y) || 0;
+      const moveZ = Number(editingExpected ? (fac.expected_pos_z ?? fac.pos_z) : fac.pos_z) || 0;
+      setMatterportMoveTarget({
+        kind: 'facility',
+        id: String(fac.id),
+        index: facIdx,
+        label,
+        xyzTarget: editingExpected ? 'expected' : 'nav',
+        x: moveX,
+        y: moveY,
+        z: moveZ,
+      });
+      void setMatterportSelectedLabel(null);
+      return;
+    }
     matterportMoveDismissedKey = null;
     setMatterportMoveTarget(null);
     void setMatterportSelectedLabel(null);
@@ -648,6 +679,33 @@ function bootEditor(container) {
         return;
       }
       apply(pt);
+      return;
+    }
+    if (target.kind === 'facility') {
+      const editingExpected =
+        (target.xyzTarget === 'expected' || facilityPanel.getXyzEditTarget?.() === 'expected') &&
+        isSuperAdminMapRole();
+      const fac = facilitiesData[target.index];
+      if (fac) {
+        if (editingExpected) {
+          fac.expected_pos_x = pt.x;
+          fac.expected_pos_y = pt.y;
+          fac.expected_pos_z = pt.z;
+        } else {
+          updateFacilityPosition(target.index, pt.x, pt.y, pt.z);
+        }
+        if (phase === 'end') {
+          facilityPanel.selectByIndex?.(target.index, { fly: false });
+          saveFacilityToDb(target.index, { translate: false })
+            .then(() => {
+              if (facilitiesData[target.index]) {
+                return syncMatterportEntityTags({ facilities: [facilitiesData[target.index]] });
+              }
+            })
+            .then(() => ensureMatterportMovePinsHidden())
+            .catch((err) => console.warn('[space-map] facility move save', err));
+        }
+      }
       return;
     }
     if (target.kind === 'media') {
@@ -2745,6 +2803,11 @@ function bootEditor(container) {
   });
 
   ensureMpModesToolbar();
+  if (new URLSearchParams(location.search).get('editor') === 'navmesh') {
+    import('./ui/navmesh-editor.js').then(({ mountNavmeshEditor }) => mountNavmeshEditor({
+      prepare: () => prepareMatterportDollhouseOverlays('Preparing navmesh geometry…'),
+    }));
+  }
 
   navToggleBtn?.addEventListener('click', async () => {
     if (!hasSuperadminSession()) return;

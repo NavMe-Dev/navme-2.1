@@ -166,6 +166,59 @@ function matterportMeshesProxyPlugin() {
   };
 }
 
+function spaWayfindingDevFallbackPlugin() {
+  return {
+    name: 'spa-wayfinding-dev-fallback',
+    configureServer(server) {
+      // Vite's public middleware serves files, not directory indexes. Resolve
+      // this standalone page before the dashboard SPA fallback handles it.
+      server.middlewares.use((req, res, next) => {
+        const url = new URL(req.url || '/', 'http://localhost');
+        if ((req.method === 'GET' || req.method === 'HEAD') &&
+            (url.pathname === '/navmesh-editor' || url.pathname === '/navmesh-editor/')) {
+          req.url = '/navmesh-editor/index.html' + url.search;
+        }
+        next();
+      });
+      const viewerDir = path.resolve(__dirname, 'public', 'wayfinding');
+      const mime = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.json': 'application/json', '.png': 'image/png', '.jpg': 'image/jpeg', '.webp': 'image/webp', '.wasm': 'application/wasm', '.navmesh': 'application/octet-stream' };
+      server.middlewares.use((req, res, next) => {
+        const raw = req.url || '';
+        const pathOnly = raw.split('?')[0];
+        if (req.method !== 'GET' || !(pathOnly === '/wayfinding' || pathOnly.startsWith('/wayfinding/'))) return next();
+        const suffix = pathOnly === '/wayfinding' || pathOnly === '/wayfinding/' ? 'index.html' : pathOnly.slice('/wayfinding/'.length);
+        const file = path.resolve(viewerDir, suffix);
+        if (!file.startsWith(viewerDir + path.sep) || !fs.existsSync(file) || !fs.statSync(file).isFile()) { res.statusCode = 404; res.end('Wayfinding asset not found'); return; }
+        res.statusCode = 200; res.setHeader('Content-Type', mime[path.extname(file).toLowerCase()] || 'application/octet-stream');
+        let body = fs.readFileSync(file);
+        if (suffix === 'index.html') {
+          // The public Matterport viewer expects the platform API's published
+          // manifest/config endpoints. Keep those requests on the local platform
+          // API, backed by the dev Supabase project, when mounted in Studio.
+          const bootstrap = '<script>window.WF_CONFIG={apiBase:"http://127.0.0.1:8780/api/v1/public/",venue:"all",building:"uncc-main-campus"};(function(){var u=new URL(location.href);if(!u.searchParams.has("mp")){u.searchParams.set("mp","1");u.searchParams.set("b","uncc-main-campus");history.replaceState(null,"",u.toString());}})();</script>';
+          body = Buffer.from(body.toString()
+            .replace('<base href="/">', '<base href="/wayfinding/">')
+            .replace('<head>', '<head>' + bootstrap));
+        }
+        res.end(body);
+      });
+      // The copied viewer contains a few same-origin public API requests. Proxy
+      // those to the local Wayfinding API so viewer-data, categories and route
+      // metadata come from the same dev project as the Matterport manifest.
+      server.middlewares.use(async (req, res, next) => {
+        const pathOnly = (req.url || '').split('?')[0];
+        if (!pathOnly.startsWith('/api/v1/public/')) return next();
+        try {
+          const upstream = await fetch(`http://127.0.0.1:8780${req.url}`, { method: req.method, headers: { accept: req.headers.accept || '*/*' } });
+          res.statusCode = upstream.status;
+          const type = upstream.headers.get('content-type'); if (type) res.setHeader('Content-Type', type);
+          res.end(Buffer.from(await upstream.arrayBuffer()));
+        } catch (error) { res.statusCode = 502; res.end(JSON.stringify({ error: String(error?.message || error) })); }
+      });
+    },
+  };
+}
+
 function matterportTagsProxyPlugin() {
   return {
     name: 'matterport-tags-proxy',
@@ -223,6 +276,7 @@ export default defineConfig({
     googleTranslateProxyPlugin(),
     matterportTagsProxyPlugin(),
     matterportMeshesProxyPlugin(),
+    spaWayfindingDevFallbackPlugin(),
     {
       name: 'spa-production-fallbacks',
       closeBundle() {

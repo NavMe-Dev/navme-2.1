@@ -49,7 +49,7 @@ require([
   }
   window.WF.ready.then(() => { CFG = window.WF.cfg; const F = CFG.files;
     const lightMp = isMpMode();
-    return Promise.all([J(D(F.georef)), lightMp ? Promise.resolve(null) : J(D(F.floors)), J(D(F.nav_graph)), lightMp ? Promise.resolve(null) : J(D(F.walkgrid)), J(D(F.pois)), lightMp ? Promise.resolve({nodes:[],edges:[]}) : J(D(F.mp_graph_raw)),
+    return Promise.all([J(D(F.georef)), lightMp ? Promise.resolve(null) : J(D(F.floors)), J(D(F.nav_graph)).catch(() => ({ nodes: [], edges: [] })), lightMp ? Promise.resolve(null) : J(D(F.walkgrid)), J(D(F.pois)), lightMp ? Promise.resolve({nodes:[],edges:[]}) : J(D(F.mp_graph_raw)),
       F.navmesh && !lightMp ? J(D(F.navmesh)).catch(() => null) : Promise.resolve(null),
       // Live NavMe POIs (Supabase). These are the real places; the published pois.json
       // holds pipeline-detected entrances. Null on failure so the viewer still loads.
@@ -77,6 +77,21 @@ require([
       J("/api/v1/public/buildings/" + encodeURIComponent(wfSlug()) + "/translations").catch(() => ({ poi_names: {}, category_names: {} }))]); })
     .then(([georef, floorsData, nav, walkgrid, pois, rawGraph, navmesh, navmePois, navmeCategories, navmeStairChains, navmeShops, arRef, navmeTranslations]) => {
       if (!floorsData) floorsData = lightweightFloors(georef, nav);
+      if ((!Array.isArray(navmePois) || !navmePois.length) && Array.isArray(CFG.pois) && CFG.pois.length) {
+        const toNavmeShape = (p) => ({
+          id: p.id, name: p.name, category: p.category || "room",
+          category_id: p.category_id, category_ids: p.category_ids, categories: p.categories,
+          x: Number(p.pos_x ?? p.x ?? 0), y: Number(p.pos_y ?? p.y ?? 0), z: Number(p.pos_z ?? p.z ?? 0),
+          expected_pos_x: Number(p.expected_pos_x ?? p.pos_x ?? 0),
+          expected_pos_y: Number(p.expected_pos_y ?? p.pos_y ?? 0),
+          expected_pos_z: Number(p.expected_pos_z ?? p.pos_z ?? 0),
+          floor: p.floor || "", is_facility: !!p.is_facility
+        });
+        navmePois = [...CFG.pois.map(toNavmeShape), ...(CFG.facilities || []).map(toNavmeShape)];
+      }
+      if ((!Array.isArray(navmeCategories) || !navmeCategories.length) && Array.isArray(CFG.categories) && CFG.categories.length) {
+        navmeCategories = CFG.categories;
+      }
       pois._navme = navmePois;
       pois._navmeTranslations = navmeTranslations || { poi_names: {}, category_names: {} };
       window.WF.shopsByPoiId = {};
@@ -497,6 +512,8 @@ require([
           const hasMarker = [p.x, p.y, p.z].every(Number.isFinite);
           const x = hasMarker ? p.x : null, y = hasMarker ? -p.z : null, z = hasMarker ? p.y : null; // SDK -> model
           const o = { id: String(p.id), name: p.name, names: poiNamesById[String(p.id)] || null, category: p.category || "room",
+                      category_id: p.category_id, category_ids: p.category_ids, categories: p.categories,
+                      is_facility: !!p.is_facility,
                       x: x, y: y, z: z, floor: hasMarker ? floorFor(z) : (p.floor || (ordered[0] || {}).id || "F1"),
                       sdk: hasMarker ? { x: p.x, y: p.y, z: p.z } : null };
           if (p.camera_viewpoint != null) o.camera_viewpoint = p.camera_viewpoint;
@@ -566,7 +583,20 @@ require([
           else window.addEventListener("mp-background-ready", warm, { once: true });
         }
       }
-      const poiById = {}; pois.pois.forEach(p => poiById[p.id] = p);
+      const poiById = {}; pois.pois.forEach(p => {
+        if (!p.sdk && p.pos_x != null && p.pos_y != null && p.pos_z != null) {
+          p.sdk = { x: Number(p.pos_x), y: Number(p.pos_y), z: Number(p.pos_z) };
+        }
+        poiById[p.id] = p;
+      });
+      (cfg.facilities || []).forEach(f => {
+        if (f && f.id && !poiById[f.id]) {
+          if (!f.sdk && f.pos_x != null && f.pos_y != null && f.pos_z != null) {
+            f.sdk = { x: Number(f.pos_x), y: Number(f.pos_y), z: Number(f.pos_z) };
+          }
+          poiById[f.id] = f;
+        }
+      });
       // Floor labels come from Building.floors.label (platform's own Postgres, plain text —
       // not a Supabase translation column like poi_names/category_names). Almost every
       // building uses the plain "Floor N" convention though, so that one pattern gets
@@ -816,8 +846,19 @@ require([
           // which has no such gap for the same two points.
           if (nr && !nr.error && !nr.partial) r = nr;
         }
-        // Graph fallback only when both ends actually have graph nodes.
-        if (!r && fromNode && to.nearest_node) r = WFRouting.route(fromNode, to.nearest_node, { stepFree: !!opts.stepFree });
+        // Graph fallback: snap POIs/facilities without precomputed nearest_node to the nearest graph node.
+        if (!r) {
+          if (!fromNode && fromPoi && Number.isFinite(fromPoi.x) && Number.isFinite(fromPoi.y)) {
+            const sn = WFRouting.snap(fromPoi.x, fromPoi.y, fromPoi.floor || undefined);
+            if (sn && sn.node) fromNode = sn.node.id;
+          }
+          let toNode = to.nearest_node || null;
+          if (!toNode && Number.isFinite(to.x) && Number.isFinite(to.y)) {
+            const sn = WFRouting.snap(to.x, to.y, to.floor || undefined);
+            if (sn && sn.node) toNode = sn.node.id;
+          }
+          if (fromNode && toNode) r = WFRouting.route(fromNode, toNode, { stepFree: !!opts.stepFree });
+        }
         if (!r) {
           lastRoute = null; drawRoute();
           const message = opts.stepFree ? "We couldn't find a route without stairs. You can switch to Walking to see other available routes. Walking may include stairs." : "We couldn't find a route to your destination. Try choosing another starting point or destination.";

@@ -1,0 +1,926 @@
+/* NavMe Tour Player v3 — own implementation (Pannellum + three.js), Matterport-style navigation & SDK bridge. */
+(function(){
+'use strict';
+const Q=new URLSearchParams(location.search);
+const EMBED=Q.has('embed');
+if(Q.get('ui')==='0') document.body.classList.add('noui');
+const D2R=Math.PI/180, R2D=180/Math.PI, pad=n=>String(n).padStart(3,'0');
+const TILE={path:'/%l/%s%y_%x',fallbackPath:'/1/%s0_0',extension:'webp',tileResolution:512,maxLevel:1,cubeResolution:512};
+const UA=navigator.userAgent||'';
+const IS_IOS=/iP(hone|od|ad)/.test(UA)||(navigator.platform==='MacIntel'&&(navigator.maxTouchPoints||0)>1);
+const IS_TOUCH=('ontouchstart' in window)||((navigator.maxTouchPoints||0)>0)||(window.matchMedia&&matchMedia('(pointer:coarse)').matches);
+const IS_MOBILE=IS_IOS||/Mobi|Android|iPhone|iPad|iPod/i.test(UA);
+const LOW_MEM=(navigator.deviceMemory&&navigator.deviceMemory<=4)||IS_MOBILE;
+function syncModeClass(m){
+  if(typeof MODES==='undefined')return;
+  const add=m===MODES.DOLLHOUSE?'mode-dollhouse':m===MODES.FLOORPLAN?'mode-floorplan':'mode-inside';
+  for(const el of [document.documentElement,document.body]){el.classList.remove('mode-inside','mode-dollhouse','mode-floorplan');el.classList.add(add);}
+}
+function layoutClass(){const w=innerWidth,h=innerHeight,phone=w<700||(IS_MOBILE&&w<900)||(IS_TOUCH&&w<700);
+  const tablet=!phone&&IS_TOUCH&&w<=1100;
+  const cls=(el,n,on)=>el.classList.toggle(n,!!on);
+  for(const el of [document.documentElement,document.body]){cls(el,'touch',IS_TOUCH);cls(el,'ios',IS_IOS);cls(el,'phone',phone);cls(el,'tablet',tablet);cls(el,'narrow',w<700);cls(el,'short',h<500);} }
+layoutClass();
+window.__navmeDpr=(IS_MOBILE||(IS_TOUCH&&Math.min(screen.width,screen.height)<700))?Math.min(window.devicePixelRatio||1,LOW_MEM?1:1.5):(window.devicePixelRatio||1);
+if(IS_MOBILE)TILE.maxLevel=Math.min(TILE.maxLevel,3);
+const MODES={INSIDE:'mode.inside',DOLLHOUSE:'mode.dollhouse',FLOORPLAN:'mode.floorplan'};
+const $=s=>document.querySelector(s);
+/* asset base: config.js (window.NAVME_TOUR_CONFIG.assetBase) or ?assets=<url> (same origin or allow-listed host only) */
+const CFG=window.NAVME_TOUR_CONFIG||{};
+let AB=CFG.assetBase||'assets/';
+(()=>{const qa=Q.get('assets');if(!qa)return;try{const u=new URL(qa,location.href);
+  if(u.origin===location.origin||(u.protocol==='https:'&&(CFG.allowedAssetHosts||[]).includes(u.hostname)))AB=u.href;}catch(e){}})();
+if(!/\/$/.test(AB))AB+='/';
+const A=p=>AB+p;
+
+/* ---------- observables + events ---------- */
+class Obs{constructor(v){this.v=v;this.s=new Set();}get(){return this.v}set(v){this.v=v;this.s.forEach(f=>{try{f(v)}catch(e){console.error(e)}})}sub(f){this.s.add(f);try{f(this.v)}catch(e){}return()=>this.s.delete(f)}}
+const evh={};
+function on(n,f){(evh[n]=evh[n]||new Set()).add(f);return()=>evh[n].delete(f)}
+function emit(n,d){(evh[n]||[]).forEach(f=>{try{f(d)}catch(e){console.error(e)}});bridge.event(n,d);}
+const OB={'sweep.current':new Obs(null),'sweep.data':new Obs([]),'camera.pose':new Obs(null),'mode.current':new Obs(MODES.INSIDE),
+  'room.current':new Obs(null),'room.data':new Obs([]),'floor.current':new Obs(null),'floor.data':new Obs([]),'tag.data':new Obs([]),'trim.data':new Obs([]),
+  'measurement.data':new Obs([]),'measurement.mode':new Obs(false),'pointer.intersection':new Obs(null),'label.data':new Obs([]),
+  'tour.current':new Obs({index:-1,playing:false}),'tour.data':new Obs([]),'voice.state':new Obs(null)};
+
+/* ---------- vector helpers ---------- */
+const sub=(a,b)=>[a[0]-b[0],a[1]-b[1],a[2]-b[2]], add=(a,b)=>[a[0]+b[0],a[1]+b[1],a[2]+b[2]], mul=(a,s)=>[a[0]*s,a[1]*s,a[2]*s];
+const dot=(a,b)=>a[0]*b[0]+a[1]*b[1]+a[2]*b[2], cross=(a,b)=>[a[1]*b[2]-a[2]*b[1],a[2]*b[0]-a[0]*b[2],a[0]*b[1]-a[1]*b[0]];
+const len=a=>Math.hypot(a[0],a[1],a[2]), norm=a=>{const l=len(a)||1;return[a[0]/l,a[1]/l,a[2]/l]};
+const dirYP=(yaw,pitch)=>{const y=yaw*D2R,p=pitch*D2R;return[Math.cos(p)*Math.cos(y),-Math.cos(p)*Math.sin(y),Math.sin(p)]};
+const yawOf=v=>Math.atan2(-v[1],v[0])*R2D, pitchOf=v=>Math.asin(Math.max(-1,Math.min(1,v[2]/len(v))))*R2D;
+// Matterport skybox yaw is local to each scan; the map uses model XY coordinates.
+const worldYaw=(local,id=cur)=>local+(S?.[id]?.panoYaw||0);
+const panoYaw=(world,id=cur)=>world-(S?.[id]?.panoYaw||0);
+const xyz=p=>Array.isArray(p)?p:[p.x,p.y,p.z], obj=p=>({x:+p[0].toFixed(3),y:+p[1].toFixed(3),z:+p[2].toFixed(3)});
+function fmtImperial(m){let inch=m/0.0254,ft=Math.floor(inch/12);inch=Math.round((inch-ft*12)*4)/4;if(inch>=12){ft++;inch-=12}
+  const fr={0:'',0.25:'¼',0.5:'½',0.75:'¾'}[inch%1]||'';return `${ft}′ ${Math.floor(inch)}${fr}″`;}
+const fmtDist=m=>`${m.toFixed(2)} m · ${fmtImperial(m)}`;
+
+/* ---------- state ---------- */
+let M,S,NB={},ROOMS=[],ROOM_BY_ID={},ROOM_OF={},FLOORS=[],viewer,cur=-1,mode=MODES.INSIDE,PLAN,TOUR=[];
+layoutClass();syncModeClass(mode);
+const cam=()=>{const s=S[cur];return[s.x,s.y,s.z]};
+
+/* ---------- depth maps (deflate-compressed, row-delta uint16) ---------- */
+const depthLo=new Map(), depthHi=new Map(), depthPending=new Map();
+async function inflate(buf){const ds=new DecompressionStream('deflate');return new Uint8Array(await new Response(new Blob([buf]).stream().pipeThrough(ds)).arrayBuffer());}
+function loadDepth(id,hi){
+  const cache=hi?depthHi:depthLo,key=(hi?'h':'l')+id;
+  if(cache.has(id))return Promise.resolve(cache.get(id));
+  if(depthPending.has(key))return depthPending.get(key);
+  const W=hi?1024:512,H=W/2,unit=hi?0.001:0.01;
+  const p=fetch(A(`depth/${pad(id)}_${hi?'hi':'lo'}.bin`)).then(r=>{if(!r.ok)throw new Error('depth '+r.status);return r.arrayBuffer()}).then(inflate).then(u8=>{
+    const d=new Uint16Array(u8.buffer,u8.byteOffset,W*H);
+    for(let r=0;r<H;r++){let acc=0;const o=r*W;for(let c=0;c<W;c++){acc=(acc+d[o+c])&0xffff;d[o+c]=acc;}}
+    const D={W,H,d,unit};cache.set(id,D);depthPending.delete(key);
+    if(cache.size>(hi?4:20)){for(const k of cache.keys()){if(k!==cur){cache.delete(k);break;}}}
+    return D;}).catch(error=>{depthPending.delete(key);throw error;});
+  depthPending.set(key,p);return p;}
+function sampleDepth(D,dir){
+  const lon=Math.atan2(-dir[1],dir[0]),lat=Math.asin(Math.max(-1,Math.min(1,dir[2])));
+  const u=Math.floor((lon+Math.PI)/(2*Math.PI)*D.W)%D.W,v=Math.min(D.H-1,Math.max(0,Math.floor((Math.PI/2-lat)/Math.PI*D.H)));
+  let x=D.d[v*D.W+u];
+  if(!x){for(const[du,dv] of [[1,0],[-1,0],[0,1],[0,-1]]){const y=D.d[Math.min(D.H-1,Math.max(0,v+dv))*D.W+(u+du+D.W)%D.W];if(y){x=y;break;}}}
+  return x*D.unit;}
+function pixDir(D,u,v){const lon=(u+0.5)/D.W*2*Math.PI-Math.PI,lat=Math.PI/2-(v+0.5)/D.H*Math.PI;return[Math.cos(lat)*Math.cos(lon),-Math.cos(lat)*Math.sin(lon),Math.sin(lat)];}
+/* raycast from the current sweep along dir -> {position,normal,floor,distance} */
+function raycast(dir,preferHi){
+  if(cur<0)return null;const D=(preferHi&&depthHi.get(cur))||depthLo.get(cur)||depthHi.get(cur);if(!D)return null;
+  const d=sampleDepth(D,dir);if(!d)return null;const c=cam(),P=add(c,mul(dir,d));
+  const lon=Math.atan2(-dir[1],dir[0]),lat=Math.asin(dir[2]);
+  const u=Math.floor((lon+Math.PI)/(2*Math.PI)*D.W)%D.W,v=Math.min(D.H-2,Math.max(1,Math.floor((Math.PI/2-lat)/Math.PI*D.H)));
+  const pt=(uu,vv)=>{const r=D.d[vv*D.W+((uu+D.W)%D.W)]*D.unit;return r?add(c,mul(pixDir(D,(uu+D.W)%D.W,vv),r)):null};
+  const k=2,a=pt(u-k,v),b=pt(u+k,v),e=pt(u,v-k),f=pt(u,v+k);
+  let n=[0,0,1];if(a&&b&&e&&f){n=norm(cross(sub(b,a),sub(f,e)));if(dot(n,dir)>0)n=mul(n,-1);}
+  const fl=S[cur].floor,floor=(n[2]>0.75&&P[2]<fl+0.35)||P[2]<fl+0.08;
+  if(floor)n=[0,0,1];
+  return{position:P,normal:n,floor,distance:d};}
+
+/* ---------- view projection (matches Pannellum's rectilinear renderer) ---------- */
+const ov=$('#ov'),ctx=ov.getContext('2d');
+function basis(){const y=worldYaw(viewer.getYaw())*D2R,p=viewer.getPitch()*D2R;
+  return{F:[Math.cos(p)*Math.cos(y),-Math.cos(p)*Math.sin(y),Math.sin(p)],R:[-Math.sin(y),-Math.cos(y),0],U:[-Math.cos(y)*Math.sin(p),Math.sin(y)*Math.sin(p),Math.cos(p)],
+    W:ov.clientWidth,H:ov.clientHeight,f:(ov.clientWidth/2)/Math.tan(viewer.getHfov()*D2R/2)};}
+function project(P,B){B=B||basis();const v=sub(P,cam()),z=dot(v,B.F);if(z<0.05)return null;return[B.W/2+B.f*dot(v,B.R)/z,B.H/2-B.f*dot(v,B.U)/z,z];}
+function unproject(sx,sy,B){B=B||basis();return norm(add(B.F,add(mul(B.R,(sx-B.W/2)/B.f),mul(B.U,-(sy-B.H/2)/B.f))));}
+
+/* ---------- overlay drawing: floor cursor, measurements, tag stems ---------- */
+let hover=null,mouse=null,dragging=false,dirty=true,measureStart=null;
+function ring(P,n,r,B,style){
+  let a=Math.abs(n[2])<0.9?norm(cross(n,[0,0,1])):[1,0,0];const b=cross(n,a);const pts=[];
+  for(let i=0;i<=40;i++){const t=i/40*2*Math.PI;const q=project(add(P,add(mul(a,r*Math.cos(t)),mul(b,r*Math.sin(t)))),B);if(!q)return;pts.push(q);}
+  ctx.beginPath();pts.forEach((q,i)=>i?ctx.lineTo(q[0],q[1]):ctx.moveTo(q[0],q[1]));ctx.closePath();
+  if(style.fill){ctx.fillStyle=style.fill;ctx.fill();}
+  ctx.lineWidth=style.w||2;ctx.strokeStyle=style.stroke;ctx.stroke();}
+function drawOverlay(){
+  const dpr=window.devicePixelRatio||1,W=ov.clientWidth,H=ov.clientHeight;
+  if(ov.width!==Math.round(W*dpr)||ov.height!==Math.round(H*dpr)){ov.width=Math.round(W*dpr);ov.height=Math.round(H*dpr);}
+  ctx.setTransform(dpr,0,0,dpr,0,0);ctx.clearRect(0,0,W,H);
+  if(mode!==MODES.INSIDE||cur<0||!viewer||!viewer.isLoaded()||transitioning)return;
+  const B=basis();
+  // measurements
+  ctx.font='600 13px system-ui';
+  const Dl=depthLo.get(cur),seen=P=>{if(!Dl)return false;const v=sub(P,cam()),d=len(v),dd=sampleDepth(Dl,norm(v));return !dd||dd>d-0.3;};
+  const lines=OB['measurement.data'].get().filter(m=>m.sweep===cur||(seen(xyz(m.points[0]))&&seen(xyz(m.points[1])))).map(m=>({a:xyz(m.points[0]),b:xyz(m.points[1]),t:fmtDist(m.distance)}));
+  if(measureStart&&hover)lines.push({a:measureStart,b:hover.position,t:fmtDist(len(sub(hover.position,measureStart))),live:true});
+  else if(measureStart)lines.push({a:measureStart,b:measureStart,t:'',live:true});
+  for(const L of lines){const p=project(L.a,B),q=project(L.b,B);if(!p||!q)continue;
+    ctx.lineWidth=3;ctx.strokeStyle='rgba(0,0,0,.5)';ctx.beginPath();ctx.moveTo(p[0],p[1]);ctx.lineTo(q[0],q[1]);ctx.stroke();
+    ctx.lineWidth=2;ctx.strokeStyle=L.live?'#ffd54f':'#ffc107';ctx.setLineDash(L.live?[6,4]:[]);ctx.beginPath();ctx.moveTo(p[0],p[1]);ctx.lineTo(q[0],q[1]);ctx.stroke();ctx.setLineDash([]);
+    for(const e of [p,q]){ctx.fillStyle='#ffc107';ctx.beginPath();ctx.arc(e[0],e[1],4,0,7);ctx.fill();}
+    if(L.t){const mx=(p[0]+q[0])/2,my=(p[1]+q[1])/2,w=ctx.measureText(L.t).width+12;ctx.fillStyle='rgba(0,0,0,.75)';ctx.fillRect(mx-w/2,my-11,w,22);ctx.fillStyle='#ffc107';ctx.textAlign='center';ctx.textBaseline='middle';ctx.fillText(L.t,mx,my);}}
+  // tag stems
+  if(tagsVisible){for(const t of OB['tag.data'].get()){const s=tagScreen[t.id];if(!s||!s.vis)continue;ctx.lineWidth=1.5;ctx.strokeStyle='rgba(255,255,255,.85)';ctx.beginPath();ctx.moveTo(s.a[0],s.a[1]);ctx.lineTo(s.t[0],s.t[1]);ctx.stroke();ctx.fillStyle='#fff';ctx.beginPath();ctx.arc(s.a[0],s.a[1],2.5,0,7);ctx.fill();}}
+  // Matterport-style ring cursor
+  if(hover&&!dragging&&!transitioning){
+    const r=hover.floor?0.3:0.16;
+    ring(hover.position,hover.normal,r*1.04,B,{stroke:'rgba(0,0,0,.25)',w:4});
+    ring(hover.position,hover.normal,r,B,{stroke:measureMode?'rgba(255,193,7,.95)':'rgba(255,255,255,.92)',fill:measureMode?'rgba(255,193,7,.12)':'rgba(255,255,255,.14)',w:2.2});
+    if(hover.floor&&!measureMode)ring(hover.position,hover.normal,r*0.45,B,{stroke:'rgba(255,255,255,.55)',w:1.5});
+  }}
+
+/* ---------- tags ---------- */
+let tagsVisible=!EMBED;const tagScreen={};const tagEls={};
+const TAG_KEY='navme.tags.v1:'+location.pathname;
+function persistTags(){try{localStorage.setItem(TAG_KEY,JSON.stringify(OB['tag.data'].get().filter(t=>!String(t.id).startsWith('category:'))))}catch(e){}}
+function setTags(list,persist=true){OB['tag.data'].set(list);if(persist)persistTags();renderTagEls();fpUpdateTags();dh&&dh.setTags(list);}
+function renderTagEls(){const box=$('#tags');const ids=new Set(OB['tag.data'].get().map(t=>t.id));
+  for(const id in tagEls)if(!ids.has(id)){tagEls[id].remove();delete tagEls[id];}
+  for(const t of OB['tag.data'].get()){let el=tagEls[t.id];if(!el){el=document.createElement('div');el.className='tagpin';el.innerHTML='<span class="tt"></span>';
+      el.addEventListener('pointerdown',e=>{e.stopPropagation();el._tap={x:e.clientX,y:e.clientY,t:performance.now()};},true);
+      const tagTap=e=>{e.stopPropagation();const d=el._tap;el._tap=null;const p=eventXY(e);
+        if(!d||Math.hypot(p.x-d.x,p.y-d.y)>TAP_PX||performance.now()-d.t>TAP_MS)return;
+        if(performance.now()-(el._opened||0)<120)return;el._opened=performance.now();openTag(t.id,el);};
+      el.addEventListener('pointerup',tagTap,true);el.addEventListener('touchend',tagTap,{capture:true,passive:true});
+      el.addEventListener('click',e=>{e.stopPropagation();e.preventDefault();if(performance.now()-(el._opened||0)<120)return;el._opened=performance.now();openTag(t.id,el);});box.appendChild(el);tagEls[t.id]=el;}
+    el.style.background=t.color||'#1e88e5';el.querySelector('.tt').textContent=t.label;el.dataset.id=t.id;}}
+function layoutTags(){const B=mode===MODES.INSIDE&&viewer&&viewer.isLoaded()?basis():null;
+  for(const t of OB['tag.data'].get()){const el=tagEls[t.id];if(!el)continue;let vis=false;
+    if(B&&tagsVisible){const A=xyz(t.anchorPosition),st=t.stemVector?xyz(t.stemVector):[0,0,0.3],top=add(A,st);
+      const a=project(A,B),p=project(top,B);
+      if(a&&p&&p[0]>-20&&p[0]<B.W+20&&p[1]>-20&&p[1]<B.H+20){const D=depthLo.get(cur);const v=sub(A,cam()),dist=len(v);
+        const dd=D?sampleDepth(D,norm(v)):0;vis=!D||!dd||dd>dist-0.35;
+        if(vis){el.style.left=p[0]+'px';el.style.top=p[1]+'px';tagScreen[t.id]={a,t:p,vis:true};}}}
+    if(!vis)tagScreen[t.id]={vis:false};el.style.display=vis?'block':'none';}}
+let openTagId=null,openTagEl=null,voiceStrings=null,voiceLang=null;
+function closeTag(){const pop=$('#tagpop');if(pop)pop.style.display='none';openTagId=null;openTagEl=null;const v=$('#vcap');if(v)v.style.visibility='';}
+function tagCardCopy(t){
+  const lang=(API.Voice&&API.Voice.getLanguage&&API.Voice.getLanguage())||voiceLang||'en';
+  const key='tag.'+t.id;const tr=voiceStrings&&voiceStrings[key];
+  // only replace the card with a narration string when one exists for the selected language and it is not English (English already matches the tag record)
+  if(tr&&lang&&lang!=='en')return{title:'',body:tr};
+  return{title:t.label||'',body:t.description||''};}
+function visibleBox(id){
+  const e=$('#'+id);if(!e)return null;
+  let p=e;while(p){const st=getComputedStyle(p);if(st.display==='none'||st.visibility==='hidden'||p.classList.contains('off'))return null;p=p.parentElement;}
+  const st=getComputedStyle(e);if(st.opacity==='0')return null;
+  const b=e.getBoundingClientRect();if(b.width<2||b.height<2)return null;return b;}
+function placeTagPop(pop,el){
+  pop.style.display='block';
+  const w=pop.offsetWidth||280,h=pop.offsetHeight||120;
+  const gap=16;
+  const tops=['hud','voice','vcap'].map(visibleBox).filter(Boolean);
+  const bots=['modes','map'].map(visibleBox).filter(Boolean);
+  const topMin=gap+Math.max(gap,...tops.map(b=>b.bottom),0);
+  const botMin=gap+(bots.length?innerHeight-Math.min(...bots.map(b=>b.top)):gap);
+  const leftMin=10,rightMin=10;
+  const r=el?el.getBoundingClientRect():null;
+  const on=r&&r.bottom>topMin&&r.top<innerHeight-botMin&&r.right>0&&r.left<innerWidth;
+  let left,top;
+  if(on){left=Math.min(innerWidth-w-rightMin,Math.max(leftMin,r.left+20));top=Math.min(innerHeight-h-botMin,Math.max(topMin,r.top-10));}
+  else{left=Math.max(leftMin,Math.round((innerWidth-w)/2));top=topMin;}
+  if(left+w>innerWidth-rightMin)left=Math.max(leftMin,innerWidth-w-rightMin);
+  if(top+h>innerHeight-botMin)top=Math.max(topMin,innerHeight-h-botMin);
+  const map=visibleBox('map');
+  if(map){
+    const close=()=>left<map.right+gap&&left+w>map.left-gap&&top<map.bottom+gap&&top+h>map.top-gap;
+    if(close()){const leftOf=map.left-gap-w;if(leftOf>=leftMin)left=leftOf;
+      else{const above=map.top-gap-h;if(above>=topMin)top=above;}}
+  }
+  pop.style.left=left+'px';pop.style.top=top+'px';}
+function openTag(id,el){const t=OB['tag.data'].get().find(x=>x.id===id);if(!t)return;const pop=$('#tagpop');
+  const copy=tagCardCopy(t);const h4=pop.querySelector('h4');h4.textContent=copy.title;h4.style.display=copy.title?'':'none';h4.style.borderColor=t.color||'#1e88e5';
+  pop.querySelector('.d').textContent=copy.body;const m=pop.querySelector('.m');m.innerHTML='';
+  if(t.media&&/^https?:/i.test(new URL(t.media,location.href).protocol)){if(/\.(png|jpe?g|webp|gif)(\?|$)/i.test(t.media)){const i=document.createElement('img');i.src=t.media;m.appendChild(i);}
+    else{const a=document.createElement('a');a.href=t.media;a.target='_blank';a.rel='noopener';a.textContent='Open media ↗';m.appendChild(a);}}
+  openTagId=t.id;openTagEl=el||openTagEl;const v=$('#vcap');if(v)v.style.visibility='hidden';placeTagPop(pop,openTagEl);emit('tag.click',{id:t.id,label:t.label});}
+$('#tagpop .x').onclick=()=>closeTag();
+async function refreshVoiceStrings(){if(!API.Voice||!API.Voice.getStrings)return;try{voiceLang=API.Voice.getLanguage();voiceStrings=await API.Voice.getStrings(voiceLang);if(openTagId)$('#tagpop').style.display!=='none'&&openTag(openTagId,openTagEl);}catch(e){}}
+const uid=()=>'t'+Date.now().toString(36)+Math.random().toString(36).slice(2,6);
+async function bestViewSweep(P){ // nearest sweep with clear line of sight to P
+  const cand=S.map(s=>({s,d:Math.hypot(s.x-P[0],s.y-P[1])})).sort((a,b)=>a.d-b.d).slice(0,8);
+  for(const {s,d} of cand){if(d>10)break;try{const D=await loadDepth(s.id,false);const v=sub(P,[s.x,s.y,s.z]);const dd=sampleDepth(D,norm(v));if(!dd||dd>len(v)-0.35)return s.id;}catch(e){}}
+  return cand[0].s.id;}
+
+/* ---------- navigation ---------- */
+let moving=null;
+function visibleFromCur(s){if(NB[cur]&&NB[cur].includes(s.id))return true;const D=depthLo.get(cur);if(!D)return false;
+  const v=sub([s.x,s.y,s.z],cam()),d=len(v);if(d>25)return false;const dd=sampleDepth(D,norm(v));return dd>0&&dd>d-0.5;}
+function sweepForPoint(P){const c=S[cur],dc=Math.hypot(c.x-P[0],c.y-P[1]);let best=null,bs=1e9;
+  for(const s of S){if(s.id===cur)continue;const d=Math.hypot(s.x-P[0],s.y-P[1]);if(d>dc-0.25)continue;
+    if(!visibleFromCur(s))continue;const score=d+0.08*Math.hypot(s.x-c.x,s.y-c.y);if(score<bs){bs=score;best=s.id;}}
+  if(best==null){ // click between camera and the next sweep: step to the visible neighbour best aligned with the click direction
+    const dir=norm([P[0]-c.x,P[1]-c.y,0]);let ba=40;
+    for(const n of NB[cur]){const s=S[n],v=norm([s.x-c.x,s.y-c.y,0]);const ang=Math.acos(Math.max(-1,Math.min(1,dot(v,dir))))*R2D;if(ang<ba){ba=ang;best=n;}}}
+  return best;}
+let goChain=Promise.resolve();
+let goPending=0;
+function goTo(id,opts={}){goPending++;const p=goChain.then(()=>goTo1(id,opts)).finally(()=>{goPending--;});goChain=p.catch(()=>{});return p;}
+/* ---------- Matterport-style transition (v2, GPU-safe) ----------
+   1. start fetching exactly the tiles the target view needs, in parallel (Pannellum itself loads them one by one)
+   2. freeze the current, fully drawn frame into an overlay canvas (drawImage right after render(), same task)
+   3. dolly: zoom that frozen frame toward the target point (CSS transform, no FOV change on the old pano, so no tile-level switch)
+   4. loadScene underneath at the same world yaw; keep the overlay up until the new view is actually drawn
+      (patched renderer.isLoading/tileStats: all nodes loaded, or at least the lower levels after a grace period)
+   5. crossfade. The overlay hides the switch the whole time, so a black or half-loaded canvas is never visible. */
+const reduceMotion=window.matchMedia?matchMedia('(prefers-reduced-motion: reduce)'):{matches:false};
+let xf=null,xfx=null,xfToken=0;
+function xfCanvas(){if(!xf){xf=document.createElement('canvas');xf.id='xfade';
+    xf.style.cssText='position:absolute;inset:0;width:100%;height:100%;pointer-events:none;z-index:2;opacity:0;transform-origin:50% 50%;will-change:opacity,transform;background:#000';
+    $('#pano').after(xf);xfx=xf.getContext('2d');}return xf;}
+function snapshot(){const r=viewer.getRenderer();if(!r)return false;const gl=r.getCanvas();if(!gl.width||!gl.height)return false;const c=xfCanvas();
+  if(c.width!==gl.width||c.height!==gl.height){c.width=gl.width;c.height=gl.height;}
+  r.render(viewer.getPitch()*D2R,viewer.getYaw()*D2R,viewer.getHfov()*D2R); // the drawing buffer is valid until this task ends
+  xfx.drawImage(gl,0,0,c.width,c.height);c.style.transition='none';c.style.transformOrigin='50% 50%';c.style.transform='none';c.style.opacity='1';return true;}
+const FACE_ORDER=['f','r','b','l','u','d'];
+function loadFaceImg(url){return new Promise(res=>{const i=new Image();i.crossOrigin='anonymous';i.decoding='async';i.onload=()=>res(i);i.onerror=()=>res(null);i.src=url;});}
+async function loadPreviewFaces(id,ms){
+  const base=A('tiles/'+pad(id));
+  const L1=Promise.all(FACE_ORDER.map(f=>loadFaceImg(`${base}/1/${f}0_0.webp`)));
+  const faces=await Promise.race([L1,new Promise(r=>setTimeout(()=>r(null),ms||900))]);
+  if(faces&&faces.some(Boolean))return faces;
+  const fb=await Promise.all(FACE_ORDER.map(f=>loadFaceImg(`${base}/1/${f}0_0.webp`)));
+  return fb.some(Boolean)?fb:null;}
+function sampleCube(faces,bufs,d){
+  const ax=Math.abs(d[0]),ay=Math.abs(d[1]),az=Math.abs(d[2]);let f,z,u,v;
+  if(ax>=ay&&ax>=az){if(d[0]>0){f=0;z=d[0];u=-d[1];v=d[2];}else{f=2;z=-d[0];u=d[1];v=d[2];}}
+  else if(ay>=az){if(d[1]<0){f=1;z=-d[1];u=-d[0];v=d[2];}else{f=3;z=d[1];u=d[0];v=d[2];}}
+  else{if(d[2]>0){f=4;z=d[2];u=-d[1];v=-d[0];}else{f=5;z=-d[2];u=-d[1];v=d[0];}}
+  const b=bufs[f];if(!b||z<=1e-8)return [8,8,8];
+  let pu=(u/z*0.5+0.5)*(b.w-1),pv=((1-v/z)*0.5)*(b.h-1);
+  pu=Math.max(0,Math.min(b.w-1,pu));pv=Math.max(0,Math.min(b.h-1,pv));
+  const x=pu|0,y=pv|0,i=(y*b.w+x)*4;return [b.data[i],b.data[i+1],b.data[i+2]];}
+function drawPreview(c,faces,yaw,pitch,hfov){
+  if(!faces||!faces.some(Boolean)||!c)return false;
+  const bufs=faces.map(im=>{if(!im)return null;const cv=document.createElement('canvas');cv.width=im.naturalWidth||im.width;cv.height=im.naturalHeight||im.height;const g=cv.getContext('2d');g.drawImage(im,0,0);try{return{w:cv.width,h:cv.height,data:g.getImageData(0,0,cv.width,cv.height).data};}catch(e){return null;}});
+  if(!bufs.some(Boolean))return false;
+  const W=c.width,H=c.height;if(!W||!H)return false;
+  const y=yaw*D2R,p=pitch*D2R,cs=Math.cos(p),sn=Math.sin(p);
+  const F=[cs*Math.cos(y),-cs*Math.sin(y),sn],R=[-Math.sin(y),-Math.cos(y),0],U=[-Math.cos(y)*sn,Math.sin(y)*sn,Math.cos(p)];
+  const tx=Math.tan(hfov*D2R/2),ty=tx*H/W;
+  const tw=Math.max(160,Math.min(640,W>>1)),th=Math.max(90,Math.round(tw*H/W));
+  const tmp=document.createElement('canvas');tmp.width=tw;tmp.height=th;const tctx=tmp.getContext('2d');const id=tctx.createImageData(tw,th),data=id.data;
+  for(let j=0;j<th;j++){const ny=1-(2*(j+0.5)/th);
+    for(let i=0;i<tw;i++){const nx=2*(i+0.5)/tw-1;const dx=F[0]+R[0]*nx*tx+U[0]*ny*ty,dy=F[1]+R[1]*nx*tx+U[1]*ny*ty,dz=F[2]+R[2]*nx*tx+U[2]*ny*ty;
+      const rgb=sampleCube(faces,bufs,[dx,dy,dz]),o=4*(j*tw+i);data[o]=rgb[0];data[o+1]=rgb[1];data[o+2]=rgb[2];data[o+3]=255;}}
+  tctx.putImageData(id,0,0);xfx.imageSmoothingEnabled=true;xfx.drawImage(tmp,0,0,W,H);
+  c.style.transition='none';c.style.transformOrigin='50% 50%';c.style.transform='none';c.style.opacity='1';return true;}
+
+const ease=t=>t<.5?2*t*t:1-Math.pow(-2*t+2,2)/2;
+const sleep=ms=>new Promise(r=>setTimeout(r,ms));
+const raf2=()=>new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r)));
+function tileStats(){const r=viewer&&viewer.getRenderer();return r&&r.tileStats?r.tileStats():null;}
+/* resolves when the current scene is drawn: 'full' (every visible tile at the display level), 'low' (lower levels complete, after fullMs), or 'cap' */
+function waitDrawn(fullMs,capMs){return new Promise(res=>{const t0=performance.now();
+  const chk=()=>{const el=performance.now()-t0,r=viewer.getRenderer(),s=tileStats();
+    if(r&&viewer.isLoaded()){
+      if(s){if(s.n>0&&s.loaded===s.n)return res({how:'full',ms:el,s});
+            if(el>=fullMs&&s.n>0&&s.low>0&&s.lowLoaded===s.low)return res({how:'low',ms:el,s});}
+      else if(!r.isLoading())return res({how:'full',ms:el});}
+    if(el>=capMs)return res({how:'cap',ms:el,s});setTimeout(chk,30);};chk();});}
+/* tiles Pannellum will request for a view: same level rule as the renderer, view frustum sampled onto the cube */
+function viewTiles(id,yaw,pitch,hfov){const pc=$('#pano canvas');const dpr=window.__navmeDpr||window.devicePixelRatio||1;
+  const W=(pc&&pc.width)||Math.round(innerWidth*dpr),H=(pc&&pc.height)||Math.round(innerHeight*dpr);
+  const hf=hfov*D2R;let L=1;while(L<TILE.maxLevel&&W>TILE.tileResolution*Math.pow(2,L-1)*Math.tan(hf/2)*0.707)L++;
+  const ps=yaw*D2R,th=pitch*D2R,F=[Math.sin(ps)*Math.cos(th),Math.sin(th),Math.cos(ps)*Math.cos(th)],R=[Math.cos(ps),0,-Math.sin(ps)],U=[-Math.sin(ps)*Math.sin(th),Math.cos(th),-Math.cos(ps)*Math.sin(th)];
+  const tx=Math.tan(hf/2)*1.3,ty=tx*H/W;const set=new Set();const base=A('tiles/'+pad(id));
+  for(let i=0;i<=20;i++)for(let j=0;j<=14;j++){const a=(i/20*2-1)*tx,b=(j/14*2-1)*ty;
+    const d=[F[0]+a*R[0]+b*U[0],F[1]+a*R[1]+b*U[1],F[2]+a*R[2]+b*U[2]];const X=d[0],Y=d[1],Z=d[2],ax=Math.abs(X),ay=Math.abs(Y),az=Math.abs(Z);let f,u,v;
+    if(az>=ax&&az>=ay){if(Z>0){f='f';u=X/az;v=-Y/az;}else{f='b';u=-X/az;v=-Y/az;}}
+    else if(ax>=ay){if(X>0){f='r';u=-Z/ax;v=-Y/ax;}else{f='l';u=Z/ax;v=-Y/ax;}}
+    else{if(Y>0){f='u';u=X/ay;v=Z/ay;}else{f='d';u=X/ay;v=-Z/ay;}}
+    for(let l=1;l<=L;l++){const n=1<<(l-1);const x=Math.min(n-1,Math.max(0,Math.floor((u+1)/2*n))),y=Math.min(n-1,Math.max(0,Math.floor((v+1)/2*n)));set.add(`${base}/${l}/${f}${y}_${x}.webp`);}}
+  const lv=u=>+u.slice(base.length+1).split('/')[0];
+  return{level:L,urls:[...set].sort((a,b)=>lv(a)-lv(b))};} // coarse levels first: they are what the reveal waits for
+const tileWarm=new Map();
+function prefetchView(id,yaw,pitch,hfov){const {urls}=viewTiles(id,yaw,pitch,hfov);let n=0;
+  for(const u of urls){if(tileWarm.has(u)){const im=tileWarm.get(u);tileWarm.delete(u);tileWarm.set(u,im);continue;}
+    const im=new Image();im.crossOrigin='anonymous';im.decoding='async';im.src=u;tileWarm.set(u,im);n++;}
+  while(tileWarm.size>600){const k=tileWarm.keys().next().value;tileWarm.delete(k);}
+  return n;}
+window.__navmeViewTiles=viewTiles;
+let transitioning=false;window.__xfStats=[];
+let XFD=null; // depth transition renderer (xfdepth.js); null -> 2D zoom + crossfade
+function depthFlyOK(id,yaw,pitch,hfov){const a=S[cur],b=S[id];if(Math.hypot(a.x-b.x,a.y-b.y)>9)return false;if(!XFD.allowed(cur,id))return false;
+  // only inside the view envelope that was QA-checked for this move (looking roughly along the walk)
+  const E=XFD.envelope(),trav=Math.atan2(-(b.y-a.y),b.x-a.x)*180/Math.PI,dy=Math.abs(((yaw-trav+540)%360)-180);
+  if(EMBED)return Math.hypot(b.x-a.x,b.y-a.y)<=4.5&&Math.abs(b.z-a.z)<0.75&&!!NB[cur]?.includes(id);
+  if(dy>E.yaw||pitch<E.pitchMin||pitch>E.pitchMax||hfov>E.hfovMax)return false;return visibleFromCur(b);}
+function connectedFlightPath(from,to){
+  // Traverse the complete graph without copying paths or imposing a scan-count limit.
+  const queue=[from],parent=new Map([[from,null]]);
+  for(let i=0;i<queue.length;i++){const node=queue[i];if(node===to){const path=[];for(let n=to;n!=null;n=parent.get(n))path.push(n);return path.reverse();}
+    for(const next of NB[node]||[]){if(parent.has(next))continue;parent.set(next,node);queue.push(next);}}
+  return null;
+}
+async function goTo1(id,opts={}){
+  id=+id;if(!(id>=0&&id<S.length))throw new Error('unknown sweep '+id);
+  let kind=String(opts.transition||'fly').replace(/^transition\./,'');if(!['fly','fade','instant'].includes(kind))kind='fly';
+  const fromOther=mode!==MODES.INSIDE;
+  if(reduceMotion.matches&&kind==='fly')kind='fade';
+  const T=Math.max(0,Math.min(4000,opts.transitionTime!=null?+opts.transitionTime:(kind==='fly'?900:500)));
+  const rot=opts.worldRotation ? {...opts.worldRotation,y:panoYaw(opts.worldRotation.y,id)} : (opts.rotation||{});
+  if(id===cur){if(rot.x!=null||rot.y!=null)await new Promise(resolve=>{let done=false;const finish=()=>{if(!done){done=true;resolve();}};viewer.lookAt(rot.x!=null?rot.x:viewer.getPitch(),rot.y!=null?rot.y:viewer.getYaw(),opts.zoom||undefined,kind==='instant'?false:600,finish);setTimeout(finish,750);});
+    if(fromOther){if(opts.dhSnap){setMode(MODES.INSIDE,{transition:'instant'});const c=xfCanvas();c.style.transition='opacity 400ms ease-out';c.style.opacity='0';await sleep(430);}
+      else setMode(MODES.INSIDE,{transition:opts.transition||'fade'});}return id;}
+  const token=++xfToken;const t0=performance.now();const st={id,kind,T};
+  const prev=cur;emit('sweep.exit',{from:prev,to:id});closeTag();
+  hover=null;measureStart=null;transitioning=true;dirty=true;$('#tags').style.visibility='hidden'; // pins would sit on the frozen old frame
+  viewer.getConfig().sceneFadeDuration=0; // our overlay replaces Pannellum's own fade (which reveals the cleared canvas on GPUs)
+  const h0=viewer.getHfov(),yaw0=viewer.getYaw(),p0=viewer.getPitch();
+  const arrivalPitch=rot.x!=null?rot.x:p0,arrivalYaw=rot.y!=null?rot.y:panoYaw(worldYaw(yaw0,prev),id);
+  const holdAngle=kind==='fly'&&!fromOther;
+  const pitch=holdAngle?p0:arrivalPitch,yaw=holdAngle?panoYaw(worldYaw(yaw0,prev),id):arrivalYaw,hf=opts.zoom||h0;
+  st.holdAngle=holdAngle;st.travelWorldYaw=worldYaw(yaw0,prev);st.travelPitch=p0;
+  st.prefetched=prefetchView(id,yaw,pitch,hf); // 1. parallel fetch of the target view
+  // From floor plan / dollhouse: paint a low-res preview of B onto the overlay *before* showing the inside layer, so a black or stale pano is never visible.
+  if(fromOther){const c=xfCanvas();
+    if(opts.fromDollhouse&&opts.dhSnap){st.preview=true;st.mode='dollhouse-fly';setMode(MODES.INSIDE,{transition:'instant'});if(kind==='fly')kind='fade';st.kind=kind;}
+    else{const facesP=loadPreviewFaces(id,800);
+    if(c.width<16){const r=viewer.getRenderer(),gl=r&&r.getCanvas();if(gl&&gl.width){c.width=gl.width;c.height=gl.height;}else{const dpr=window.__navmeDpr||1;c.width=Math.max(16,Math.round((c.clientWidth||innerWidth)*dpr));c.height=Math.max(16,Math.round((c.clientHeight||innerHeight)*dpr));}}
+    const faces=await facesP;st.preview=drawPreview(c,faces,yaw,pitch,hf);
+    setMode(MODES.INSIDE,{transition:'instant'});if(kind==='fly')kind='fade';st.kind=kind;}}
+  let done=false;
+  if(kind==='fly'&&!fromOther&&cur>=0&&T>0){
+    let path;
+    if(Array.isArray(opts.path)&&opts.path.length){
+      // The navigation service already supplied this route; the sparse scan graph
+      // must not reject it or substitute a different route between its vertices.
+      const requested=[cur,...opts.path.map(Number),id].filter((n,i,a)=>i===0||n!==a[i-1]);
+      if(requested.every(n=>Number.isInteger(n)&&S[n])){path=requested;st.pathSource='navigation';}
+      else{path=null;st.pathError='Invalid scan in navigation route';}
+    }else{
+      path=connectedFlightPath(cur,id);
+      // Clickable, directly visible scans can be absent from the exported neighbour graph.
+      if(!path&&Math.abs(S[id].floor-S[cur].floor)<.75){
+        await loadDepth(cur,false).catch(()=>null);
+        if(visibleFromCur(S[id])){path=[cur,id];st.pathSource='visible-direct';}
+      }
+      if(!path)st.pathError='No connected or visible scan path';
+    }
+    if(path&&path.length>1){let releaseSurface;try{
+      const surface=await ensureSurfaceTravel();
+      const a=S[path[0]],b=S[path[1]],flightYaw=Math.atan2(-(b.y-a.y),b.x-a.x)*180/Math.PI;
+      const scanEye=s=>(Number.isFinite(s.z)?s.z:(Number.isFinite(s.floor)?s.floor:0))+0.5;
+      const flightPitch=Math.atan2(scanEye(b)-scanEye(a),Math.hypot(b.x-a.x,b.y-a.y))*180/Math.PI;
+      const endA=S[path.at(-2)],endB=S[path.at(-1)];
+      const endYaw=Math.atan2(-(endB.y-endA.y),endB.x-endA.x)*180/Math.PI;
+      const endPitch=Math.atan2(scanEye(endB)-scanEye(endA),Math.hypot(endB.x-endA.x,endB.y-endA.y))*180/Math.PI;
+      // Turn in the panorama while stationary, then translate through the panorama-projected surfaces.
+      await API.Camera.rotateTo(panoYaw(flightYaw,prev),flightPitch,{speed:450});
+      st.mode='textured-flight';st.travelWorldYaw=flightYaw;
+      const localYaw=panoYaw(endYaw,id);let destinationReady;
+      releaseSurface=await surface.flyRoute(path,{yaw:flightYaw,pitch:flightPitch,hfov:h0},T,st,()=>{
+        // Prepare the destination behind the opaque mesh while the flight is moving.
+        destinationReady=new Promise(res=>{moving={id,res};setTimeout(()=>{if(moving&&moving.id===id){moving=null;res(id);}},15000);viewer.loadScene('s'+id,endPitch,localYaw,h0);})
+          .then(()=>waitDrawn(0,10000)).then(()=>raf2());
+      });
+      const arrivalWait=performance.now();await destinationReady;st.arrivalWaitMs=Math.round(performance.now()-arrivalWait);done=true;
+    }catch(error){st.pathError=String(error.message||error);}
+    finally{if(releaseSurface)releaseSurface();}}
+  }
+
+  // depth fly (Matterport-style): camera moves through depth meshes of A and B with both panoramas projected onto them
+  if(!done&&kind==='fly'&&XFD&&!fromOther&&cur>=0&&T>0&&depthFlyOK(id,worldYaw(yaw0,cur),p0,h0)&&depthFlyOK(id,worldYaw(yaw,id),pitch,hf)){
+    const from=cur,dist=Math.hypot(S[id].x-S[from].x,S[id].y-S[from].y);
+    st.prepMs=await XFD.prepare(from,id,EMBED?2400:900);
+    if(st.prepMs>=0&&token===xfToken){st.mode='depth';
+      const T2=opts.transitionTime!=null?T:Math.round(Math.max(800,Math.min(1200,700+160*dist)));st.T=T2;
+      try{await XFD.fly(from,id,{yaw:worldYaw(yaw0,from),pitch:p0,hfov:h0},{yaw:worldYaw(yaw,id),pitch,hfov:hf},T2,st);}catch(e){console.warn('depth fly',e);}
+      st.dollyMs=Math.round(performance.now()-t0);
+      await new Promise(res=>{moving={id,res};setTimeout(()=>{if(moving&&moving.id===id){moving=null;res(id);}},15000);viewer.loadScene('s'+id,pitch,yaw,hf);});
+      const w=await waitDrawn(700,10000);st.tileWaitMs=Math.round(w.ms);st.drawn=w.how;st.tiles=w.s?`${w.s.loaded}/${w.s.n}@L${w.s.level}`:null;
+      await raf2();
+      await XFD.hide(!EMBED&&token===xfToken?240:0);done=true;}
+    else st.mode='fallback';}
+  if(!done){
+  // 2. freeze a complete frame of the current view (wait briefly if it is still refining)
+  //    Coming from the floor plan or dollhouse, the pano buffer is often empty (black). Paint a low-res preview of B instead.
+  let snap=false;const c=xfCanvas();
+  if(fromOther){snap=!!st.preview;if(snap){c.style.opacity='1';c.style.transition='none';}}
+  else{await waitDrawn(0,350);snap=snapshot();}
+  // 3. dolly toward the target on the frozen frame
+  let s1=1;
+  if(kind==='fly'&&!EMBED&&snap&&cur>=0&&T>0){const t=S[id],cs=S[cur];const dist=Math.hypot(t.x-cs.x,t.y-cs.y);
+    s1=1/Math.max(0.66,1-0.11*Math.min(dist,3));
+    let o=project([t.x,t.y,t.floor!=null?t.floor+0.05:cam()[2]-1.5]);const W=c.clientWidth,H=c.clientHeight;
+    if(!o||o[0]<0||o[0]>W||o[1]<0||o[1]>H)o=null;
+    const ox=o?Math.min(W*0.85,Math.max(W*0.15,o[0])):W/2,oy=o?Math.min(H*0.8,Math.max(H*0.3,o[1]-H*0.12)):H/2;
+    c.style.transformOrigin=`${ox}px ${oy}px`;void c.offsetWidth;
+    c.style.transition=`transform ${Math.round(T*0.45)}ms cubic-bezier(.45,0,.55,1)`;c.style.transform=`scale(${s1.toFixed(4)})`;
+    await sleep(T*0.45);}
+  st.dollyMs=Math.round(performance.now()-t0);
+  // 4. switch underneath and wait until the new view is really drawn
+  await new Promise(res=>{moving={id,res};setTimeout(()=>{if(moving&&moving.id===id){moving=null;res(id);}},15000);
+    viewer.loadScene('s'+id,pitch,yaw,hf);});
+  if(snap){
+    const w=await waitDrawn(kind==='instant'?1000:1800,10000);st.tileWaitMs=Math.round(w.ms);st.drawn=w.how;st.tiles=w.s?`${w.s.loaded}/${w.s.n}@L${w.s.level}`:null;
+    await raf2(); // the new frame has been composited at least once
+    // 5. reveal
+    if(token===xfToken&&(kind==='instant'||(EMBED&&kind==='fly'))){
+      // A failed geometry flight must not silently become a two-image fade.
+      // Reveal the loaded destination directly; retain the reason for diagnostics.
+      if(kind==='fly'){st.mode='instant-fallback';st.fallbackReason=st.pathError||(XFD?'No usable connected depth path':'Depth renderer unavailable');}
+      c.style.transition='none';c.style.opacity='0';}
+    else if(token===xfToken){const fadeMs=Math.round(kind==='fly'?T*0.55:T);
+      c.style.transition=`opacity ${fadeMs}ms ease-out, transform ${fadeMs}ms ease-out`;void c.offsetWidth;
+      c.style.opacity='0';if(kind==='fly'&&!EMBED)c.style.transform=`scale(${(s1*1.08).toFixed(4)})`;
+      await sleep(fadeMs+30);}
+  }}
+  if(token===xfToken&&holdAngle&&(rot.x!=null||rot.y!=null)){
+    await API.Camera.rotateTo(arrivalYaw,arrivalPitch,{speed:650});st.arrivalTurn=true;
+  }
+  if(token===xfToken)$('#tags').style.visibility='';
+  transitioning=false;dirty=true;st.totalMs=Math.round(performance.now()-t0);window.__xfStats.push(st);
+  if(token===xfToken)emit('transition.end',{to:id,from:prev,kind,pending:Math.max(0,goPending-1)}); // voice narration queues on this
+  return id;}
+function onSceneLoaded(){
+  const id=+viewer.getScene().slice(1),prev=cur;cur=id;const s=S[id];
+  OB['sweep.current'].set(sweepInfo(id));
+  OB['floor.current'].set(FLOORS.find(f=>f.id===s.floorId)||FLOORS[0]||null);
+  emit('sweep.enter',{from:prev,to:id});
+  const r=ROOM_OF[id]||null,pr=OB['room.current'].get();if(!pr||!r||pr.id!==r)
+    {OB['room.current'].set(r?roomInfo(ROOM_BY_ID[r]):null);emit('room.enter',r?roomInfo(ROOM_BY_ID[r]):null);}
+  $('#hroom').textContent=r?`${ROOM_BY_ID[r].name} (${ROOM_BY_ID[r].number})`:(OB['floor.current'].get()?.name||'—');$('#hpos').textContent=`position ${id+1}/${S.length}`;
+  loadDepth(id,false).then(()=>{dirty=true;layoutTags();}).catch(()=>{});
+  if(XFD&&XFD.hasFrom(id))setTimeout(()=>{if(cur===id&&!transitioning)XFD.prefetch(id);},400);
+  if(measureMode)loadDepth(id,true).catch(()=>{});
+  if(moving&&moving.id===id){moving.res(id);moving=null;}
+  idle(()=>prefetchNeighbors(id));mapUpdate();fpUpdateCur();dh&&dh.setCurrent(id);dirty=true;}
+const idle=window.requestIdleCallback?f=>requestIdleCallback(f,{timeout:800}):f=>setTimeout(f,200);
+function moveDirectional(sign){const B=basis();const F=[B.F[0],B.F[1],0];const c=S[cur];let best=null,ba=50;
+  for(const n of NB[cur]){const s=S[n],v=norm([s.x-c.x,s.y-c.y,0]);const ang=Math.acos(Math.max(-1,Math.min(1,dot(v,norm(F))*sign)))*R2D;if(ang<ba){ba=ang;best=n;}}
+  if(best!=null)goTo(best);}
+
+/* ---------- prefetch (v2 behaviour: base tile levels of neighbours, max 4 in flight, LRU 14) ---------- */
+const pcache=new Map(),pq=[];let inflight=0;const PREFETCH_LEVELS=(IS_MOBILE||LOW_MEM)?[1]:[1,2],CACHE_CAP=(IS_MOBILE||LOW_MEM)?8:14,FACES='frbldu';
+function pump(){while(inflight<4&&pq.length){const job=pq.shift();if(job.dead)continue;inflight++;
+  const done=()=>{inflight--;setTimeout(pump,25)};
+  if(job.depth!=null){loadDepth(job.depth,false).then(done,done);}else{const im=job.img;im.onload=im.onerror=done;im.src=job.u;}}}
+function prefetchNeighbors(id){
+  const keep=new Set([id,...NB[id]]);const c=S[id];
+  [...NB[id]].sort((a,b)=>Math.hypot(S[a].x-c.x,S[a].y-c.y)-Math.hypot(S[b].x-c.x,S[b].y-c.y)).forEach(n=>{
+    if(pcache.has(n)){const e=pcache.get(n);pcache.delete(n);pcache.set(n,e);return;}
+    const jobs=[];const base=A('tiles/'+pad(n));
+    jobs.push({depth:n});
+    for(const l of PREFETCH_LEVELS){const k=1<<(l-1);for(const f of FACES)for(let y=0;y<k;y++)for(let x=0;x<k;x++){const im=new Image();im.crossOrigin='anonymous';im.decoding='async';jobs.push({img:im,u:`${base}/${l}/${f}${y}_${x}.webp`});}}
+    jobs.forEach(j=>pq.push(j));pcache.set(n,jobs);});
+  for(const [k,jobs] of pcache){if(pcache.size<=CACHE_CAP)break;if(keep.has(k))continue;jobs.forEach(j=>{j.dead=1;if(j.img&&j.img.src)j.img.src='';});pcache.delete(k);}
+  pump();}
+
+/* warm the exact tiles of the sweep under the cursor, so a click usually finds them cached */
+let hpTimer=null,hpLast=-1;
+function hoverPrefetch(){if(!hover||transitioning||mode!==MODES.INSIDE)return;const id=sweepForPoint(hover.position);if(id==null||id===hpLast||id===cur)return;
+  clearTimeout(hpTimer);hpTimer=setTimeout(()=>{hpLast=id;prefetchView(id,panoYaw(worldYaw(viewer.getYaw()),id),viewer.getPitch(),viewer.getHfov());if(XFD&&XFD.allowed(cur,id))XFD.prefetch(id);},120);}
+/* ---------- input on the panorama ---------- */
+let measureMode=false;
+/* Tap detection: do not depend on a synthetic click (iOS Safari suppresses click after
+   Pannellum preventDefault on pointerdown, and often never fires pointermove on a still tap).
+   Record the point on pointerdown/touchstart, allow ~10 px / ~350 ms (500 ms for mouse). */
+const TAP_PX=10,TAP_MS=350,TAP_MS_MOUSE=500;
+function eventXY(e){
+  const t=(e.changedTouches&&e.changedTouches[0])||(e.touches&&e.touches[0]);
+  return t?{x:t.clientX,y:t.clientY}:{x:e.clientX,y:e.clientY};}
+function setMouseAt(cx,cy,host){const r=(host||$('#inside')).getBoundingClientRect();mouse=[cx-r.left,cy-r.top];}
+function tapWindow(e){return (e.pointerType==='mouse'||e.type==='mouseup'||e.type==='click')?TAP_MS_MOUSE:TAP_MS;}
+function isShortTap(g,e){
+  if(!g||g.drag||g.pinch)return false;
+  if(e.touches&&e.touches.length>1)return false;
+  const p=eventXY(e);
+  return Math.hypot(p.x-g.x,p.y-g.y)<=TAP_PX && (performance.now()-g.t)<=tapWindow(e);}
+let lastNavTap=0;
+function navOnce(id,opts){if(id==null)return;const n=performance.now();if(n-lastNavTap<120)return;lastNavTap=n;goTo(id,opts||{});}
+function sweepInCone(dir,maxAng){
+  if(cur<0||!dir)return null;
+  const c=S[cur],dxy=norm([dir[0],dir[1],0]);
+  if(!dxy||(Math.abs(dxy[0])+Math.abs(dxy[1])<1e-6))return null;
+  const maxA=(maxAng!=null?maxAng:40)*D2R;
+  let best=null,bs=1e9;
+  const neigh=new Set(NB[cur]||[]);
+  for(const s of S){
+    if(s.id===cur)continue;
+    if(!neigh.has(s.id)&&!visibleFromCur(s))continue;
+    const v=norm([s.x-c.x,s.y-c.y,0]);
+    const ang=Math.acos(Math.max(-1,Math.min(1,dot(v,dxy))));
+    if(ang>maxA)continue;
+    const score=Math.hypot(s.x-c.x,s.y-c.y)*(1+1.2*ang);
+    if(score<bs){bs=score;best=s.id;}
+  }
+  return best;}
+function handlePanoTap(sx,sy){
+  mouse=[sx,sy];updateHover();
+  if(measureMode){if(hover)measureClick(hover.position);return;}
+  if(tagPlacement){if(hover){const cb=tagPlacement;tagPlacement=null;cb(hover);}return;}
+  closeTag();
+  let id=hover?sweepForPoint(hover.position):null;
+  if(id==null)id=sweepInCone(unproject(sx,sy),40);
+  if(id!=null)navOnce(id);}
+function nearestSweepWorld(view,cx,cy,radius){
+  if(!view||!view.svg||!view.g)return null;
+  const ctm=view.g.getScreenCTM();if(!ctm)return null;
+  const pt=view.svg.createSVGPoint();pt.x=cx;pt.y=cy;
+  const w=pt.matrixTransform(ctm.inverse());const P=[w.x,-w.y];
+  let best=null,bd=radius;
+  for(const s of S){if(view.floorSeq!=null&&s.floorSequence!==view.floorSeq)continue;
+    const dd=Math.hypot(s.x-P[0],s.y-P[1]);if(dd<bd){bd=dd;best=s.id;}}
+  return best;}
+function bindSvgTap(view,opts){
+  const host=view.svg;let g=null;
+  const rad=()=>(opts&&opts.radius!=null)?opts.radius:(IS_TOUCH?5.5:4);
+  const down=e=>{if(e.pointerType==='mouse'&&e.button!==0)return;if(e.touches&&e.touches.length>1){if(g)g.pinch=true;return;}
+    const p=eventXY(e);g={x:p.x,y:p.y,t:performance.now(),drag:false,pinch:false};};
+  const move=e=>{if(!g)return;if(e.touches&&e.touches.length>1){g.pinch=true;return;}
+    const p=eventXY(e);if(Math.hypot(p.x-g.x,p.y-g.y)>TAP_PX)g.drag=true;};
+  const up=e=>{const ok=isShortTap(g,e);const p=eventXY(e);g=null;if(!ok)return;
+    navOnce(nearestSweepWorld(view,p.x,p.y,rad()));};
+  host.addEventListener('pointerdown',down);host.addEventListener('pointermove',move);
+  host.addEventListener('pointerup',up);host.addEventListener('pointercancel',()=>{g=null;});
+  host.addEventListener('touchstart',down,{passive:true});host.addEventListener('touchmove',move,{passive:true});
+  host.addEventListener('touchend',up,{passive:true});host.addEventListener('touchcancel',()=>{g=null;},{passive:true});
+}
+function initInput(){
+  document.addEventListener('touchmove',e=>{if(!e.cancelable)return;if(e.target.closest('#trimpanel,#tagpop,select,input,textarea,a'))return;if(e.target.closest('#pano,#dh,#fp,#map,canvas,svg'))return;e.preventDefault();},{passive:false});
+  let lastTap=0;document.addEventListener('touchend',e=>{const t=Date.now();if(t-lastTap<300&&!e.target.closest('input,select,textarea,button,a,#tagpop')){e.preventDefault();}lastTap=t;},{passive:false});
+
+  const el=$('#inside');let g=null;
+  const down=e=>{
+    if(e.pointerType==='mouse'&&e.button!==0)return;
+    if(e.touches&&e.touches.length>1){if(g)g.pinch=true;dragging=true;return;}
+    const p=eventXY(e);
+    g={x:p.x,y:p.y,t:performance.now(),src:e.type,drag:false,pinch:false};
+    dragging=false;setMouseAt(p.x,p.y,el);updateHover();
+  };
+  const move=e=>{
+    const p=eventXY(e);setMouseAt(p.x,p.y,el);
+    if(e.touches&&e.touches.length>1){if(g)g.pinch=true;dragging=true;return;}
+    if(g&&Math.hypot(p.x-g.x,p.y-g.y)>TAP_PX){g.drag=true;dragging=true;}
+    if(!dragging){updateHover();hoverPrefetch();}
+  };
+  const up=e=>{
+    const ok=isShortTap(g,e);const origin=g;g=null;dragging=false;
+    if(!ok){const p=eventXY(e);setMouseAt(p.x,p.y,el);updateHover();return;}
+    if(e.target&&e.target.closest&&e.target.closest('.tagpin,.pnlm-controls-container,.pnlm-control'))return;
+    setMouseAt(origin.x,origin.y,el);
+    handlePanoTap(mouse[0],mouse[1]);
+  };
+  const cancel=()=>{g=null;dragging=false;};
+  el.addEventListener('pointerdown',down,true);
+  el.addEventListener('pointermove',move,true);
+  el.addEventListener('pointerup',up,true);
+  el.addEventListener('pointercancel',cancel,true);
+  el.addEventListener('touchstart',down,{capture:true,passive:true});
+  el.addEventListener('touchmove',move,{capture:true,passive:true});
+  el.addEventListener('touchend',up,{capture:true,passive:true});
+  el.addEventListener('touchcancel',cancel,{capture:true,passive:true});
+  // iOS Safari pinch uses gesture* events; treat them as not-a-tap so a pinch does not navigate
+  el.addEventListener('gesturestart',()=>{if(g)g.pinch=true;dragging=true;},true);
+  el.addEventListener('pointerleave',()=>{if(g)return;mouse=null;hover=null;dirty=true;OB['pointer.intersection'].set(null);});
+  window.addEventListener('keydown',e=>{if(mode!==MODES.INSIDE||e.target.tagName==='INPUT'||e.target.tagName==='TEXTAREA')return;
+    if(e.key==='ArrowUp'||e.key==='w'){moveDirectional(1);e.preventDefault();}
+    else if(e.key==='ArrowDown'||e.key==='s'){moveDirectional(-1);e.preventDefault();}
+    else if(e.key==='ArrowLeft'||e.key==='a'){viewer.setYaw(viewer.getYaw()-20,300);e.preventDefault();}
+    else if(e.key==='ArrowRight'||e.key==='d'){viewer.setYaw(viewer.getYaw()+20,300);e.preventDefault();}
+    else if(e.key==='Escape'){measureStart=null;tagPlacement=null;dirty=true;}});
+  el.addEventListener('dblclick',e=>{if(!hover||measureMode)return;viewer.lookAt(pitchOf(sub(hover.position,cam())),panoYaw(yawOf(sub(hover.position,cam()))),Math.max(30,viewer.getHfov()/2),500);});
+}
+let tagPlacement=null;
+function updateHover(){if(!mouse||!viewer||!viewer.isLoaded()){hover=null;return;}
+  const h=raycast(unproject(mouse[0],mouse[1]),measureMode);hover=h;dirty=true;
+  OB['pointer.intersection'].set(h?{position:obj(h.position),normal:obj(h.normal),floor:h.floor,distance:+h.distance.toFixed(3),sweep:cur}:null);
+  if(measureMode&&measureStart&&h)$('#measinfo').textContent='Distance: '+fmtDist(len(sub(h.position,measureStart)))+' — click to finish (Esc cancels)';}
+function measureClick(P){if(!measureStart){measureStart=P;$('#measinfo').textContent='Click the second point…';}
+  else{addMeasurement(measureStart,P);measureStart=null;$('#measinfo').textContent='Measure mode: click two points (Esc cancels)';}dirty=true;}
+function addMeasurement(a,b){a=xyz(a);b=xyz(b);const d=len(sub(b,a));const m={id:'m'+(OB['measurement.data'].get().length+1)+'_'+Date.now().toString(36),points:[obj(a),obj(b)],distance:+d.toFixed(4),
+  metric:d.toFixed(2)+' m',imperial:fmtImperial(d),sweep:cur};OB['measurement.data'].set([...OB['measurement.data'].get(),m]);emit('measurement.add',m);dirty=true;return m;}
+function setMeasureMode(on){measureMode=!!on;OB['measurement.mode'].set(measureMode);const bm=$('#bmeasure');if(bm)bm.classList.toggle('on',measureMode);
+  $('#measinfo').style.display=measureMode?'block':'none';$('#measinfo').textContent='Measure mode: click two points (Esc cancels)';measureStart=null;
+  if(measureMode&&cur>=0)loadDepth(cur,true).catch(()=>{});dirty=true;}
+
+/* ---------- minimap & floor plan (SVG, world metres, y flipped) ---------- */
+const NS='http://www.w3.org/2000/svg';
+function svgEl(t,a,p){const e=document.createElementNS(NS,t);for(const k in a)e.setAttribute(k,a[k]);if(p)p.appendChild(e);return e;}
+function planSVG(host,opts){
+  const svg=svgEl('svg',{preserveAspectRatio:'xMidYMid meet'},host);
+  const g=svgEl('g',{},svg);
+  const scan=svgEl('image',{preserveAspectRatio:'none'},g);
+  const rg=svgEl('g',{},g),lg=svgEl('g',{},g),links=svgEl('g',{class:'scan-links'},g),sg=svgEl('g',{},g),tg=svgEl('g',{},g),me=svgEl('g',{},g);
+  const polys={};
+  for(const r of ROOMS){polys[r.id]=svgEl('polygon',{points:r.polygon.map(p=>p[0]+','+(-p[1])).join(' '),class:'rm'+(r.scanned?'':' un')},rg);
+    const ti=svgEl('title',{},polys[r.id]);ti.textContent=`${r.name} ${r.number}${r.sf?' · '+r.sf+' SF':''}${r.scanned?'':' (not scanned)'}`;
+    if(!opts.small){const t=svgEl('text',{x:r.label[0],y:-r.label[1],class:'rl'+(r.scanned?'':' un')},lg);t.textContent=r.name;
+      const n=svgEl('tspan',{x:r.label[0],dy:0.6,class:'n'},t);n.textContent=r.number+(r.scanned?'':' · not scanned');}}
+  const dots={};const R=opts.small?(IS_TOUCH?0.42:0.28):(IS_TOUCH?1.05:0.8);
+  for(const s of S){const c=svgEl('circle',{cx:s.x,cy:-s.y,r:R,class:'sd'},sg);dots[s.id]=c;c.style.cursor='pointer';c.addEventListener('click',e=>{e.stopPropagation();goTo(s.id,{});});}
+  const wedge=svgEl('path',{fill:'rgba(229,57,53,.35)'},me),dot=svgEl('circle',{r:opts.small?0.55:1.5,class:'me'},me);
+  return{svg,g,polys,dots,wedge,dot,scan,lg,tg,links,R,floorSeq:null};}
+let mini,fpv,fpVB;
+function setPlanFloor(v,seq){const f=M.floorplans?.find(p=>p.sequence===seq);if(!v||!f||v.floorSeq===seq)return;
+  v.floorSeq=seq;v.scan.setAttribute('href',A(f.image));
+  for(const k of ['x','y','width','height'])v.scan.setAttribute(k,f[k]);
+  for(const s of S)v.dots[s.id].style.display=s.floorSequence===seq?'':'none';
+  v.dot.style.display=cur>=0&&S[cur].floorSequence===seq?'':'none';
+  v.wedge.style.display=v.dot.style.display;
+  if(v===fpv){const points=S.filter(s=>s.floorSequence===seq);if(points.length){
+    const xs=points.map(s=>s.x),ys=points.map(s=>-s.y),pad=8;
+    fpVB=[Math.min(...xs)-pad,Math.min(...ys)-pad,Math.max(...xs)-Math.min(...xs)+2*pad,Math.max(...ys)-Math.min(...ys)+2*pad];
+  }else fpVB=[f.x,f.y,f.width,f.height];
+    v.svg.setAttribute('viewBox',fpVB.join(' '));
+    const select=$('#fp-floor');if(select)select.value=String(seq);
+  }}
+function mapUpdate(){if(!mini||cur<0)return;const s=S[cur];setPlanFloor(mini,s.floorSequence);mini.dot.setAttribute('cx',s.x);mini.dot.setAttribute('cy',-s.y);
+  updatePlanLinks(mini);
+  const r=ROOM_OF[cur];for(const id in mini.polys)mini.polys[id].classList.toggle('cur',id===r);
+  const w=26,h=10.5;mini.svg.setAttribute('viewBox',`${s.x-w/2} ${-s.y-h/2} ${w} ${h}`);wedgeUpdate(mini,2.2);}
+function wedgeUpdate(v,L){if(!v||cur<0||!viewer)return;const s=S[cur],yaw=worldYaw(viewer.getYaw())*D2R,hf=viewer.getHfov()*D2R/2;
+  const p=a=>[s.x+L*Math.cos(a),-(s.y-L*Math.sin(a))];const [ax,ay]=p(yaw-hf),[bx,by]=p(yaw+hf);
+  v.wedge.setAttribute('d',`M${s.x},${-s.y}L${ax},${ay}A${L},${L} 0 0 1 ${bx},${by}Z`);}
+function updatePlanLinks(v){v.links.replaceChildren();if(cur<0||S[cur].floorSequence!==v.floorSeq)return;
+  const s=S[cur];for(const id of NB[cur]||[]){const n=S[id];if(n.floorSequence!==v.floorSeq)continue;
+    svgEl('line',{x1:s.x,y1:-s.y,x2:n.x,y2:-n.y},v.links);}}
+function initFloorplan(){
+  fpv=planSVG($('#fp'),{small:false});const svg=fpv.svg;
+  const b=M.bounds;fpVB=[b.min[0]-3,-(b.max[1]+3),b.max[0]-b.min[0]+6,b.max[1]-b.min[1]+6];
+  const setVB=()=>svg.setAttribute('viewBox',fpVB.join(' '));setVB();
+  const floorSelect=$('#fp-floor');for(const f of M.floorplans){const o=document.createElement('option');o.value=String(f.sequence);o.textContent=`${f.name} · ${f.scanCount} scans`;floorSelect.appendChild(o);}
+  floorSelect.onchange=e=>{setPlanFloor(fpv,+e.target.value);fpUpdateCur(false);};
+  setPlanFloor(fpv,cur>=0?S[cur].floorSequence:M.floorplans[0].sequence);
+  let drag=null;const pointers=new Map();
+  const scOf=(vb,r)=>Math.max(vb[2]/r.width,vb[3]/r.height);
+  const worldOf=(x,y,vb,r)=>{const sc=scOf(vb,r);return[vb[0]+(x-r.left-(r.width-vb[2]/sc)/2)*sc, vb[1]+(y-r.top-(r.height-vb[3]/sc)/2)*sc];};
+  svg.addEventListener('wheel',e=>{e.preventDefault();const r=svg.getBoundingClientRect(),k=e.deltaY>0?1.15:1/1.15;
+    const [mx,my]=worldOf(e.clientX,e.clientY,fpVB,r);
+    fpVB=[mx-(mx-fpVB[0])*k,my-(my-fpVB[1])*k,fpVB[2]*k,fpVB[3]*k];setVB();},{passive:false});
+  svg.addEventListener('pointerdown',e=>{try{svg.setPointerCapture(e.pointerId);}catch(err){}pointers.set(e.pointerId,{x:e.clientX,y:e.clientY});
+    if(pointers.size===1)drag={x:e.clientX,y:e.clientY,t:performance.now(),vb:fpVB.slice(),moved:false,kind:'pan'};
+    else if(pointers.size>=2){const [a,b]=[...pointers.values()];const r=svg.getBoundingClientRect();drag={kind:'pinch',cx:(a.x+b.x)/2,cy:(a.y+b.y)/2,d:Math.hypot(a.x-b.x,a.y-b.y)||1,vb:fpVB.slice(),moved:true,wx:worldOf((a.x+b.x)/2,(a.y+b.y)/2,fpVB,r)};}e.preventDefault();});
+  svg.addEventListener('pointermove',e=>{if(!pointers.has(e.pointerId))return;pointers.set(e.pointerId,{x:e.clientX,y:e.clientY});if(!drag)return;const r=svg.getBoundingClientRect();
+    if(drag.kind==='pinch'&&pointers.size>=2){const [a,b]=[...pointers.values()];const d=Math.hypot(a.x-b.x,a.y-b.y)||1,k=drag.d/d;const [mx,my]=drag.wx;
+      fpVB=[mx-(mx-drag.vb[0])*k,my-(my-drag.vb[1])*k,drag.vb[2]*k,drag.vb[3]*k];
+      const [nx,ny]=worldOf((a.x+b.x)/2,(a.y+b.y)/2,fpVB,r);fpVB[0]+=mx-nx;fpVB[1]+=my-ny;setVB();return;}
+    if(drag.kind==='pan'){const sc=scOf(drag.vb,r);const dx=e.clientX-drag.x,dy=e.clientY-drag.y;if(Math.hypot(dx,dy)>TAP_PX)drag.moved=true;
+      if(drag.moved){fpVB=[drag.vb[0]-dx*sc,drag.vb[1]-dy*sc,drag.vb[2],drag.vb[3]];setVB();}}});
+  const endPtr=e=>{pointers.delete(e.pointerId);if(pointers.size===1){const a=[...pointers.values()][0];drag={kind:'pan',x:a.x,y:a.y,t:performance.now(),vb:fpVB.slice(),moved:true};}
+    else if(pointers.size===0){const d=drag;drag=null;if(!d||d.moved||d.kind!=='pan')return;
+      if(d.t!=null&&performance.now()-d.t>TAP_MS)return;
+      const p=eventXY(e);navOnce(nearestSweepWorld(fpv,p.x,p.y,IS_TOUCH?5.5:4),{});}};
+  svg.addEventListener('pointerup',endPtr);svg.addEventListener('pointercancel',endPtr);
+  // touch fallback for iOS if pointerup is missing
+  let tG=null;
+  svg.addEventListener('touchstart',e=>{if(e.touches.length>1){tG={pinch:true};return;}const p=eventXY(e);tG={x:p.x,y:p.y,t:performance.now(),drag:false};},{passive:true});
+  svg.addEventListener('touchmove',e=>{if(!tG||tG.pinch)return;const p=eventXY(e);if(Math.hypot(p.x-tG.x,p.y-tG.y)>TAP_PX)tG.drag=true;},{passive:true});
+  svg.addEventListener('touchend',e=>{const ok=isShortTap(tG,e);const p=eventXY(e);tG=null;if(!ok)return;navOnce(nearestSweepWorld(fpv,p.x,p.y,IS_TOUCH?5.5:4),{});},{passive:true});
+  $('#fpscan').onchange=e=>{for(const dot of Object.values(fpv.dots))dot.classList.toggle('scan-hidden',!e.target.checked);};
+  $('#fplabels').onchange=e=>setLabelsVisible(e.target.checked);
+  fpUpdateCur();fpUpdateTags();}
+function fpUpdateCur(follow=true){if(!fpv||cur<0)return;const s=S[cur];if(follow&&mode===MODES.FLOORPLAN)setPlanFloor(fpv,s.floorSequence);
+  fpv.dot.style.display=s.floorSequence===fpv.floorSeq?'':'none';fpv.wedge.style.display=fpv.dot.style.display;
+  fpv.dot.setAttribute('cx',s.x);fpv.dot.setAttribute('cy',-s.y);const r=ROOM_OF[cur];
+  for(const id in fpv.polys)fpv.polys[id].classList.toggle('cur',id===r);updatePlanLinks(fpv);wedgeUpdate(fpv,7.5);}
+function fpUpdateTags(){for(const v of [fpv]){if(!v)continue;v.tg.innerHTML='';for(const t of OB['tag.data'].get()){const A=xyz(t.anchorPosition);
+  const c=svgEl('circle',{cx:A[0],cy:-A[1],r:0.35,fill:t.color||'#1e88e5',stroke:'#fff','stroke-width':0.08},v.tg);c.style.cursor='pointer';
+  const ti=svgEl('title',{},c);ti.textContent=t.label;c.addEventListener('click',e=>{e.stopPropagation();navigateTag(t.id)});}}}
+let labelsVisible=true;
+function setLabelsVisible(v){labelsVisible=!!v;if(fpv)fpv.lg.style.display=v?'':'none';$('#fplabels').checked=labelsVisible;dh&&dh.setLabelsVisible(labelsVisible);return labelsVisible;}
+
+/* ---------- dollhouse (three.js module, lazy) ---------- */
+let dh=null,dhLoading=null,dhEntering=false;
+function snapshotDh(){if(!dh||!dh.renderer)return false;const gl=dh.renderer.domElement;if(!gl||!gl.width)return false;
+  const c=xfCanvas();if(c.width!==gl.width||c.height!==gl.height){c.width=gl.width;c.height=gl.height;}
+  xfx.drawImage(gl,0,0,c.width,c.height);c.style.transition='none';c.style.transform='none';c.style.opacity='1';return true;}
+async function enterWalkthroughFromDollhouse(id,info={}){id=+id;if(!(id>=0&&id<S.length))throw new Error('unknown sweep '+id);
+  if(dhEntering)return id;dhEntering=true;
+  try{await ensureDollhouse();const s=S[id];const point=info.point||{x:s.x,y:s.y,z:s.floor};
+    emit('dollhouse.pick',{sweep:id,point,source:info.source||'click',hitType:info.hitType||info.type||'sweep',screen:info.screen||null});
+    const ms=reduceMotion.matches?0:(info.flyMs!=null?+info.flyMs:800);
+    if(dh.flyToSweep)await dh.flyToSweep(id,{ms,point:info.point});
+    const dhRot=dh.viewRotation?dh.viewRotation():undefined;
+    const rot=dhRot?{...dhRot,y:panoYaw(dhRot.y,id)}:undefined;
+    const snap=snapshotDh();
+    return await goTo(id,{transition:'fade',rotation:rot,fromDollhouse:true,dhSnap:snap,transitionTime:info.fadeMs!=null?+info.fadeMs:500});}
+  finally{dhEntering=false;}}
+let surfaceTravelLoading=null,surfacePose=null;
+function ensureSurfaceTravel(){
+  if(!surfaceTravelLoading)surfaceTravelLoading=import('./surface-travel.js?v=20261204routeflight17')
+    .then(mod=>mod.createSurfaceTravel({host:$('#inside'),assetUrl:A,S,loadDepth,mobile:IS_MOBILE,onPose:(point,view)=>{surfacePose=point?{sweep:cur,mode,position:point,rotation:{x:view.pitch,y:panoYaw(view.yaw,cur)},worldRotation:{x:view.pitch,y:view.yaw},hfov:view.hfov}:null;lastPose='';if(!point){const s=S[cur],pose={sweep:cur,mode,position:{x:s.x,y:s.y,z:s.z},rotation:{x:viewer.getPitch(),y:viewer.getYaw()},worldRotation:{x:viewer.getPitch(),y:worldYaw(viewer.getYaw(),cur)},hfov:viewer.getHfov()};OB['camera.pose'].set(pose);emit('camera.move',pose);}}}))
+    .catch(error=>{surfaceTravelLoading=null;throw error;});
+  return surfaceTravelLoading;
+}
+function ensureDollhouse(){if(dh)return Promise.resolve(dh);if(dhLoading)return dhLoading;
+  const dhFile=/^dh[2345]$/.test(Q.get('dh')||'')?Q.get('dh'):undefined;
+  dhLoading=import('./dollhouse.js?v=20261205cloudflight8').then(mod=>mod.createDollhouse($('#dh'),{assetUrl:A,M,S,ROOMS,PLAN,dhFile,mobile:IS_MOBILE,touch:IS_TOUCH,onSweep:(id,info)=>enterWalkthroughFromDollhouse(id,Object.assign({source:'click'},info||{})),
+    onTag:id=>String(id).startsWith('category:')?emit('category.select',{id:String(id).slice(9)}):navigateTag(id),onTrimDrawn:b=>{trimAdd([Object.assign(b,{label:'Trim '+(OB['trim.data'].get().length+1)})]);}})).then(d=>{dh=d;d.setCurrent(cur);d.setTags(OB['tag.data'].get());d.setLabelsVisible(labelsVisible);
+    d.setTrims(OB['trim.data'].get(),trimUI);$('#loading').style.display='none';return d;});
+  return dhLoading;}
+
+/* ---------- dollhouse trims: axis-aligned boxes that hide scan points (ghosts, reflections) ----------
+   Stored in localStorage; seeded from assets/trims.json when present; export/import as trims.json. */
+const TRIM_KEY='navme.trims.v1:'+location.pathname;let trimUI=false;
+const rnd=v=>+(+v).toFixed(3);
+function normTrim(t){const a=xyz(t.min),b=xyz(t.max);return{id:t.id||'t'+Date.now().toString(36)+Math.random().toString(36).slice(2,6),label:String(t.label||'Trim'),
+  min:{x:rnd(Math.min(a[0],b[0])),y:rnd(Math.min(a[1],b[1])),z:rnd(Math.min(a[2],b[2]))},max:{x:rnd(Math.max(a[0],b[0])),y:rnd(Math.max(a[1],b[1])),z:rnd(Math.max(a[2],b[2]))},
+  enabled:t.enabled!==false,createdAt:t.createdAt||new Date().toISOString()};}
+function setTrims(list,persist=true){if(list.length>32)throw new Error('at most 32 trims');OB['trim.data'].set(list);if(persist){try{localStorage.setItem(TRIM_KEY,JSON.stringify(list))}catch(e){}}
+  dh&&dh.setTrims(list,trimUI);renderTrimList();emit('trim.change',{count:list.length});}
+function trimAdd(arr){const add=arr.map(normTrim);setTrims([...OB['trim.data'].get(),...add]);return add.map(t=>t.id);}
+function trimRemove(ids){setTrims(OB['trim.data'].get().filter(t=>!ids.includes(t.id)));return ids;}
+async function initTrims(){let l=null;try{l=JSON.parse(localStorage.getItem(TRIM_KEY)||'null');}catch(e){}
+  if(!Array.isArray(l)){l=[];try{const r=await fetch(A('trims.json'));if(r.ok){const j=await r.json();l=(Array.isArray(j)?j:j.trims||[]).map(normTrim);}}catch(e){}}
+  setTrims(l.map(normTrim),false);}
+function downloadTrims(){const blob=new Blob([JSON.stringify({version:1,model:'kQBN52JqFE9',units:'metres, z-up',trims:OB['trim.data'].get()},null,1)],{type:'application/json'});
+  const a=document.createElement('a');a.href=URL.createObjectURL(blob);a.download='trims.json';document.body.appendChild(a);a.click();setTimeout(()=>{URL.revokeObjectURL(a.href);a.remove();},500);}
+function trimPanel(){let el=$('#trimpanel');if(el)return el;el=document.createElement('div');el.id='trimpanel';
+  el.innerHTML='<div class="th"><b>Trim points</b><span class="x" title="Close">×</span></div><div class="hint">Drag on the model to draw a box (floor to ceiling cut). Points inside are hidden.</div><ol id="trimlist"></ol>'+
+    '<div class="tb"><button id="trexp">Export trims.json</button><label class="imp">Import<input type="file" id="trimp" accept=".json,application/json"></label></div>';
+  $('#dh').appendChild(el);el.querySelector('.x').onclick=()=>setTrimUI(false);$('#trexp').onclick=downloadTrims;
+  $('#trimp').onchange=e=>{const f=e.target.files[0];if(!f)return;f.text().then(t=>{const j=JSON.parse(t);trimAdd(Array.isArray(j)?j:j.trims||[]);}).catch(err=>alert('Import failed: '+err.message));e.target.value='';};
+  return el;}
+function renderTrimList(){const ol=$('#trimlist');if(!ol)return;ol.innerHTML='';
+  for(const t of OB['trim.data'].get()){const li=document.createElement('li');const w=(t.max.x-t.min.x).toFixed(2),d=(t.max.y-t.min.y).toFixed(2),h=(t.max.z-t.min.z).toFixed(2);
+    li.innerHTML=`<label><input type="checkbox" ${t.enabled?'checked':''}> <span></span></label> <small>${w} × ${d} × ${h} m</small> <button title="Delete">Delete</button>`;
+    li.querySelector('span').textContent=t.label;
+    li.querySelector('input').onchange=e=>setTrims(OB['trim.data'].get().map(x=>x.id===t.id?Object.assign({},x,{enabled:e.target.checked}):x));
+    li.querySelector('button').onclick=()=>{trimRemove([t.id]);emit('trim.remove',{ids:[t.id]});};ol.appendChild(li);}}
+function setTrimUI(on){trimUI=!!on;const b=$('#btrim');if(b){b.classList.toggle('on',trimUI);b.style.display=trimUI?'none':'';}document.body.classList.toggle('trim-open',trimUI);document.documentElement.classList.toggle('trim-open',trimUI);if(trimUI){trimPanel().style.display='block';renderTrimList();}else if($('#trimpanel'))$('#trimpanel').style.display='none';
+  if(dh){dh.setTrimMode(trimUI);dh.setTrims(OB['trim.data'].get(),trimUI);}return trimUI;}
+function initTrimButton(){const b=document.createElement('button');b.id='btrim';b.textContent='✂ Trim';b.title='Hide stray points (reflections) with boxes';
+  b.onclick=()=>setTrimUI(!trimUI);$('#dh').appendChild(b);}
+
+/* ---------- modes ---------- */
+async function setMode(m,opts={}){if(typeof m==='string'&&MODES[m.toUpperCase()])m=MODES[m.toUpperCase()];if(!Object.values(MODES).includes(m))throw new Error('unknown mode '+m);
+  if(m===mode){syncModeClass(m);return m;}const from=mode;mode=m;syncModeClass(m);
+  const layers={[MODES.INSIDE]:'#inside',[MODES.DOLLHOUSE]:'#dh',[MODES.FLOORPLAN]:'#fp'};
+  for(const k in layers){const el=$(layers[k]);el.style.transition=opts.transition==='instant'?'none':'';el.classList.toggle('off',k!==m);}
+  document.querySelectorAll('#modes [data-m]').forEach(b=>b.classList.toggle('on',b.dataset.m===m));
+  $('#map').style.opacity=m===MODES.INSIDE?1:0;
+  if(m!==MODES.INSIDE){hover=null;$('#tagpop').style.display='none';}
+  if(m===MODES.FLOORPLAN&&!fpv)initFloorplan();
+  if(m===MODES.DOLLHOUSE){await ensureDollhouse();dh.show();}else{if(trimUI)setTrimUI(false);if(dh)dh.hide();}
+  OB['mode.current'].set(m);emit('mode.change',{from,to:m});dirty=true;return m;}
+
+/* ---------- guided tour ---------- */
+let tourTimer=null,tourIdx=-1,tourPlaying=false;
+function tourShow(i){const st=TOUR[i];if(!st)return Promise.resolve();tourIdx=i;OB['tour.current'].set({index:i,playing:tourPlaying,stop:st});emit('tour.step',{index:i,stop:st});
+  $('#caption').innerHTML=`${st.title}<small>Stop ${i+1} of ${TOUR.length}${st.description?' · '+st.description:''}</small>`;$('#caption').style.display='block';
+  return goTo(st.sweep,{rotation:{x:st.pitch||-5,y:st.yaw},transition:'fade'}).then(()=>{viewer.lookAt(st.pitch||-5,st.yaw,undefined,false);});}
+function setTourChrome(on){const b=$('#btour');if(!b)return;b.classList.toggle('on',!!on);b.setAttribute('aria-pressed',String(!!on));b.setAttribute('aria-label',on?'Stop':'Tours');b.title=on?'Stop':'Play highlight reel';}
+function tourStart(i=0){tourStop(true);tourPlaying=true;emit('tour.started',{index:i});
+  const step=k=>{if(!tourPlaying)return;if(k>=TOUR.length){tourStop();emit('tour.ended',{});return;}
+    tourShow(k).then(()=>{if(!tourPlaying)return;viewer.setYaw(viewer.getYaw()+35,(TOUR[k].dwell||5000)-600);tourTimer=setTimeout(()=>step(k+1),TOUR[k].dwell||5000);});};
+  const go=()=>{step(i);setTourChrome(true);};
+  if(mode!==MODES.INSIDE)setMode(MODES.INSIDE,{}).then(go);else go();return i;}
+function tourStop(silent){tourPlaying=false;clearTimeout(tourTimer);setTourChrome(false);
+  if(!silent){$('#caption').style.display='none';OB['tour.current'].set({index:tourIdx,playing:false});emit('tour.stopped',{index:tourIdx});}}
+
+/* ---------- SDK implementation (also exposed as window.navme for same-page use) ---------- */
+function sweepInfo(id){const s=S[id];return{id:s.id,sid:'s'+s.id,matterport_id:s.matterport_id||null,position:{x:s.x,y:s.y,z:s.z},floorPosition:{x:s.x,y:s.y,z:s.floor},neighbors:NB[id].slice(),room:ROOM_OF[id]||null,floor:s.floorId};}
+function roomInfo(r){return r?{id:r.id,name:r.name,number:r.number,sf:r.sf,scanned:r.scanned,floor:S[r.sweeps[0]]?.floorId,label:{x:r.label[0],y:r.label[1]},sweeps:r.sweeps.slice(),polygon:r.polygon}:null;}
+async function navigateTag(id){const t=OB['tag.data'].get().find(x=>x.id===id);if(!t)throw new Error('no tag '+id);const A=xyz(t.anchorPosition);
+  const sid=t.sweep!=null?t.sweep:await bestViewSweep(A);const s=S[sid],v=sub(A,[s.x,s.y,s.z]);
+  await goTo(sid,{rotation:{x:pitchOf(v),y:panoYaw(yawOf(v),sid)}});emit('tag.navigate',{id});return sid;}
+const API={
+  Model:{getData:()=>({sid:'kQBN52JqFE9',name:'UNCC Main Campus',
+      sweeps:S.map(s=>sweepInfo(s.id)),rooms:ROOMS.map(roomInfo),floors:OB['floor.data'].get(),bounds:M.bounds,
+      plan:{alignment:{m_per_pt:PLAN.m_per_pt,rot_deg:PLAN.rot_deg,median_residual_m:PLAN.median_resid_m},source:PLAN.source},units:'metres, z-up'})},
+  Sweep:{moveTo:(id,o)=>goTo(id,o||{}),current:()=>OB['sweep.current'].get(),getData:()=>S.map(s=>sweepInfo(s.id))},
+  Camera:{getPose:()=>OB['camera.pose'].get(),
+    rotateTo:(yaw,pitch,o={})=>new Promise(r=>{let done=false;const finish=()=>{if(!done){done=true;r(OB['camera.pose'].get());}};const ms=o.speed===0?0:(o.speed||800);viewer.lookAt(pitch!=null?pitch:viewer.getPitch(),yaw,undefined,ms||false,finish);if(!ms)finish();else setTimeout(finish,ms+150);}),
+    rotateToWorld:(yaw,pitch,o={})=>API.Camera.rotateTo(panoYaw(yaw),pitch,o),
+    rotate:(dyaw,dpitch,o={})=>API.Camera.rotateTo(viewer.getYaw()+(dyaw||0),viewer.getPitch()+(dpitch||0),o),
+    zoomTo:(hfov)=>{viewer.setHfov(Math.max(25,Math.min(120,hfov)),500);return Math.max(25,Math.min(120,hfov));},
+    zoomBy:(f)=>API.Camera.zoomTo(viewer.getHfov()/(f||1)),
+    lookAt:(p,o={})=>{const v=sub(xyz(p),cam());return API.Camera.rotateTo(panoYaw(yawOf(v)),pitchOf(v),o);}},
+  Mode:{moveTo:(m,o)=>setMode(m,o||{}),current:()=>mode,Mode:MODES},
+  Floor:{getData:()=>OB['floor.data'].get(),current:()=>OB['floor.current'].get()},
+  Room:{getData:()=>ROOMS.map(roomInfo),current:()=>OB['room.current'].get()},
+  Tag:{getData:()=>OB['tag.data'].get(),
+    add:(...tags)=>{const list=OB['tag.data'].get().slice();const ids=[];for(const t of tags.flat()){if(!t||!t.anchorPosition)throw new Error('anchorPosition required');
+        const nt={id:t.id||uid(),label:t.label||'Tag',description:t.description||'',media:t.media||'',color:t.color||'#1e88e5',anchorPosition:obj(xyz(t.anchorPosition)),
+          stemVector:t.stemVector?obj(xyz(t.stemVector)):{x:0,y:0,z:0.3},sweep:t.sweep!=null?t.sweep:null,createdAt:new Date().toISOString()};list.push(nt);ids.push(nt.id);}
+      setTags(list);emit('tag.add',{ids});return ids;},
+    edit:(id,props)=>{const list=OB['tag.data'].get().map(t=>t.id===id?Object.assign({},t,props,{id}):t);if(!list.some(t=>t.id===id))throw new Error('no tag '+id);setTags(list);emit('tag.edit',{id});return id;},
+    remove:(...ids)=>{ids=ids.flat();setTags(OB['tag.data'].get().filter(t=>!ids.includes(t.id)));emit('tag.remove',{ids});return ids;},
+    navigate:(id)=>navigateTag(id), open:(id)=>{openTag(id,tagEls[id]);return id;},
+    setVisible:(v)=>{tagsVisible=!!v;const bt=$('#btags');if(bt)bt.classList.toggle('on',tagsVisible);dirty=true;layoutTags();return tagsVisible;},
+    exportJSON:()=>JSON.stringify(OB['tag.data'].get(),null,1),
+    importJSON:(json,o={})=>{const arr=typeof json==='string'?JSON.parse(json):json;setTags(o.replace?arr:[...OB['tag.data'].get(),...arr]);return OB['tag.data'].get().length;},
+    reset:()=>{localStorage.removeItem(TAG_KEY);return fetch(A('tags.json')).then(r=>r.json()).then(l=>{setTags(l,false);return l.length;});}},
+  Measurement:{toggleMode:(on)=>{setMeasureMode(on==null?!measureMode:on);return measureMode;},getData:()=>OB['measurement.data'].get(),
+    add:(a,b)=>addMeasurement(a,b), distance:(a,b)=>{const d=len(sub(xyz(a),xyz(b)));return{distance:d,metric:d.toFixed(2)+' m',imperial:fmtImperial(d)};},
+    clear:()=>{OB['measurement.data'].set([]);dirty=true;return 0;}},
+  Pointer:{current:()=>OB['pointer.intersection'].get(),
+    intersectAt:async(x,y,o={})=>{if(o.hi!==false)await loadDepth(cur,true).catch(()=>{});const W=ov.clientWidth,H=ov.clientHeight;const h=raycast(unproject(x*W,y*H),true);
+      return h?{position:obj(h.position),normal:obj(h.normal),floor:h.floor,distance:+h.distance.toFixed(3),sweep:cur}:null;},
+    intersectCenter:(o)=>API.Pointer.intersectAt(0.5,0.5,o)},
+  Label:{getData:()=>OB['label.data'].get(),setVisible:(v)=>setLabelsVisible(v)},
+  Tour:{getData:()=>TOUR,start:(i)=>tourStart(i||0),stop:()=>{tourStop();return true;},next:()=>{tourStop(true);return tourShow(Math.min(TOUR.length-1,tourIdx+1)).then(()=>tourIdx);},
+    prev:()=>{tourStop(true);return tourShow(Math.max(0,tourIdx-1)).then(()=>tourIdx);},step:(i)=>{tourStop(true);return tourShow(i).then(()=>tourIdx);},current:()=>OB['tour.current'].get()},
+  Trim:{list:()=>OB['trim.data'].get(),getData:()=>OB['trim.data'].get(),
+    add:(...boxes)=>{const ids=trimAdd(boxes.flat());emit('trim.add',{ids});return ids;},
+    remove:(...ids)=>{ids=ids.flat();trimRemove(ids);emit('trim.remove',{ids});return ids;},
+    setEnabled:(id,on)=>{setTrims(OB['trim.data'].get().map(x=>x.id===id?Object.assign({},x,{enabled:!!on}):x));return !!on;},
+    clear:()=>{setTrims([]);return 0;},
+    exportJSON:()=>JSON.stringify({version:1,trims:OB['trim.data'].get()},null,1),
+    importJSON:(json,o={})=>{const j=typeof json==='string'?JSON.parse(json):json;const arr=(Array.isArray(j)?j:j.trims||[]).map(normTrim);setTrims(o.replace?arr:[...OB['trim.data'].get(),...arr]);return OB['trim.data'].get().length;},
+    setToolVisible:(v)=>setTrimUI(v)},
+  Dollhouse:{
+    pickAt:async(nx,ny)=>{await ensureDollhouse();if(mode===MODES.DOLLHOUSE)dh.show();return (function(){const h=dh.pickAt(nx,ny);if(!h)return null;
+      return{sweep:h.type==='sweep'?h.id:null,tag:h.type==='tag'?h.id:null,point:h.point,hitType:h.hitType,screen:h.screen,type:h.type};})();},
+    clickToWalkthrough:async(nx,ny,o={})=>{await ensureDollhouse();if(mode!==MODES.DOLLHOUSE)await setMode(MODES.DOLLHOUSE,o);
+      dh.show();const h=dh.pickAt(nx,ny);if(!h||h.type!=='sweep'||h.id==null)return null;
+      await enterWalkthroughFromDollhouse(h.id,Object.assign({source:'sdk'},h,o));return{sweep:h.id,point:h.point,hitType:h.hitType,screen:h.screen,source:'sdk'};},
+    moveTo:async(id,o={})=>{await ensureDollhouse();if(mode!==MODES.DOLLHOUSE)await setMode(MODES.DOLLHOUSE,o);
+      dh.show();await enterWalkthroughFromDollhouse(+id,Object.assign({source:'sdk',hitType:'sweep'},o));return +id;},
+    setMarkerSize:async(o)=>{await ensureDollhouse();return dh.setMarkerSize(o||{});},
+    getMarkerSize:async()=>{await ensureDollhouse();return dh.getMarkerSize();},
+    setHitOptions:async(o)=>{await ensureDollhouse();return dh.setHitOptions(o||{});},
+    getHitOptions:async()=>{await ensureDollhouse();return dh.getHitOptions();}}
+};
+window.navme={API,on,observe:(k,f)=>OB[k].sub(f),MODES};
+
+/* ---------- postMessage bridge ---------- */
+const peers=new Set();
+const bridge={event(name,data){for(const p of peers)post(p,{type:'event',name,data});},
+  obs(key,val){for(const p of peers)if(p.subs.has(key))post(p,{type:'observe',key,value:val});}};
+function post(p,msg){try{p.win.postMessage(Object.assign({__navme:1},clone(msg)),p.origin==='null'?'*':p.origin);}catch(e){}}
+function clone(x){return JSON.parse(JSON.stringify(x===undefined?null:x));}
+const throttled={'camera.pose':100,'pointer.intersection':100};const lastSent={},pendingSend={};
+for(const k in OB)OB[k].sub(v=>{const t=throttled[k];if(!t){bridge.obs(k,v);return;}const now=performance.now();
+  if(now-(lastSent[k]||0)>=t){lastSent[k]=now;bridge.obs(k,v);}else if(!pendingSend[k]){pendingSend[k]=setTimeout(()=>{pendingSend[k]=0;lastSent[k]=performance.now();bridge.obs(k,OB[k].get());},t);}});
+let ready=false;const readyQ=[];
+window.addEventListener('message',async e=>{const m=e.data;if(!m||m.__navme!==1||!e.source)return;
+  let p=[...peers].find(x=>x.win===e.source);
+  if(m.type==='connect'){if(!p){p={win:e.source,origin:e.origin,subs:new Set()};peers.add(p);}
+    const send=()=>post(p,{type:'connected',id:m.id,version:'1.1.0',namespaces:Object.fromEntries(Object.entries(API).map(([k,v])=>[k,Object.keys(v).filter(x=>typeof v[x]==='function')])),
+      observables:Object.keys(OB),modes:MODES});ready?send():readyQ.push(send);return;}
+  if(!p)return;
+  if(m.type==='subscribe'){p.subs.add(m.key);if(OB[m.key])post(p,{type:'observe',key:m.key,value:OB[m.key].get()});return;}
+  if(m.type==='unsubscribe'){p.subs.delete(m.key);return;}
+  if(m.type==='call'){try{const fn=API[m.ns]&&API[m.ns][m.method];if(typeof fn!=='function')throw new Error(`unknown method ${m.ns}.${m.method}`);
+      const r=await fn(...(m.args||[]));post(p,{type:'result',id:m.id,ok:true,result:r});}
+    catch(err){post(p,{type:'result',id:m.id,ok:false,error:String(err&&err.message||err)});}}});
+
+/* ---------- main loop ---------- */
+let lastPose='';
+function loop(){requestAnimationFrame(loop);if(!viewer||cur<0)return;
+  if(surfacePose){OB['camera.pose'].set(surfacePose);emit('camera.move',surfacePose);return;}
+  const key=viewer.getYaw().toFixed(2)+':'+viewer.getPitch().toFixed(2)+':'+viewer.getHfov().toFixed(1)+':'+cur+':'+mode;
+  if(key!==lastPose){lastPose=key;const s=S[cur];const pose={sweep:cur,mode,position:{x:s.x,y:s.y,z:s.z},rotation:{x:+viewer.getPitch().toFixed(2),y:+viewer.getYaw().toFixed(2)},worldRotation:{x:+viewer.getPitch().toFixed(2),y:+worldYaw(viewer.getYaw(),cur).toFixed(2)},hfov:+viewer.getHfov().toFixed(1)};
+    OB['camera.pose'].set(pose);emit('camera.move',pose);dirty=true;wedgeUpdate(mini,2.2);if(mode===MODES.FLOORPLAN)wedgeUpdate(fpv,2.5);
+    if(mouse&&!dragging&&mode===MODES.INSIDE)updateHover();}
+  if(dirty&&mode===MODES.INSIDE){dirty=false;layoutTags();drawOverlay();}}
+
+/* ---------- boot ---------- */
+Promise.all(['meta.json','rooms.json','plan.json','tour.json'].map(f=>fetch(A(f)).then(r=>r.json()))).then(async([meta,rooms,plan,tour])=>{
+  M=meta;S=meta.sweeps;PLAN=plan;ROOMS=rooms;TOUR=tour;
+  S.forEach(s=>NB[s.id]=[]);meta.edges.forEach(([a,b])=>{NB[a].push(b);NB[b].push(a);});
+  ROOMS.forEach(r=>{ROOM_BY_ID[r.id]=r;r.sweeps.forEach(i=>ROOM_OF[i]=r.id);});
+  const xs=S.map(s=>s.x),ys=S.map(s=>s.y);M.bounds={min:[Math.min(...xs),Math.min(...ys),Math.min(...S.map(s=>s.floor))],max:[Math.max(...xs),Math.max(...ys),Math.max(...S.map(s=>s.z))+1.6]};
+  OB['sweep.data'].set(S.map(s=>sweepInfo(s.id)));OB['room.data'].set(ROOMS.map(roomInfo));
+  FLOORS=M.floorplans.map(f=>({id:f.id,name:f.name,sourceLabel:f.sourceLabel,sequence:f.sequence,level:S.find(s=>s.floorId===f.id)?.floor}));
+  OB['floor.data'].set(FLOORS);OB['floor.current'].set(FLOORS.find(f=>f.id===S[0].floorId)||FLOORS[0]);
+  OB['label.data'].set(ROOMS.map(r=>({id:r.id,text:`${r.name} ${r.number}`,position:{x:r.label[0],y:r.label[1],z:S[0].floor},scanned:r.scanned})));
+  OB['tour.data'].set(TOUR);
+  let tags=null;try{tags=JSON.parse(localStorage.getItem(TAG_KEY)||'null');}catch(e){}
+  if(!Array.isArray(tags))tags=await fetch(A('tags.json')).then(r=>r.json()).catch(()=>[]);
+  const scenes={};
+  S.forEach(a=>{const n0=NB[a.id].length?S[NB[a.id][0]]:null;
+    scenes['s'+a.id]={type:'multires',multiRes:Object.assign({basePath:A('tiles/'+pad(a.id))},TILE),hfov:EMBED?120:105,minHfov:EMBED?120:25,maxHfov:120,pitch:-5,northOffset:0,
+      yaw:n0?panoYaw(yawOf([n0.x-a.x,n0.y-a.y,0]),a.id):0,hotSpots:[]};});
+  const first=Math.max(0,Math.min(S.length-1,+(Q.get('s')||0)));
+  viewer=pannellum.viewer('pano',{default:{firstScene:'s'+first,sceneFadeDuration:400,autoLoad:true,compass:false,keyboardZoom:false,disableKeyboardCtrl:true,mouseZoom:!EMBED,doubleClickZoom:!EMBED&&!IS_MOBILE,showZoomCtrl:!EMBED&&!IS_MOBILE,showFullscreenCtrl:!Q.has('embed')&&!IS_IOS},scenes});
+  if(Q.has('debug'))window.__pv=viewer;
+  viewer.on('load',onSceneLoaded);
+  // depth moves only for QA-approved moves listed in xfdepth_ok.json (empty list -> renderer never created, no extra downloads)
+  if(!EMBED&&window.NavmeXFDepth&&Q.get('xf')!=='legacy'){const goXF=()=>{try{const lowMem=(navigator.deviceMemory&&navigator.deviceMemory<=4)||/Mobi|Android|iPhone|iPad/i.test(navigator.userAgent);
+    const X=window.NavmeXFDepth({host:$('#inside'),A,pad,loadDepth,S,lowMem,okUrl:'xfdepth_ok.json',allowAll:Q.get('xf')==='all'||EMBED,cr1:+Q.get('xfcr1')||0,cr2:+Q.get('xfcr2')||0,ccos:+Q.get('xfccos')||0,step:+Q.get('xfstep')||0,mode:Q.get('xfmode')||(EMBED?'proj':''),hi:Q.get('xfhi')==='1',dlon:+Q.get('xfdlon')||0,dz:+Q.get('xfdz')||0,dx:+Q.get('xfdx')||0,dy:+Q.get('xfdy')||0});XFD=X.ok?X:null;if(Q.has('debug'))window.__xfd=XFD;}catch(e){console.warn('xfdepth disabled',e);XFD=null;}};
+    if(Q.get('xf')==='all'||EMBED)goXF();else fetch('xfdepth_ok.json',{cache:'no-cache'}).then(r=>r.ok?r.json():null).then(j=>{if(j&&Array.isArray(j.pairs)&&j.pairs.length)goXF();}).catch(()=>{});}
+  mini=planSVG($('#map'),{small:true});bindSvgTap(mini,{radius:IS_TOUCH?5.5:4});
+  setTags(tags,false);
+  initInput();initTrimButton();initTrims();
+  if(window.NavmeVoice&&!Q.has('novoice')){const V=window.NavmeVoice({A,emit,on,roomOf:id=>ROOM_OF[id]||null,currentSweep:()=>cur,
+    getTag:id=>OB['tag.data'].get().find(t=>t.id===id),setState:v=>OB['voice.state'].set(v)});API.Voice=V.api;V.ready.then(()=>refreshVoiceStrings());on('voice.language',()=>refreshVoiceStrings());}
+  document.querySelectorAll('#modes [data-m]').forEach(b=>b.onclick=()=>setMode(b.dataset.m,{}));
+  const btour=$('#btour');if(btour)btour.onclick=()=>tourPlaying?tourStop():tourStart(0);
+  window.addEventListener('resize',()=>{layoutClass();syncModeClass(mode);dirty=true;if(openTagId)placeTagPop($('#tagpop'),openTagEl);});
+  loop();
+  const startMode=Q.get('mode');
+  let booting=false;
+  const boot=async()=>{if(ready||booting)return;booting=true;
+    if(startMode&&MODES[startMode.toUpperCase()])await setMode(MODES[startMode.toUpperCase()],{transition:'instant'});
+    ready=true;readyQ.splice(0).forEach(f=>f());window.navmeReady=true;};
+  // multires scenes can finish loading synchronously inside pannellum.viewer(), before listeners attach
+  if(viewer.isLoaded()&&cur<0){onSceneLoaded();boot();}
+  else viewer.on('load',function once(){viewer.off('load',once);boot();});
+});
+})();

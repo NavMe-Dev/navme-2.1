@@ -38,7 +38,7 @@
     }
     for (const p of pois || []) {
       if (!p || !p.id || !venue || (p.venue && p.venue !== venue) || p.is_active === false || p.hidden === true) continue;
-      const xyz = [p.x, p.y, p.z].map(numeric);
+      const xyz = [p.pos_x ?? p.x, p.pos_y ?? p.y, p.pos_z ?? p.z].map(numeric);
       if (xyz.includes(null)) continue;
       for (const id of new Set(p.category_ids || [])) {
         const c = eligible.get(String(id));
@@ -179,7 +179,14 @@
         if (disposed || ticket !== request || data.building_slug !== venue) return;
         source = data; dirty = true; schedule();
       } catch (error) {
-        if (!disposed && ticket === request && (!error || error.name !== "AbortError")) report({ venue, reason: "data-unavailable" });
+        if (!disposed && ticket === request && (!error || error.name !== "AbortError")) {
+          if (win.WF && win.WF.cfg && Array.isArray(win.WF.cfg.categories)) {
+            source = { building_slug: venue, categories: win.WF.cfg.categories, pois: win.WF.cfg.pois || [] };
+            dirty = true; schedule();
+          } else {
+            report({ venue, reason: "data-unavailable" });
+          }
+        }
       }
     }
     function rebuild(context) {

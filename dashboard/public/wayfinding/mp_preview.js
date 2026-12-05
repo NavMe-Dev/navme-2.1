@@ -480,7 +480,7 @@ function wfDbg(level, source, message, meta) {
     };
   }
 
-  async function resolveConfig() {
+  async function resolveConfig(forceMatterport = false) {
     // Resolve into local values: an older request must never change the model
     // or key belonging to a newer viewer session while it awaits the network.
     let modelId = DEFAULT_MODEL, applicationKey = "";
@@ -527,7 +527,7 @@ function wfDbg(level, source, message, meta) {
 
     const buildingSlug = String((window.WF?.building?.slug || window.WF?.cfg?.slug || window.WF_CONFIG?.building || "")).trim();
     const requestedProvider = new URLSearchParams(location.search).get("tourProvider");
-    const linkedTourUrl = requestedProvider === "matterport" ? "" : await resolveNavmeTourUrl(buildingSlug);
+    const linkedTourUrl = forceMatterport || requestedProvider === "matterport" ? "" : await resolveNavmeTourUrl(buildingSlug);
     if (linkedTourUrl) return { modelId, applicationKey:"", tourUrl:linkedTourUrl };
 
     // Fire the prototype config fetch and the platform endpoint fetch together — step 2
@@ -694,7 +694,7 @@ function wfDbg(level, source, message, meta) {
         }
       }
       const floorInfo = sw.floorInfo || {};
-      out.push({ sid, position: { x, y, z }, neighbours,
+      out.push({ sid, position: { x, y, z }, neighbours, matterport_id: sw.matterport_id || null,
         aliases: Array.from(new Set([sw.id, sw.sid, sw.uuid].filter(v => typeof v === "string" && v))),
         native_floor_id: typeof floorInfo.id === "string" ? floorInfo.id : null,
         native_floor_sequence: Number.isFinite(floorInfo.sequence) ? floorInfo.sequence
@@ -3210,6 +3210,103 @@ function wfDbg(level, source, message, meta) {
     await startRoutePlayback(Math.round(2000 * tourPaceScale));
   }
 
+  // Hybrid lifecycle: NavMe owns browsing; a single deferred Showcase owns routes.
+  let hybrid = null, hybridRequest = 0;
+  function disposeHybrid() {
+    const h = hybrid; hybrid = null;
+    if (!h) return;
+    clearTimeout(h.expiry);
+    try { h.sdk?.disconnect?.(); } catch (_) {}
+    if (h.frame) { h.frame.src = "about:blank"; h.frame.remove(); }
+  }
+  function expireHybrid(h) {
+    clearTimeout(h.expiry);
+    // Release the spare WebGL context after inactivity, especially on phones.
+    h.expiry = setTimeout(() => { if (hybrid === h && !h.active) disposeHybrid(); }, 60000);
+  }
+  async function warmMatterport(startSweep) {
+    if (!navmeTourUrl && !hybrid?.active) return null;
+    const identity = viewerIdentity();
+    if (hybrid && hybrid.identity !== identity) disposeHybrid();
+    if (hybrid) { if (!hybrid.active) expireHybrid(hybrid); return hybrid.promise; }
+    const h = {identity, active:false, sdk:null, frame:null}; hybrid = h;
+    const prepare = (async () => {
+      const config = await resolveConfig(true);
+      if (hybrid !== h || identity !== viewerIdentity()) return null;
+      if (!config.applicationKey) throw new Error("Matterport is unavailable for this building");
+      const frame = document.createElement("iframe"); h.frame = frame;
+      frame.id = "mpWarmFrame"; frame.title = "Preparing walkthrough";
+      frame.setAttribute("aria-hidden", "true"); frame.tabIndex = -1;
+      frame.allow = "autoplay;fullscreen;xr-spatial-tracking;gyroscope;accelerometer";
+      // Sized but invisible: some browsers suspend a display:none Showcase.
+      frame.style.cssText = "position:absolute;width:100%;height:100%;inset:0;opacity:0;pointer-events:none;border:0;";
+      const url = new URL(showcaseUrl(config.applicationKey, startSweep, {nativeStartup:false}));
+      url.searchParams.set("dh", "0");
+      const loaded = new Promise((resolve, reject) => {
+        const timer = setTimeout(() => reject(new Error("Walkthrough load timed out")), 45000);
+        frame.addEventListener("load", () => { clearTimeout(timer); resolve(); }, {once:true});
+        frame.addEventListener("error", () => { clearTimeout(timer); reject(new Error("Walkthrough failed to load")); }, {once:true});
+      });
+      frame.src = url.toString(); $("mpFrame").parentElement.appendChild(frame);
+      await Promise.all([loaded, loadSdkScript()]);
+      if (hybrid !== h) return null;
+      const sdk = await window.MP_SDK.connect(frame, config.applicationKey, "");
+      if (hybrid !== h) { sdk.disconnect?.(); return null; }
+      h.sdk = sdk;
+      if (!(await waitPlaying(sdk, 60000, null, () => hybrid === h))) throw new Error("Walkthrough is not ready yet");
+      if (hybrid !== h) return null;
+      expireHybrid(h);
+      return h;
+    })();
+    h.promise = Promise.race([prepare, new Promise((_, reject) => {
+      h.deadline = setTimeout(() => reject(new Error("Walkthrough preparation timed out")), 45000);
+    })]).finally(() => clearTimeout(h.deadline)).catch(error => {
+      if (hybrid === h) disposeHybrid();
+      console.warn("[Hybrid] preparation failed", error.message);
+      return null;
+    });
+    return h.promise;
+  }
+  async function enterMatterportRoute() {
+    if (hybrid?.active) return getLiveConnection(true);
+    if (!navmeTourUrl) return getLiveConnection(true);
+    const request = ++hybridRequest;
+    const button = document.createElement("button");
+    button.type = "button"; button.textContent = "Preparing walkthrough… Cancel";
+    button.style.cssText = "position:fixed;bottom:24px;left:50%;transform:translateX(-50%);z-index:9999;padding:12px 20px;border-radius:20px;border:0;background:white;color:#123;";
+    button.onclick = () => { hybridRequest++; button.remove(); };
+    document.body.appendChild(button);
+    const h = await warmMatterport(); button.remove();
+    if (request !== hybridRequest) return null;
+    if (!h || hybrid !== h || h.identity !== viewerIdentity()) {
+      toast("Walkthrough could not load. Your NavMe map is still available. Please try again."); return null;
+    }
+    clearTimeout(h.expiry);
+    focusGen++; cancelWalkTo(); cancelPlayback();
+    h.navme = {sdk:mpSdk, frame:$("mpFrame"), url:navmeTourUrl};
+    h.navme.frame.id = "navmeBrowseFrame"; h.navme.frame.hidden = true;
+    h.frame.id = "mpFrame"; h.frame.style.opacity = "1"; h.frame.style.pointerEvents = "auto";
+    h.frame.removeAttribute("aria-hidden"); h.frame.removeAttribute("tabindex");
+    mpSdk = h.sdk; window.__mpSdk = h.sdk; navmeTourUrl = ""; h.active = true;
+    document.body.classList.remove("navme-tour-bg");
+    document.body.classList.add("hybrid-route-active");
+    return {sdk:h.sdk, iframe:h.frame};
+  }
+  function returnToNavme() {
+    hybridRequest++;
+    const h = hybrid;
+    if (!h?.active) return;
+    focusGen++; cancelWalkTo(); cancelPlayback();
+    h.frame.id = "mpWarmFrame"; h.frame.style.opacity = "0"; h.frame.style.pointerEvents = "none";
+    h.frame.setAttribute("aria-hidden", "true"); h.frame.tabIndex = -1;
+    h.navme.frame.id = "mpFrame"; h.navme.frame.hidden = false;
+    mpSdk = h.navme.sdk; window.__mpSdk = mpSdk; navmeTourUrl = h.navme.url; h.active = false;
+    document.body.classList.add("navme-tour-bg");
+    document.body.classList.remove("hybrid-route-active");
+    // Reuse a prepared session during short map visits; idle timeout frees memory.
+    expireHybrid(h);
+  }
+
   async function open(route) {
     cancelPickOnMap();
     viewerTrace("navigation", {action:"route-preview"});
@@ -3221,7 +3318,8 @@ function wfDbg(level, source, message, meta) {
       if (!(await session.promise) || backgroundSession !== session || requestedOpen !== openGen) return;
     }
     usingLiveConnection = false;
-    const live = getLiveConnection(true);
+    const live = navmeTourUrl ? await enterMatterportRoute() : getLiveConnection(true);
+    if (requestedOpen !== openGen || (navmeTourUrl && !live)) return;
     if (live) return openUsingLiveConnection(route, live);
     cancelPlayback();
     cancelWalkTo();
@@ -3369,6 +3467,7 @@ function wfDbg(level, source, message, meta) {
   }
 
   function close() {
+    returnToNavme();
     cancelPickOnMap();
     viewerTrace("navigation", {action:"route-exit"});
     openGen++;
@@ -3413,6 +3512,7 @@ function wfDbg(level, source, message, meta) {
   // there is no route/tour to prepare; it remains the page's live background. mp_background.js
   // calls this once; focusAt() (below) handles every camera move after that.
   function showBackground(options) {
+    returnToNavme(); disposeHybrid();
     const identity = viewerIdentity(), retry = !!(options && options.retry);
     if (backgroundSession && backgroundSession.identity === identity && !retry) {
       viewerTrace("navigation", {action:"background-open", reason:"reuse"});
@@ -3482,11 +3582,12 @@ function wfDbg(level, source, message, meta) {
     // incremental startup still keeps the initial Dollhouse available via dh=1.
     const nativeStartup = isCoarseClient();
     const url = navmeTourUrl ? (() => {
-      const embed = new URL(navmeTourUrl);
+      const embed = new URL(new URL(navmeTourUrl).pathname === "/maps/uncc-main-campus/"
+        ? "navme-campus/index.html" : navmeTourUrl, new URL("./wayfinding/", location.origin));
       embed.searchParams.set("ui", "0");
       embed.searchParams.set("novoice", "1");
       embed.searchParams.set("embed", "1");
-      embed.searchParams.set("mode", "inside");
+      embed.searchParams.set("mode", "dollhouse");
       return embed.toString();
     })() : showcaseUrl(applicationKey, null, { nativeStartup });
     const iframe = $("mpFrame");
@@ -3509,6 +3610,7 @@ function wfDbg(level, source, message, meta) {
       session.ready = true;
       setStatus("");
       monitorBackground(session, sdk);
+      void mountNavmeCategoryLabels(session, sdk, current);
       if (!window.__mpBackgroundReady) {
         window.__mpBackgroundReady = true;
         window.dispatchEvent(new Event("mp-background-ready"));
@@ -3698,6 +3800,26 @@ function wfDbg(level, source, message, meta) {
     return true;
   }
 
+  async function mountNavmeCategoryLabels(session, sdk, current) {
+    try {
+      const slug = window.WF?.building?.slug || window.WF?.cfg?.slug;
+      // Boot already has the normalized categories and source SDK coordinates.
+      // Reuse them: the optional category endpoint may be unavailable.
+      await window.WF.ready;
+      const data = window.WF.cfg;
+      if (!current()) return;
+      const markers = window.WFCategoryMarkers.calculate(data.categories, data.pois, {venue:slug}).markers;
+      await sdk.Tag.add(markers.map(m => ({id:"category:"+m.id,label:m.name,anchorPosition:m.position,color:"#268bd2"})));
+      const sub = sdk.on("category.select", event => {
+        if (!current() || mpSdk !== sdk) return;
+        const marker = markers.find(m => m.id === event.id);
+        if (marker) window.wfUI?.selectCategoryMarker?.(marker.id, marker.poiIds, marker.name);
+      });
+      const cleanup = session.cleanup;
+      session.cleanup = () => { cleanup?.(); sub?.cancel?.(); };
+    } catch (error) { console.warn("[NavMe overview]", error.message); }
+  }
+
   function monitorBackground(session, sdk) {
     const subscriptions = [];
     let phase = null, lastCameraEvent = 0;
@@ -3769,6 +3891,11 @@ function wfDbg(level, source, message, meta) {
       : navmeTourUrl ? rtFramedSweep(rtSweeps, mpTarget, mpFace || mpTarget)
         : rtNearestSweep(rtSweeps, mpTarget);
     if (!sw) return false;
+    if (navmeTourUrl && !document.body.classList.contains("nav")) {
+      // Use the source Matterport ID, never NavMe's numeric sweep index.
+      const sourceId = sw.matterport_id || null;
+      void warmMatterport(sourceId);
+    }
     const tr = sdk.Sweep && sdk.Sweep.Transition;
     const opts = { transition: (tr && tr.FLY) || "transition.fly", transitionTime: 1200 };
     const separateTarget = face && ["x", "y", "z"].some(axis => +face[axis] !== +target[axis]);
@@ -4049,6 +4176,7 @@ function wfDbg(level, source, message, meta) {
   /** Prepare the module's sweepIds/sweepNodes/distances for `route`, reusing mpSdk
    *  that's already connected in mp background mode (see showBackground()). */
   async function prepareWalk(route) {
+    if (navmeTourUrl && !(await enterMatterportRoute())) return 0;
     cancelPickOnMap();
     tourNavSteps = Array.isArray(route && route._navSteps) ? route._navSteps : [];
     destName = (route && route._destName) || null;
@@ -4172,6 +4300,7 @@ function wfDbg(level, source, message, meta) {
   function pauseForPlanNavigation() { if (playing) pause(); cancelWalkTo(); }
 
   window.MpPreview = {
+    enterMatterportRoute, returnToNavme,
     open, close, showBackground, recoverBackground, focusAt, focusPoi, restoreScanPoint, setFloor, zoomBy, resetView, toggleHomeView, currentScanPoint, setRouteMarkers, clearRouteMarkers,
     prepareWalk, nearestIndexForPoint, walkToIndex, cancelWalkTo, moveTo,
     currentSweepIndex, totalSweepStops, sweepPointAt, pickOnMap, getLiveConnection, showDollhouse,

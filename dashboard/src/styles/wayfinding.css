@@ -36,6 +36,46 @@
 .wf-back-chevron { font-size: 20px; line-height: 1; margin-top: -2px; }
 .wf-bar-logo { width: 24px; height: 24px; border-radius: 6px; object-fit: contain; }
 
+.wf-profile-button { margin-left: auto; display: inline-flex; align-items: center; gap: 7px; padding: 4px 9px 4px 5px; border: 1px solid var(--border-base); border-radius: 999px; background: var(--bg-surface); color: var(--text-1); cursor: pointer; font: inherit; font-size: 12px; font-weight: 700; }
+.wf-profile-button:hover { background: var(--bg-hover); }
+.wf-profile-avatar { width: 58px; height: 58px; display: grid; place-items: center; flex: 0 0 auto; border-radius: 50%; background: linear-gradient(135deg, #182858, #5773db); background-position: center; background-size: cover; color: #fff; font-size: 19px; font-weight: 800; overflow: hidden; }
+.wf-profile-avatar--small { width: 26px; height: 26px; font-size: 10px; }
+.wf-profile-avatar.has-image { color: transparent; }
+
+.wf-profile-modal { position: fixed; inset: 0; z-index: 100; display: grid; place-items: center; padding: 18px; }
+.wf-profile-modal[hidden] { display: none; }
+.wf-profile-backdrop { position: absolute; inset: 0; background: rgba(15, 23, 42, .52); backdrop-filter: blur(5px); }
+.wf-profile-card { position: relative; width: min(540px, 100%); max-height: min(760px, calc(100vh - 36px)); overflow: auto; border: 1px solid var(--border-base); border-radius: 22px; background: var(--bg-surface); color: var(--text-1); box-shadow: 0 24px 70px rgba(15, 23, 42, .28); }
+.wf-profile-head { display: flex; align-items: flex-start; justify-content: space-between; padding: 22px 24px 10px; }
+.wf-profile-eyebrow { margin: 0 0 4px; color: var(--text-3); font-size: 11px; font-weight: 800; letter-spacing: .09em; text-transform: uppercase; }
+.wf-profile-head h2 { margin: 0; font-size: 25px; }
+.wf-profile-close { width: 32px; height: 32px; border: 0; border-radius: 10px; background: var(--bg-elevated); color: var(--text-2); font-size: 23px; cursor: pointer; }
+.wf-profile-form { padding: 8px 24px 24px; }
+.wf-profile-identity { display: flex; align-items: center; gap: 12px; padding: 12px 0 22px; border-bottom: 1px solid var(--border-dim); }
+.wf-profile-identity strong, .wf-profile-identity span { display: block; }
+.wf-profile-identity strong { font-size: 15px; }
+.wf-profile-identity span { margin-top: 3px; color: var(--text-3); font-size: 12px; }
+.wf-profile-upload { margin-left: auto; padding: 8px 11px; border: 1px solid var(--border-base); border-radius: 9px; color: var(--text-2); font-size: 12px; font-weight: 700; cursor: pointer; }
+.wf-profile-upload input { display: none; }
+.wf-profile-fields { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; padding-top: 20px; }
+.wf-profile-fields label { display: flex; flex-direction: column; gap: 6px; color: var(--text-2); font-size: 12px; font-weight: 700; }
+.wf-profile-fields input, .wf-profile-fields textarea { width: 100%; resize: vertical; padding: 10px 11px; border: 1px solid var(--border-base); border-radius: 10px; background: var(--bg-elevated); color: var(--text-1); font: inherit; font-size: 14px; }
+.wf-profile-fields input:focus, .wf-profile-fields textarea:focus { outline: 2px solid rgba(37, 99, 235, .28); outline-offset: 1px; }
+.wf-profile-full { grid-column: 1 / -1; }
+.wf-profile-error { margin: 14px 0 0; padding: 10px 12px; border-radius: 9px; background: rgba(220, 38, 38, .1); color: #b91c1c; font-size: 13px; }
+.wf-profile-actions { display: flex; justify-content: flex-end; gap: 9px; padding-top: 22px; }
+.wf-profile-actions button { padding: 10px 15px; border-radius: 10px; font: inherit; font-size: 13px; font-weight: 800; cursor: pointer; }
+.wf-profile-secondary { border: 1px solid var(--border-base); background: transparent; color: var(--text-2); }
+.wf-profile-primary { border: 1px solid #182858; background: #182858; color: #fff; }
+.wf-profile-primary:disabled { opacity: .6; cursor: wait; }
+
+@media (max-width: 560px) {
+  .wf-profile-button-label { display: none; }
+  .wf-profile-fields { grid-template-columns: 1fr; }
+  .wf-profile-full { grid-column: auto; }
+  .wf-profile-form, .wf-profile-head { padding-left: 18px; padding-right: 18px; }
+}
+
 .wf-bar-distance {
   margin-left: auto;
   display: flex;

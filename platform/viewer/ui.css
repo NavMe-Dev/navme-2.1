@@ -132,8 +132,8 @@ h1.pname{font-size:1.55em;font-weight:400;margin:4px 0 2px;line-height:1.2}
 /* Route actions wrap as complete touch targets instead of being horizontally
    clipped on phones. Text buttons share each row; the icon-only Share remains
    compact. Longer translated labels naturally move onto their own row. */
-.actions-row1{flex-wrap:wrap!important;overflow-x:visible}
-.actions-row1 .pill-sm:not(.pill-icon){flex:1 1 auto;justify-content:center}
+.actions-row1{flex-wrap:nowrap!important;overflow:visible;gap:6px}
+.actions-row1 .pill-sm:not(.pill-icon){flex:1 1 0;min-width:0;justify-content:center;padding-inline:10px!important}
 .route-head{display:flex;align-items:flex-start;gap:8px;padding-right:42px}
 .sheetbody>.route-head{margin-right:0}
 .route-head .sum{flex:0 1 auto;min-width:0}
@@ -153,10 +153,10 @@ h1.pname{font-size:1.55em;font-weight:400;margin:4px 0 2px;line-height:1.2}
    round controls (.fab, 44px) rather than the compact map-mode sizing. */
 body.mp-bg-mode .actions-row1 .pill-sm{height:44px;padding:0 18px!important;font-size:15px}
 body.mp-bg-mode .actions-row1 .pill-sm .ms{font-size:20px}
-body.mp-bg-mode .actions-row1 .pill-icon{width:44px}
+body.mp-bg-mode .actions-row1 .pill-icon{width:40px;min-width:40px;padding:0!important}
 body.mp-bg-mode .route-actions-secondary .pill{height:44px;font-size:15px}
 @media(max-width:380px){
-  body.mp-bg-mode .actions-row1 .pill-sm{padding-inline:14px!important;font-size:14px}
+  body.mp-bg-mode .actions-row1 .pill-sm{padding-inline:8px!important;font-size:13px}
 }
 /* Step-free condition/routing is untouched — only its visible label is hidden. */
 .badge.sf{display:none!important}
@@ -251,7 +251,7 @@ body.dark .fcard.plain{background:#2a2d30}
 }
 .warn{color:#b06000;background:#fef7e0;border-radius:10px;padding:10px 12px;margin:8px 0;display:flex;gap:10px;align-items:flex-start}
 /* ---------- right controls ---------- */
-.ctrls{position:absolute;right:10px;bottom:calc(min(var(--sheetH), 40vh) + 14px);z-index:20;display:flex;flex-direction:column;gap:10px;align-items:center;transition:bottom .28s}
+.ctrls{position:absolute;right:10px;bottom:calc(var(--sheetH, 0px) + 14px);z-index:35;display:flex;flex-direction:column;gap:10px;align-items:center;transition:bottom .28s}
 /* Keep the platform credit anchored; details and navigation temporarily hide it. */
 .viewer-credit{position:absolute;left:calc(12px + env(safe-area-inset-left,0px));bottom:calc(28px + env(safe-area-inset-bottom,0px));z-index:20;display:flex;align-items:center;gap:10px;box-sizing:border-box;max-width:calc(100vw - 88px - env(safe-area-inset-left,0px) - env(safe-area-inset-right,0px));padding:10px 12px;border:1px solid #e5e7eb;border-radius:12px;background:#fff;color:#202124;box-shadow:0 2px 8px rgba(0,0,0,.14);direction:ltr;pointer-events:none}
 .viewer-credit-copy{display:flex;flex-direction:column;gap:2px;min-width:0;font-size:10px;line-height:1.35;color:#5f6368}
@@ -306,7 +306,7 @@ body.mp-bg-mode .viewer-credit{bottom:calc(12px + env(safe-area-inset-bottom,0px
 .ctrl-label span:last-child{font-weight:600;color:var(--blue)}
 #meshEdgeIntensity{width:100%;accent-color:var(--blue);cursor:pointer;margin:0 0 6px}
 /* drawer */
-.drawer{position:absolute;left:0;top:0;bottom:0;width:300px;max-width:85vw;background:var(--bg);z-index:60;box-shadow:var(--sh2);padding:12px 0;overflow:auto;animation:slin .2s}
+.drawer{position:absolute;left:0;top:0;bottom:0;width:300px;max-width:85vw;background:var(--bg);z-index:60;box-shadow:var(--sh2);padding:12px 0;overflow:auto;animation:slin .2s;display:flex;flex-direction:column}
 @keyframes slin{from{transform:translateX(-100%)}to{transform:none}}
 .drawhead{display:flex;gap:12px;align-items:center;padding:8px 20px 16px;border-bottom:1px solid var(--line);margin-bottom:6px}
 .ditem{display:flex!important;align-items:center;gap:20px;width:100%;padding:12px 24px!important;text-align:left;box-sizing:border-box}
@@ -370,6 +370,8 @@ body.booting .ui{opacity:0;visibility:hidden;pointer-events:none}.ui{transition:
 body.dir .ctop{top:182px}
 .sheet[data-state=full]~.cbot{display:none}
 @media (max-width:767px){.zoomg{display:none!important}body.dir .pop{top:182px}body.nav .ctop{top:120px}}
+.zoomg{display:none!important}
+body.mp-sheet-shift .mp-frame-wrap{transform:translateY(-14vh);transition:transform .22s ease}
 @media (min-width:768px){.ctop{top:12px!important;right:12px}.pop{top:12px!important;bottom:auto!important;right:66px}}
 
 /* ---------- Matterport Tour interior overlay ---------- */
@@ -418,6 +420,14 @@ body.dir .ctop{top:182px}
    point of this rule is covering Tour interior, which carries mp-open but not mp-bg-mode. */
 body.mp-open .mp-frame-wrap{overflow:hidden}
 body.mp-open .mp-frame-wrap #mpFrame{top:-56px;height:calc(100% + 128px)}
+/* iOS WebKit is unreliable with transformed/oversized cross-origin WebGL iframes.
+   Keep the Matterport surface exactly inside the viewport on iPhone/iPad. */
+body.mp-ios .mp-frame-wrap #mpFrame,
+body.mp-ios.mp-open .mp-frame-wrap #mpFrame,
+body.mp-ios.mp-bg-mode .mp-frame-wrap #mpFrame{
+  top:0 !important; left:0 !important; width:100% !important; height:100% !important;
+  min-height:0 !important; transform:none !important; -webkit-transform:none !important;
+}
 /* Arrow: top-right corner */
 .mp-dir-arrow{display:none!important}
 .mp-dist-hud{display:none!important}
@@ -695,6 +705,10 @@ body.dir .wf-chat-root{bottom:calc(min(var(--sheetH, 28vh), 40vh) + 14px);right:
 .mp-category-marker .mp-category-icon{font-size:18px;color:var(--category-color,#8ab4f8);flex-shrink:0}
 .mp-category-name{overflow:hidden;text-overflow:ellipsis}
 .mp-category-marker .mp-category-pin{position:absolute;left:50%;bottom:-15px;transform:translateX(-50%);font-size:18px;color:var(--category-color,#8ab4f8);text-shadow:0 1px 3px #000}
+.mp-route-markers{position:absolute;inset:0;z-index:28;pointer-events:none;}
+.mp-route-marker{position:absolute;display:flex;align-items:center;gap:6px;transform:translate(-50%,-100%);padding:7px 10px;border-radius:999px;background:#fff;color:#202124;font:700 13px/1 Roboto,system-ui,sans-serif;box-shadow:0 2px 10px rgba(0,0,0,.35);white-space:nowrap;}
+.mp-route-marker.to{background:#d93025;color:#fff}.mp-route-marker.from{background:#1a73e8;color:#fff}
+.mp-route-marker-pin{font-size:16px;line-height:1}
 .mp-category-marker:focus-visible{outline:3px solid #8ab4f8;outline-offset:3px}
 
 .mp-category-leader{position:absolute;left:50%;top:calc(100% + 12px);height:1px;background:var(--category-color,#8ab4f8);opacity:.8;transform-origin:0 50%;pointer-events:none}
@@ -715,6 +729,34 @@ body.dir .wf-chat-root{bottom:calc(min(var(--sheetH, 28vh), 40vh) + 14px);right:
 .drawer .ditem>span:not(.ms){min-width:0;overflow-wrap:anywhere}
 .appearance-row select{margin-inline-start:auto;max-width:48%;font:inherit;color:var(--txt);background:var(--bg2);border:1px solid var(--line);border-radius:8px;padding:7px}
 .drawer .ditem-sub{max-width:45%;font-size:.9em;white-space:normal;overflow-wrap:anywhere}
+.viewer-account{margin: auto 0 0;padding:10px 10px 0;border-top:1px solid var(--line);}
+.viewer-account .ditem{border-radius:10px;}
+.viewer-account-signout{color:var(--txt2)!important;}
+.viewer-account-share{color:var(--blue)!important;}
+.viewer-account-panel{max-width:460px;padding:24px;}
+.viewer-account-panel .loc-head h2{font-size:1.35rem;}
+.viewer-account-form{display:flex;flex-direction:column;gap:16px;}
+.viewer-account-form label{display:flex;flex-direction:column;gap:7px;font-size:.95em;color:var(--txt2);}
+.viewer-account-form input{font:inherit;font-size:1.05em;min-height:46px;padding:11px 13px;border:1px solid var(--line);border-radius:11px;background:var(--bg);color:var(--txt);box-sizing:border-box;}
+.viewer-account-form input.phone-invalid{border-color:#d93025;box-shadow:0 0 0 2px rgba(217,48,37,.14);}
+.viewer-account-form input.phone-valid{border-color:#188038;box-shadow:0 0 0 2px rgba(24,128,56,.12);}
+.phone-hint{font-size:.78em;color:var(--txt2);line-height:1.3;}
+.phone-hint.invalid{color:#d93025;}
+.viewer-account-error{margin:0;padding:9px 10px;border-radius:9px;background:#fce8e6;color:#b3261e;font-size:.82em;}
+.account-switch{border:0;background:none;color:var(--blue);cursor:pointer;font:inherit;font-size:.98em;padding:7px;text-decoration:underline;}
+.actions .pill.on{background:#e8f0fe;color:var(--blue);border-color:#8ab4f8;}
+.saved-title-row{display:flex;align-items:center;justify-content:space-between;gap:10px;margin-bottom:10px;}
+.saved-title-row .pname{margin:0;min-width:0;}
+.saved-add-btn{flex:none;min-height:34px!important;padding:7px 10px!important;font-size:.8em!important;white-space:nowrap;}
+.saved-add-btn .ms{font-size:17px!important;}
+.viewer-account-profile{display:flex;flex-direction:column;align-items:center;gap:10px;text-align:center;padding:8px 0 2px;}
+.viewer-account-panel .loc-actions{gap:10px;}
+.viewer-account-panel .loc-actions .pill{min-height:44px;padding:10px 18px;font-size:.98em;}
+.save-place-label{display:flex;flex-direction:column;gap:7px;font-size:.95em;color:var(--txt2);}
+.save-place-label input{font:inherit;font-size:1.05em;min-height:46px;padding:11px 13px;border:1px solid var(--line);border-radius:11px;background:var(--bg);color:var(--txt);box-sizing:border-box;}
+.save-place-actions{justify-content:flex-end;}
+.viewer-profile-avatar{display:grid;place-items:center;width:64px;height:64px;border-radius:50%;background:var(--bg2);color:var(--blue);}
+.viewer-profile-avatar .ms{font-size:48px;}
 body.large .drawer{width:340px}
 [dir=rtl] .drawer-close{right:auto;left:6px}
 [dir=rtl] .ui .drawhead{padding-right:20px!important;padding-left:52px!important}

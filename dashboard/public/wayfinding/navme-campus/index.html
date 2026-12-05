@@ -1,0 +1,28 @@
+<!doctype html>
+<html><head><meta charset="utf-8"><title>UNCC Main Campus – Offline Tour</title><link rel="icon" href="data:,">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#111111">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<link rel="stylesheet" href="https://navme-maps.onrender.com/maps/uncc-main-campus/vendor/pannellum.css"><link rel="stylesheet" href="https://navme-maps.onrender.com/maps/uncc-main-campus/player.css?v=20261204routeflight17">
+</head><body>
+<div id="inside" class="layer"><div id="pano"></div><canvas id="ov"></canvas><div id="tags"></div></div>
+<div id="dh" class="layer off"><div id="dhlabels"></div><div id="loading">Loading dollhouse…</div></div>
+<div id="fp" class="layer off"><div id="fpctl"><label>Floor <select id="fp-floor" aria-label="Floor plan level"></select></label><label><input type="checkbox" id="fpscan" checked> scan points</label><label><input type="checkbox" id="fplabels" checked> labels</label></div></div>
+<div id="hud"><b>UNCC Main Campus</b> · <span class="room" id="hroom">–</span><span id="hposwrap"> · <span id="hpos"></span></span></div>
+<div id="measinfo"></div>
+<div id="tagpop"><span class="x">×</span><h4></h4><div class="d"></div><div class="m"></div></div>
+<div id="caption"></div>
+<div id="map"></div>
+<div id="modes" role="toolbar" aria-label="View">
+<button type="button" data-m="mode.dollhouse" aria-label="Dollhouse" title="Dollhouse"><svg viewBox="0 0 24 24" aria-hidden="true"><path fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round" d="M3.5 10.5 12 4.5l8.5 6v9.5h-17z"/><path fill="none" stroke="currentColor" stroke-width="1.7" d="M12 4.5v15.5M3.5 10.5h17"/><path fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round" d="M10 20V14h4v6"/></svg></button>
+<button type="button" data-m="mode.inside" class="on" aria-label="Walkthrough" title="Walkthrough"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="5.2" r="2.1" fill="currentColor"/><path fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" d="M12 8.2v4.2L8.6 19M12 12.4l3.3 2.1L17.2 19M12 10.6 7.8 12.4"/></svg></button>
+<button type="button" data-m="mode.floorplan" aria-label="Floor plan" title="Floor plan"><svg viewBox="0 0 24 24" aria-hidden="true"><path fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round" d="M4 4h10v7h6v9H4zM14 4v7M4 15h16M9 11v9"/></svg></button>
+<button type="button" id="btour" aria-label="Tours" title="Play highlight reel" aria-pressed="false"><svg class="i-play" viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M8 5.2v13.6l11.2-6.8z"/></svg><svg class="i-stop" viewBox="0 0 24 24" aria-hidden="true"><rect x="6.5" y="6.5" width="11" height="11" rx="1.4" fill="currentColor"/></svg></button>
+</div>
+<script src="https://navme-maps.onrender.com/maps/uncc-main-campus/config.js"></script>
+<script src="https://navme-maps.onrender.com/maps/uncc-main-campus/pannellum.navme.js"></script>
+<script src="https://navme-maps.onrender.com/maps/uncc-main-campus/voice.js"></script>
+<script src="https://navme-maps.onrender.com/maps/uncc-main-campus/xfdepth.js?v=20261204routeflight17"></script>
+<script src="./player.js?v=overview1"></script>
+</body></html>

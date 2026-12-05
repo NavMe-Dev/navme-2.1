@@ -380,6 +380,7 @@
       #mapProviderSwitch button:focus-visible { outline:3px solid #7db4ff; outline-offset:2px; }
       #mapProviderSwitch [data-provider="dollhouse"] { display:none; }
       #mapProviderSwitch.matterport [data-provider="dollhouse"] { display:block; }
+      body.hybrid-route-active #mapProviderSwitch { display:none; }
       @media(max-width:600px) { #mapProviderSwitch { top:auto; bottom:calc(88px + env(safe-area-inset-bottom)); right:12px; } }
     `;
     document.head.appendChild(providerStyle);

@@ -27,7 +27,8 @@ import {
   renderCategoryIcon,
 } from '../config/category-icons.js';
 import { getPoiType } from '../config/poi-session.js';
-import { iconSave, iconDelete, iconAdd, iconSearch, iconFilter, iconFacilityColor } from './icons.js';
+import { isSuperAdminMapRole } from '../ar/pois.js';
+import { iconSave, iconDelete, iconAdd, iconEdit, iconSearch, iconFilter, iconFacilityColor } from './icons.js';
 import { showToast } from './toast.js';
 import { askConfirm, isConfirmDialogTarget, isConfirmDialogOpen } from './confirm-dialog.js';
 import { t } from '../config/i18n.js';
@@ -35,6 +36,7 @@ import { t } from '../config/i18n.js';
 export const DEFAULT_NEW_FACILITY_NAME = t('facilityPanel.defaultNewAmenityName');
 
 let selectedIndex = -1;
+let xyzEditTarget = 'nav';
 let selectedIconKey = DEFAULT_FACILITY_ICON_KEY;
 
 /**
@@ -98,20 +100,16 @@ export function createFacilityPanel(container, options = {}) {
   container.appendChild(listPanel);
 
   const editDialog = document.createElement('div');
-  editDialog.className = 'poi-add-dialog poi-edit-dialog hidden';
+  editDialog.className = 'scene-float-panel scene-float-panel--edit float-glass drawer-frost hidden';
   editDialog.id = 'facility-edit-dialog';
-  editDialog.setAttribute('role', 'dialog');
-  editDialog.setAttribute('aria-modal', 'true');
-  editDialog.setAttribute('aria-labelledby', 'facility-edit-dialog-title');
   editDialog.innerHTML = `
-    <div class="poi-add-dialog-backdrop" data-action="close-edit"></div>
-    <div class="poi-add-dialog-card poi-edit-dialog-card float-glass">
-      <div class="poi-add-dialog-header">
-        <h3 class="poi-add-dialog-title" id="facility-edit-dialog-title">${t('facilityPanel.editTitle')}</h3>
+    <div class="poi-panel-header">
+      <div class="poi-panel-header-row">
+        <div class="poi-panel-title" id="facility-edit-dialog-title">${t('facilityPanel.editTitle')}</div>
         <button type="button" class="poi-add-dialog-close" data-action="close-edit" aria-label="${t('facilityPanel.close')}">&times;</button>
       </div>
-      <div class="poi-edit-dialog-body">
-        <div class="poi-coords" id="facility-coords">
+    </div>
+    <div class="poi-coords" id="facility-coords">
           <div class="coord-group poi-add-field">
             <span class="field-label">${t('facilityPanel.fieldName')}</span>
             <input type="text" id="facility-name" value="" />
@@ -171,13 +169,29 @@ export function createFacilityPanel(container, options = {}) {
               </div>
             </div>
           </div>
+          <div class="coord-group poi-add-field">
+            <span class="field-label">Expected Position (XYZ)</span>
+            <div class="coord-inputs">
+              <div class="coord-group">
+                <span class="field-label field-label--x">${t('facilityPanel.fieldX')}</span>
+                <input type="number" id="facility-expected-x" value="0" step="any" inputmode="decimal" />
+              </div>
+              <div class="coord-group">
+                <span class="field-label field-label--y">${t('facilityPanel.fieldY')}</span>
+                <input type="number" id="facility-expected-y" value="0" step="any" inputmode="decimal" />
+              </div>
+              <div class="coord-group">
+                <span class="field-label field-label--z">${t('facilityPanel.fieldZ')}</span>
+                <input type="number" id="facility-expected-z" value="0" step="any" inputmode="decimal" />
+              </div>
+            </div>
+          </div>
           <label class="coord-group poi-add-field facility-active-toggle">
             <input type="checkbox" id="facility-active" checked />
             <span class="field-label">${t('facilityPanel.fieldActive')}</span>
           </label>
           <p class="facility-translate-hint poi-add-field">${t('facilityPanel.translateHint')}</p>
         </div>
-      </div>
       <div class="poi-add-dialog-actions poi-edit-dialog-actions" id="facility-actions-row">
         <button type="button" class="btn-save btn-delete btn-delete-poi poi-btn-delete" id="btn-delete-facility" title="${t('facilityPanel.deleteAmenityTitle')}" aria-label="${t('facilityPanel.deleteAmenityTitle')}">
           ${iconDelete()}
@@ -187,9 +201,8 @@ export function createFacilityPanel(container, options = {}) {
           <span class="icon">${iconSave()}</span> ${t('facilityPanel.saveChanges')}
         </button>
       </div>
-    </div>
   `;
-  document.body.appendChild(editDialog);
+  container.appendChild(editDialog);
 
   const addDialog = document.createElement('div');
   addDialog.className = 'poi-add-dialog hidden';
@@ -333,6 +346,9 @@ export function createFacilityPanel(container, options = {}) {
   const inputX = editDialog.querySelector('#facility-x');
   const inputY = editDialog.querySelector('#facility-y');
   const inputZ = editDialog.querySelector('#facility-z');
+  const inputExpX = editDialog.querySelector('#facility-expected-x');
+  const inputExpY = editDialog.querySelector('#facility-expected-y');
+  const inputExpZ = editDialog.querySelector('#facility-expected-z');
   const inputActive = editDialog.querySelector('#facility-active');
   const iconPreviewEl = editDialog.querySelector('#facility-icon-preview');
   const iconSearchInput = editDialog.querySelector('#facility-icon-search');
@@ -655,15 +671,51 @@ export function createFacilityPanel(container, options = {}) {
       const item = document.createElement('div');
       item.className = 'poi-item';
       item.dataset.index = String(index);
+      const isSuper = isSuperAdminMapRole();
       item.innerHTML = `
         <button type="button" class="poi-item-main" data-index="${index}">
           <span class="poi-item-icon">${facilityIconHtml(facility.icon_key || DEFAULT_FACILITY_ICON_KEY)}</span>
           <span class="poi-item-label">${escapeHtml(facility.facility_name)}</span>
         </button>
+        ${
+          isSuper
+            ? `<div class="poi-item-edit-actions">
+          <button type="button" class="poi-item-edit-btn poi-item-edit-nav" data-index="${index}" title="Edit Navigation XYZ">
+            ${t('poiPanel.navButton')}
+          </button>
+          <button type="button" class="poi-item-edit-btn poi-item-edit-expected" data-index="${index}" title="Edit Expected XYZ">
+            ${t('poiPanel.expButton')}
+          </button>
+        </div>`
+            : `<button type="button" class="poi-item-edit-btn" data-index="${index}" title="Edit Amenity">
+          ${iconEdit()}
+        </button>`
+        }
       `;
       if (!facility.is_active) item.classList.add('poi-item--inactive');
       if (index === selectedIndex) item.classList.add('active');
       item.querySelector('.poi-item-main')?.addEventListener('click', () => selectFacility(index));
+      if (isSuper) {
+        item.querySelector('.poi-item-edit-nav')?.addEventListener('click', (e) => {
+          e.stopPropagation();
+          xyzEditTarget = 'nav';
+          selectFacility(index);
+          setTimeout(() => inputX?.focus(), 50);
+        });
+        item.querySelector('.poi-item-edit-expected')?.addEventListener('click', (e) => {
+          e.stopPropagation();
+          xyzEditTarget = 'expected';
+          selectFacility(index);
+          setTimeout(() => inputExpX?.focus(), 50);
+        });
+      } else {
+        item.querySelector('.poi-item-edit-btn')?.addEventListener('click', (e) => {
+          e.stopPropagation();
+          xyzEditTarget = 'nav';
+          selectFacility(index);
+          openEditDialog();
+        });
+      }
       listEl.appendChild(item);
     });
   }
@@ -742,6 +794,9 @@ export function createFacilityPanel(container, options = {}) {
     inputX.value = Number(facility.pos_x).toFixed(4);
     inputY.value = Number(facility.pos_y).toFixed(4);
     inputZ.value = Number(facility.pos_z).toFixed(4);
+    if (inputExpX) inputExpX.value = Number(facility.expected_pos_x ?? facility.pos_x ?? 0).toFixed(4);
+    if (inputExpY) inputExpY.value = Number(facility.expected_pos_y ?? facility.pos_y ?? 0).toFixed(4);
+    if (inputExpZ) inputExpZ.value = Number(facility.expected_pos_z ?? facility.pos_z ?? 0).toFixed(4);
     inputActive.checked = facility.is_active !== false;
     selectedIconKey = facility.icon_key || DEFAULT_FACILITY_ICON_KEY;
     if (iconSearchInput) iconSearchInput.value = '';
@@ -766,6 +821,9 @@ export function createFacilityPanel(container, options = {}) {
     const x = parseFloat(inputX.value) || 0;
     const y = parseFloat(inputY.value) || 0;
     const z = parseFloat(inputZ.value) || 0;
+    facility.expected_pos_x = parseFloat(inputExpX?.value) || x;
+    facility.expected_pos_y = parseFloat(inputExpY?.value) || y;
+    facility.expected_pos_z = parseFloat(inputExpZ?.value) || z;
     updateFacilityPosition(index, x, y, z);
   }
 
@@ -1126,6 +1184,9 @@ export function createFacilityPanel(container, options = {}) {
     },
     getSelectedIndex() {
       return selectedIndex;
+    },
+    getXyzEditTarget() {
+      return xyzEditTarget;
     },
     refresh() {
       rebuildList();

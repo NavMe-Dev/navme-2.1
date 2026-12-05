@@ -309,6 +309,58 @@ export async function accountUpdateOwnProfile({
 }
 
 /**
+ * Wayfinding self-service profile. This is deliberately separate from the
+ * editor profile RPC so the public route can evolve without changing the
+ * existing dashboard contract.
+ */
+export async function accountGetWayfindingProfile({ email, password }) {
+  const rows = await callRpc('account_get_own_wayfinding_profile', {
+    p_email: String(email ?? '').trim(),
+    p_password: String(password ?? ''),
+  });
+  const row = Array.isArray(rows) ? rows[0] : rows;
+  if (!row?.account_id) throw new Error('Could not load profile');
+  return {
+    accountId: String(row.account_id),
+    email: String(row.email ?? '').trim(),
+    displayName: row.display_name != null ? String(row.display_name) : '',
+    phone: row.phone != null ? String(row.phone) : '',
+    bio: row.bio != null ? String(row.bio) : '',
+    avatarUrl: row.avatar_url != null ? String(row.avatar_url) : '',
+  };
+}
+
+export async function accountUpdateWayfindingProfile({
+  email,
+  password,
+  displayName = null,
+  newEmail = null,
+  phone = null,
+  bio = null,
+  avatarUrl = null,
+}) {
+  const rows = await callRpc('account_update_own_wayfinding_profile', {
+    p_email: String(email ?? '').trim(),
+    p_password: String(password ?? ''),
+    p_display_name: displayName,
+    p_new_email: newEmail != null ? String(newEmail).trim() : null,
+    p_phone: phone,
+    p_bio: bio,
+    p_avatar_url: avatarUrl,
+  });
+  const row = Array.isArray(rows) ? rows[0] : rows;
+  if (!row?.account_id) throw new Error('Could not update profile');
+  return {
+    accountId: String(row.account_id),
+    email: String(row.email ?? '').trim(),
+    displayName: row.display_name != null ? String(row.display_name) : '',
+    phone: row.phone != null ? String(row.phone) : '',
+    bio: row.bio != null ? String(row.bio) : '',
+    avatarUrl: row.avatar_url != null ? String(row.avatar_url) : '',
+  };
+}
+
+/**
  * Login via `navme_logins` (email + password) and resolve POI scope metadata.
  */
 export async function authenticateLoginNavme({ email, password }) {
@@ -362,6 +414,12 @@ export function insertPoiRow(body) {
     'navme_pois',
     withOwnershipInsert({
       ...body,
+      expected_pos_x: body.expected_pos_x ?? body.pos_x ?? 0,
+      expected_pos_y: body.expected_pos_y ?? body.pos_y ?? 0,
+      expected_pos_z: body.expected_pos_z ?? body.pos_z ?? 0,
+      expected_normal_x: body.expected_normal_x ?? 0,
+      expected_normal_y: body.expected_normal_y ?? 1,
+      expected_normal_z: body.expected_normal_z ?? 0,
       poi_type: poiType,
       organization_id: getDefaultOrganizationId(),
       is_active: body.is_active ?? true,
@@ -626,6 +684,12 @@ export function insertFacilityRow(body) {
     'navme_facilities',
     withOwnershipInsert({
       ...body,
+      expected_pos_x: body.expected_pos_x ?? body.pos_x ?? 0,
+      expected_pos_y: body.expected_pos_y ?? body.pos_y ?? 0,
+      expected_pos_z: body.expected_pos_z ?? body.pos_z ?? 0,
+      expected_normal_x: body.expected_normal_x ?? 0,
+      expected_normal_y: body.expected_normal_y ?? 1,
+      expected_normal_z: body.expected_normal_z ?? 0,
       poi_type: poiType,
       organization_id: getDefaultOrganizationId(),
       is_active: body.is_active ?? true,
@@ -784,6 +848,15 @@ export function updateMediaRow(id, data) {
     ...data,
     updated_at: new Date().toISOString(),
   });
+}
+
+/** Space links use the columns shared by the localhost and published media schemas. */
+export function updateSpaceMediaRow(id, data) {
+  return mutate('PATCH', `navme_media?id=eq.${encodeURIComponent(id)}`, data);
+}
+
+export function insertSpaceMediaRow(body) {
+  return mutate('POST', 'navme_media', body);
 }
 
 export function deleteMediaRow(id) {

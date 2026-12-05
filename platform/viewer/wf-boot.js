@@ -97,11 +97,13 @@
     try {
       const sbUrl = "https://somapziltsuylyaudxex.supabase.co/rest/v1";
       const sbKey = "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6InNvbWFwemlsdHN1eWx5YXVkeGV4Iiwicm9sZSI6ImFub24iLCJpYXQiOjE3OTYxODk1NzgsImV4cCI6MjExMTc2NTU3OH0.4Ewy_MQDJ5Ms0IyQQ68H5K9Ik4riazHq5e-XhOLT_rY";
+      window.WF_SUPABASE = { url: sbUrl, anonKey: sbKey };
       const hdrs = { apikey: sbKey, Authorization: "Bearer " + sbKey };
-      const [catsRes, poisRes, linksRes] = await Promise.all([
+      const [catsRes, poisRes, linksRes, facRes] = await Promise.all([
         fetch(sbUrl + "/navme_categories?select=*&order=sort_order.asc,name.asc", { headers: hdrs }),
         fetch(sbUrl + "/navme_pois?select=*&order=poi_name.asc", { headers: hdrs }),
         fetch(sbUrl + "/navme_poi_categories?select=poi_id,category_id,sort_order&order=sort_order.asc", { headers: hdrs }),
+        fetch(sbUrl + "/navme_facilities?select=*&is_active=eq.true&order=facility_name.asc", { headers: hdrs }),
       ]);
       if (catsRes.ok && poisRes.ok) {
         const cats = await catsRes.json();
@@ -124,6 +126,9 @@
           const cid = allCids[0] || "";
           const allCnames = allCids.map(id => catById[id]).filter(Boolean);
           const cname = allCnames[0] || p.category_type || "general";
+          const px = Number(p.pos_x ?? p.x ?? 0), py = Number(p.pos_y ?? p.y ?? 0), pz = Number(p.pos_z ?? p.z ?? 0);
+          const hasExp = !!(Number(p.expected_pos_x) || Number(p.expected_pos_y) || Number(p.expected_pos_z));
+          const ex = hasExp ? Number(p.expected_pos_x) : px, ey = hasExp ? Number(p.expected_pos_y) : py, ez = hasExp ? Number(p.expected_pos_z) : pz;
           return {
             id: p.id, name: p.poi_name, venue: venueSlug,
             category: cname,
@@ -135,18 +140,48 @@
             categories: [...allCids, ...allCnames],
             category_type: p.category_type || "",
             floor: p.floor_name || "", floor_id: p.floor_id || defaultFloorId,
-            x: p.pos_x ?? p.x ?? 0, y: p.pos_y ?? p.y ?? 0, z: p.pos_z ?? p.z ?? 0,
-            pos_x: p.pos_x ?? p.x ?? 0, pos_y: p.pos_y ?? p.y ?? 0, pos_z: p.pos_z ?? p.z ?? 0,
-            expected_pos_x: p.expected_pos_x ?? p.pos_x ?? 0, expected_pos_y: p.expected_pos_y ?? p.pos_y ?? 0, expected_pos_z: p.expected_pos_z ?? p.pos_z ?? 0,
+            x: px, y: -pz, z: py,
+            sdk: { x: px, y: py, z: pz },
+            expected_x: ex, expected_y: -ez, expected_z: ey,
+            pos_x: px, pos_y: py, pos_z: pz,
+            expected_pos_x: ex, expected_pos_y: ey, expected_pos_z: ez,
             description: p.description || ""
           };
         });
+        const facs = facRes.ok ? await facRes.json() : [];
+        const mappedFacilities = facs.map(f => ({
+          id: f.id, name: f.facility_name,
+          facility_name: f.facility_name,
+          facility_category: f.facility_category || "Amenities",
+          facility_group: f.facility_group || f.facility_category || "Amenities",
+          category: f.facility_category || "Amenities",
+          group: f.facility_group || f.facility_category || "Amenities",
+          floor: f.floor_name || "", floor_id: defaultFloorId, venue: venueSlug,
+          x: f.pos_x ?? 0, y: -(f.pos_z ?? 0), z: f.pos_y ?? 0,
+          sdk: { x: Number(f.pos_x ?? 0), y: Number(f.pos_y ?? 0), z: Number(f.pos_z ?? 0) },
+          pos_x: f.pos_x ?? 0, pos_y: f.pos_y ?? 0, pos_z: f.pos_z ?? 0,
+          expected_pos_x: (f.expected_pos_x || f.expected_pos_y || f.expected_pos_z) ? f.expected_pos_x : (f.pos_x ?? 0),
+          expected_pos_y: (f.expected_pos_x || f.expected_pos_y || f.expected_pos_z) ? f.expected_pos_y : (f.pos_y ?? 0),
+          expected_pos_z: (f.expected_pos_x || f.expected_pos_y || f.expected_pos_z) ? f.expected_pos_z : (f.pos_z ?? 0),
+          icon: f.icon_key || "room_service",
+          icon_key: f.icon_key || "info",
+          is_facility: true,
+        }));
         cfg.categories = mappedCats;
         cfg.pois = mappedPois;
+        cfg.facilities = mappedFacilities;
+        const toSdkViewerItem = (item) => Object.assign({}, item, {
+          x: Number(item.pos_x ?? item.x ?? 0),
+          y: Number(item.pos_y ?? item.y ?? 0),
+          z: Number(item.pos_z ?? item.z ?? 0),
+        });
+        const vdPois = mappedPois.map(toSdkViewerItem);
+        const vdFacilities = mappedFacilities.map(toSdkViewerItem);
         if (window.WF.viewerData) {
           window.WF.viewerData = window.WF.viewerData.then(vd => Object.assign({}, vd || {}, {
             categories: mappedCats,
-            pois: mappedPois,
+            pois: vdPois,
+            facilities: vdFacilities,
           }));
         }
       }

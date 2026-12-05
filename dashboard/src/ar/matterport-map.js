@@ -7,6 +7,8 @@ import {
   matterportShowcaseUrl,
   parseMatterportModelId,
   isMatterportMediaRow,
+  parseNavmeMapSlug,
+  navmeMapUrl,
 } from '../services/matterport-url.js';
 import * as THREE from 'three';
 import { iconPlacePoi, iconPlaceFacility, iconPlaceMedia, iconFootprint, iconClose } from '../ui/icons.js';
@@ -64,6 +66,7 @@ let progressValue = 0;
 let placeBar = null;
 /** @type {any} */
 let mpSdk = null;
+let navmeTourActive = false;
 /** @type {(() => void) | null} */
 let stopWatch = null;
 /** @type {{ x: number, y: number, z: number } | null} */
@@ -344,6 +347,11 @@ async function seedMoveGizmoFromEntity() {
       liveNormal = { x: 0, y: 1, z: 0 };
       return;
     }
+  }
+  if (moveTarget.kind === 'facility' && Number.isFinite(moveTarget.x)) {
+    livePoint = { x: moveTarget.x, y: moveTarget.y, z: moveTarget.z };
+    liveNormal = { x: 0, y: 1, z: 0 };
+    return;
   }
   if (!mpSdk) return;
   const key = moveEntityTagKey(moveTarget);
@@ -904,12 +912,16 @@ export function setMatterportMoveTarget(target) {
   const next =
     target &&
     target.id != null &&
-    (kind === 'poi' || kind === 'media')
+    (kind === 'poi' || kind === 'media' || kind === 'facility')
       ? {
           kind,
           id: String(target.id),
           index: Number(target.index) || 0,
           label: String(target.label || '').trim(),
+          xyzTarget: target.xyzTarget || 'nav',
+          x: Number(target.x),
+          y: Number(target.y),
+          z: Number(target.z),
         }
       : null;
 
@@ -1685,8 +1697,90 @@ export function setMatterportToolMode(mode) {
   }
 }
 
+/** NavMe tour SDK uses z-up; the editor and wayfinding use y-up. */
+function adaptNavmeTourSdk(sdk) {
+  const toEditor = p => p && ({ x: Number(p.x), y: Number(p.z), z: -Number(p.y) });
+  const toTour = p => p && ({ x: Number(p.x), y: -Number(p.z), z: Number(p.y) });
+  const observe = (source, map) => ({
+    subscribe(listener) {
+      const callback = typeof listener === 'function' ? listener : value => listener?.onCollectionUpdated?.(value);
+      return source.subscribe(value => callback(map(value)));
+    },
+    getSnapshot() { return map(source.get()); },
+  });
+  const sweepMap = rows => (Array.isArray(rows) ? rows : []).map(s => ({
+    ...s, id: String(s.id), position: toEditor(s.position),
+    neighbors: (s.neighbors || []).map(String),
+  }));
+  return {
+    ...sdk,
+    Sweep: { ...sdk.Sweep, data: observe(sdk.Sweep.data, sweepMap),
+      moveTo: (id, opts) => sdk.Sweep.moveTo(Number(id), opts),
+      getData: async () => sweepMap(await sdk.Sweep.getData()),
+    },
+    Camera: { ...sdk.Camera,
+      pose: observe(sdk.Camera.pose, pose => pose && ({ ...pose, position: toEditor(pose.position) })),
+      getPose: async () => { const pose = await sdk.Camera.getPose(); return pose && ({ ...pose, position: toEditor(pose.position) }); },
+      lookAt: (point, opts) => sdk.Camera.lookAt(toTour(point), opts),
+    },
+    Pointer: { ...sdk.Pointer,
+      intersection: observe(sdk.Pointer.intersection, hit => hit && ({ ...hit, position: toEditor(hit.position), normal: toEditor(hit.normal) })),
+    },
+    Tag: { ...sdk.Tag,
+      add: tags => sdk.Tag.add((Array.isArray(tags) ? tags : [tags]).map(t => ({ ...t,
+        color: typeof t.color === 'object' ? `#${['r','g','b'].map(k => Math.max(0, Math.min(255, Math.round(Number(t.color[k] || 0) * 255))).toString(16).padStart(2, '0')).join('')}` : t.color,
+        anchorPosition: toTour(t.anchorPosition), stemVector: toTour(t.stemVector),
+      }))),
+      editPosition: (id, props) => sdk.Tag.edit(id, { anchorPosition: toTour(props.anchorPosition), stemVector: toTour(props.stemVector) }),
+    },
+    Floor: { ...sdk.Floor, data: observe(sdk.Floor.data, rows => rows), current: observe(sdk.Floor.current, floor => floor),
+      moveTo: async sequence => {
+        const rows = await sdk.Floor.getData();
+        const floor = rows.find(f => Number(f.sequence) === Number(sequence));
+        if (!floor) throw new Error('Floor unavailable');
+        const sweeps = await sdk.Sweep.getData();
+        const first = sweeps.find(s => String(s.floor) === String(floor.id));
+        if (first) await sdk.Sweep.moveTo(first.id, { transition: 'instant' });
+        await sdk.Mode.moveTo('mode.floorplan');
+        return floor;
+      },
+      showAll: () => sdk.Mode.moveTo('mode.dollhouse'),
+    },
+  };
+}
+
 async function connectSdk() {
   if (!iframeEl) throw new Error('3D space iframe missing');
+  const connectGen = matterportLoadGeneration;
+  if (navmeTourActive) {
+    if (!window.NavmeTour?.connect) {
+      await new Promise((resolve, reject) => {
+        const script = document.createElement('script');
+        script.src = new URL('navme-tour-sdk.js', iframeEl.src).toString();
+        script.onload = resolve;
+        script.onerror = () => reject(new Error('NavMe tour SDK failed to load'));
+        document.head.appendChild(script);
+      });
+    }
+    const sdk = await window.NavmeTour.connect(iframeEl);
+    if (connectGen !== matterportLoadGeneration) { sdk.disconnect(); throw new Error('Space map load aborted'); }
+    mpSdk = adaptNavmeTourSdk(sdk);
+    if (stopWatch) stopWatch();
+    const unsubs = [];
+    const poseSub = mpSdk.Camera.pose.subscribe((pose) => {
+      if (pose) lastCameraPose = pose;
+      if (typeof onCameraPose === 'function' && pose) onCameraPose(pose);
+      applyShowcasePoseToOverlay(pose);
+    });
+    unsubs.push(() => poseSub.cancel());
+    const tagClickSub = sdk.on('tag.click', data => {
+      const tagId = asTagId(data);
+      if (tagId && (poiHoverTagIds.has(tagId) || mediaTagIds.has(tagId))) notifyTagActivated(tagId);
+    });
+    unsubs.push(() => tagClickSub.cancel());
+    stopWatch = () => { unsubs.forEach(fn => fn()); sdk.disconnect(); };
+    return mpSdk;
+  }
   const key = getMatterportSdkKey();
   if (!key) {
     throw new Error('VITE_MATTERPORT_SDK_KEY missing — required for 3D space map tools');
@@ -1694,7 +1788,6 @@ async function connectSdk() {
   if (!iframeEl.src.includes('applicationKey=')) {
     throw new Error('Space map URL missing applicationKey');
   }
-  const connectGen = matterportLoadGeneration;
   await loadSdkBootstrap();
   if (connectGen !== matterportLoadGeneration) {
     throw new Error('Space map load aborted');
@@ -2061,11 +2154,13 @@ function tryHideShowcaseBrand(sdk) {
  */
 export async function loadMatterportMap(urlOrId, opts = {}) {
   const onStatus = opts.onStatus || (() => {});
-  const id = parseMatterportModelId(urlOrId);
+  const navmeSlug = parseNavmeMapSlug(urlOrId) && (String(urlOrId).includes('/maps/') || (!/^https?:/i.test(String(urlOrId)) && String(urlOrId).includes('-'))) ? parseNavmeMapSlug(urlOrId) : '';
+  const id = navmeSlug || parseMatterportModelId(urlOrId);
   if (!id) return { ok: false, error: 'Invalid 3D space URL or model ID' };
   if (!hostEl) return { ok: false, error: '3D space host not mounted' };
 
-  const src = matterportShowcaseUrl(id, {
+  navmeTourActive = Boolean(navmeSlug);
+  const src = navmeTourActive ? navmeMapUrl(navmeSlug, opts.minimalChrome ? 'inside' : '') : matterportShowcaseUrl(id, {
     play: true,
     useSdkKey: true,
     // Wayfinding hides the Showcase controls; the editor keeps them.
@@ -2110,7 +2205,7 @@ export async function loadMatterportMap(urlOrId, opts = {}) {
       return { ok: false, aborted: true };
     }
     setLoadingProgress(Math.max(progressValue, 90), 'Almost ready…');
-    await waitUntilPlaying(sdk);
+    if (!navmeTourActive) await waitUntilPlaying(sdk);
     if (!stillCurrent()) {
       return { ok: false, aborted: true };
     }
@@ -2144,6 +2239,7 @@ export function clearMatterportMap() {
   goToGeneration += 1;
   cachedSweepCollection = null;
   active = false;
+  navmeTourActive = false;
   setLoadingCover(false);
   document.body.classList.remove('matterport-map-active');
   document.body.classList.remove('matterport-loading');
@@ -3269,7 +3365,7 @@ export async function getMatterportFloors() {
     let floors = [];
     let currentSequence = /** @type {number | null} */ (null);
 
-    if (mpSdk.Floor.data?.subscribe) {
+    if (!navmeTourActive && mpSdk.Floor.data?.subscribe) {
       await new Promise((resolve) => {
         let settled = false;
         const finish = () => {
@@ -3307,9 +3403,12 @@ export async function getMatterportFloors() {
 
     if (!floors.length && typeof mpSdk.Floor.getData === 'function') {
       const data = await mpSdk.Floor.getData();
+      if (navmeTourActive && Array.isArray(data)) {
+        floors = data.map((f, i) => ({ sequence: Number(f.sequence ?? i), id: String(f.id ?? i), name: String(f.name || `Floor ${i + 1}`) }));
+      }
       const names = Array.isArray(data?.floorNames) ? data.floorNames : [];
       const total = Number(data?.totalFloors) || names.length || 0;
-      floors = Array.from({ length: total }, (_, i) => ({
+      if (!floors.length) floors = Array.from({ length: total }, (_, i) => ({
         sequence: i,
         name: String(names[i] || '').trim() || `Floor ${i + 1}`,
       }));

@@ -71,7 +71,8 @@
     ]);
     const viewerData = await (WF.viewerData || J("/api/v1/public/dashboard/buildings/" + encodeURIComponent(slug()) + "/viewer-data"));
     if (viewerData.building_slug !== slug() || !Array.isArray(viewerData.pois)) throw new Error("Invalid viewer publication");
-    const { pois: navmePois, categories, stair_chains: stairs, georef } = viewerData;
+    const { pois: rawPois, facilities: navmeFacilities, categories, stair_chains: stairs, georef } = viewerData;
+    const navmePois = [...(rawPois || []), ...(Array.isArray(navmeFacilities) ? navmeFacilities : [])];
 
     const A = georef.model_to_epsg3857_affine;
     const det = A[0][0] * A[1][1] - A[0][1] * A[1][0];
@@ -105,7 +106,9 @@
         floor:hasMarker?floorFor(p.y):(p.floor || (ordered[0] || {}).id || "F1"),
         sdk:hasMarker?{x:p.x,y:p.y,z:p.z}:null };
       ["code", "description", "descriptions", "amenities_desc", "highlight_desc", "technology_desc",
-        "icon_url", "hours", "photo_url", "photo_urls", "category_id", "category_ids", "floor_id", "camera_viewpoint"].forEach(key => {
+        "icon_url", "hours", "photo_url", "photo_urls", "category_id", "category_ids", "categories",
+        "category_name", "is_facility", "facility_category", "facility_group", "icon_key",
+        "floor_id", "camera_viewpoint"].forEach(key => {
         if (p[key] != null) o[key] = p[key];
       });
       if (hasMarker) o.lonlat = modelToLL(o.x, o.y);
@@ -114,7 +117,7 @@
         o.expected_x = +p.expected_pos_x;
         o.expected_y = -p.expected_pos_z;
         o.expected_z = +p.expected_pos_y;
-        o.sdk.expected = {x:+p.expected_pos_x,y:+p.expected_pos_y,z:+p.expected_pos_z};
+        if (o.sdk) o.sdk.expected = {x:+p.expected_pos_x,y:+p.expected_pos_y,z:+p.expected_pos_z};
       }
       return o;
     });

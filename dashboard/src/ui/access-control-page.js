@@ -17,6 +17,8 @@ import {
   fetchAllMedia,
   insertMediaRow,
   updateMediaRow,
+  updateSpaceMediaRow,
+  insertSpaceMediaRow,
   deleteMediaRow,
   adminAssignProjectAdmin,
   adminListProjectMembers,
@@ -81,7 +83,7 @@ import { MULTISET_MAP } from '../config/spacecheck-access.js';
 import { NAVME_LANGUAGES } from '../config/languages.js';
 import { showToast } from './toast.js';
 import { openSplatViewerModal } from './splat-viewer-modal.js';
-import { parseMatterportModelId, isMatterportMediaRow, MATTERPORT_MIME } from '../services/matterport-url.js';
+import { parseMatterportModelId, isMatterportMediaRow, isNavmeTourMediaRow, parseNavmeMapSlug, navmeMapUrl } from '../services/matterport-url.js';
 import { logUserActivity } from '../services/user-logs.js';
 import {
   generateQrDataUrl,
@@ -567,14 +569,14 @@ export function initAccessControlPage(container) {
               </div>
             </div>
             <div class="access-matterport-form">
-              <label class="field-label" for="access-matterport-url">${t('accessControl.assets.space.urlLabel')}</label>
+              <label class="field-label" for="access-matterport-url">Matterport show URL or model ID</label>
               <div class="access-splat-toolbar access-matterport-toolbar">
                 <input
                   id="access-matterport-url"
-                  type="url"
+                  type="text"
                   spellcheck="false"
                   autocomplete="off"
-                  placeholder="${t('accessControl.assets.space.urlPlaceholder')}"
+                  placeholder="https://my.matterport.com/show/?m=… or model ID"
                 />
                 <button type="button" class="access-save-btn btn-ripple-host" id="access-matterport-save-btn">
                   <span>${t('accessControl.assets.space.saveLink')}</span>
@@ -585,6 +587,25 @@ export function initAccessControlPage(container) {
               </div>
               <span class="access-splat-status" id="access-matterport-status" aria-live="polite"></span>
               <div class="access-splat-list" id="access-matterport-list"></div>
+            </div>
+          </div>
+
+          <div class="access-feature-panel access-splat-panel float-glass" id="access-navme-map-panel">
+            <div class="access-feature-panel-head access-splat-panel-head">
+              <div class="access-splat-panel-copy">
+                <h2>NavMe Map Load</h2>
+                <p>Load a hosted NavMe Maps tour for <span id="access-navme-poi-label">poi_type</span>. Saving it replaces the active 3D space for this project in Spatial Studio and wayfinding.</p>
+              </div>
+            </div>
+            <div class="access-matterport-form">
+              <label class="field-label" for="access-navme-url">NavMe Maps slug or URL</label>
+              <div class="access-splat-toolbar access-matterport-toolbar">
+                <input id="access-navme-url" type="text" spellcheck="false" autocomplete="off" placeholder="uncc-main-campus or https://navme-maps.onrender.com/maps/uncc-main-campus/" />
+                <button type="button" class="access-save-btn btn-ripple-host" id="access-navme-save-btn"><span>Load NavMe map</span></button>
+                <button type="button" class="access-action-btn btn-ripple-host" id="access-navme-clear-btn"><span>${t('accessControl.common.clear')}</span></button>
+              </div>
+              <span class="access-splat-status" id="access-navme-status" aria-live="polite"></span>
+              <div class="access-splat-list" id="access-navme-list"></div>
             </div>
           </div>
 
@@ -603,6 +624,7 @@ export function initAccessControlPage(container) {
                   <span class="access-icon-slot" aria-hidden="true">${iconAdd()}</span>
                   <span>${t('accessControl.assets.navmesh.uploadButton')}</span>
                 </button>
+                <button type="button" class="access-save-btn" id="access-navmesh-editor-btn">Navmesh editor</button>
                 <input type="file" id="access-navmesh-file-input" class="hidden" accept=".navmesh,application/octet-stream" />
                 <span class="access-splat-status" id="access-navmesh-status" aria-live="polite"></span>
               </div>
@@ -843,6 +865,12 @@ export function initAccessControlPage(container) {
   const matterportList = page.querySelector('#access-matterport-list');
   const matterportSaveBtn = page.querySelector('#access-matterport-save-btn');
   const matterportClearBtn = page.querySelector('#access-matterport-clear-btn');
+  const navmePoiLabel = page.querySelector('#access-navme-poi-label');
+  const navmeUrlInput = page.querySelector('#access-navme-url');
+  const navmeStatus = page.querySelector('#access-navme-status');
+  const navmeList = page.querySelector('#access-navme-list');
+  const navmeSaveBtn = page.querySelector('#access-navme-save-btn');
+  const navmeClearBtn = page.querySelector('#access-navme-clear-btn');
   const navmeshPoiLabel = page.querySelector('#access-navmesh-poi-label');
   const navmeshList = page.querySelector('#access-navmesh-list');
   const navmeshStatus = page.querySelector('#access-navmesh-status');
@@ -1180,7 +1208,7 @@ export function initAccessControlPage(container) {
     return clean.charAt(0).toUpperCase();
   }
 
-  function launchProjectEditor(login) {
+  function launchProjectEditor(login, navmeshEditor = false) {
     const email = String(login.email ?? '').trim();
     const password = String(login.password ?? '');
     const poiType = String(login.poi_type ?? '').trim();
@@ -1200,7 +1228,7 @@ export function initAccessControlPage(container) {
       mapCode,
       organizationId: getDefaultOrganizationId(),
     });
-    window.location.href = '/';
+    window.location.href = navmeshEditor ? '/?editor=navmesh' : '/';
   }
 
   function launch2dEditor(login) {
@@ -1539,6 +1567,7 @@ export function initAccessControlPage(container) {
     syncLanguagePanelVisibility();
     if (splatPoiLabel) splatPoiLabel.textContent = String(login.poi_type ?? 'poi_type');
     if (matterportPoiLabel) matterportPoiLabel.textContent = String(login.poi_type ?? 'poi_type');
+    if (navmePoiLabel) navmePoiLabel.textContent = String(login.poi_type ?? 'poi_type');
     if (navmeshPoiLabel) navmeshPoiLabel.textContent = String(login.poi_type ?? 'poi_type');
     loadActiveSplats().catch((err) => showToast(String(err?.message ?? err), 'error'));
     loadActiveMatterport().catch((err) => showToast(String(err?.message ?? err), 'error'));
@@ -1990,8 +2019,28 @@ export function initAccessControlPage(container) {
     showToast(t('accessControl.toast.splatUploadComplete', { ok, failed }), failed ? 'error' : 'success');
   }
 
-  function setMatterportStatus(text) {
-    if (matterportStatus) matterportStatus.textContent = text || '';
+  function spaceRows(kind) {
+    return activeMatterports.filter((row) => isNavmeTourMediaRow(row) === (kind === 'navme'));
+  }
+
+  function setSpaceStatus(kind, text) {
+    const target = kind === 'navme' ? navmeStatus : matterportStatus;
+    if (target) target.textContent = text || '';
+  }
+
+  function syncSpaceFields() {
+    for (const kind of ['matterport', 'navme']) {
+      const rows = spaceRows(kind);
+      const active = rows.find((row) => row.is_active !== false);
+      const shown = active || rows[0];
+      const input = kind === 'navme' ? navmeUrlInput : matterportUrlInput;
+      if (input) input.value = shown
+        ? (kind === 'navme' ? parseNavmeMapSlug(shown.media_url) : parseMatterportModelId(shown.media_url))
+        : '';
+      setSpaceStatus(kind, active
+        ? t('accessControl.assets.space.statusActive', { brand: BRAND_NAME })
+        : rows.length ? t('accessControl.common.inactive') : t('accessControl.assets.space.statusNone'));
+    }
   }
 
   async function loadActiveMatterport() {
@@ -2000,206 +2049,148 @@ export function initAccessControlPage(container) {
     if (!poiType) {
       activeMatterports = [];
       renderMatterportList();
+      syncSpaceFields();
       return;
     }
-    setMatterportStatus(t('accessControl.assets.space.loadingStatus'));
+    setSpaceStatus('matterport', t('accessControl.assets.space.loadingStatus'));
+    setSpaceStatus('navme', t('accessControl.assets.space.loadingStatus'));
     try {
-      const rows = await fetchAllMedia({
-        allTypes: true,
-        poiType,
-      });
-      activeMatterports = (Array.isArray(rows) ? rows : []).filter((r) => isMatterportMediaRow(r));
-      const active = activeMatterports.find((r) => r.is_active !== false) || activeMatterports[0];
-      if (matterportUrlInput) {
-        const sidOnly = active ? parseMatterportModelId(String(active.media_url || '')) : '';
-        matterportUrlInput.value = sidOnly || '';
-      }
+      const rows = await fetchAllMedia({ allTypes: true, poiType });
+      activeMatterports = (Array.isArray(rows) ? rows : []).filter(isMatterportMediaRow);
       renderMatterportList();
-      setMatterportStatus(
-        active
-          ? t('accessControl.assets.space.statusActive', { brand: BRAND_NAME })
-          : t('accessControl.assets.space.statusNone'),
-      );
+      syncSpaceFields();
     } catch (err) {
       activeMatterports = [];
       renderMatterportList();
-      setMatterportStatus('');
+      setSpaceStatus('matterport', '');
+      setSpaceStatus('navme', '');
       throw err;
     }
   }
 
-  function renderMatterportList() {
-    if (!matterportList) return;
-    if (!activeMatterports.length) {
-      matterportList.innerHTML = `
-        <div class="access-splat-empty">
-          <span class="access-switch-icon" aria-hidden="true">${iconNavigate()}</span>
-          <p>${t('accessControl.assets.space.emptyState')}</p>
-        </div>`;
+  function renderSpaceList(list, kind) {
+    if (!list) return;
+    const rows = spaceRows(kind);
+    if (!rows.length) {
+      list.innerHTML = `<div class="access-splat-empty"><span class="access-switch-icon" aria-hidden="true">${iconNavigate()}</span><p>${kind === 'navme' ? 'No NavMe map linked to this project yet.' : t('accessControl.assets.space.emptyState')}</p></div>`;
       return;
     }
-    matterportList.innerHTML = activeMatterports
-      .map((row) => {
-        const visible = row.is_active !== false;
-        const url = String(row.media_url || '');
-        const sid = parseMatterportModelId(url) || '—';
-        return `
-        <div class="access-splat-row${visible ? '' : ' is-hidden-splat'}" data-id="${escapeHtml(row.id)}">
-          <span class="access-switch-icon" aria-hidden="true">${iconNavigate()}</span>
-          <div class="access-switch-copy">
-            <span class="access-switch-label">${t('accessControl.assets.space.rowLabel', { sid: escapeHtml(sid) })}</span>
-            <span class="access-switch-desc">${visible ? t('accessControl.assets.space.activeMap') : t('accessControl.common.inactive')}</span>
-          </div>
-          <div class="access-splat-row-actions">
-            <button type="button" class="access-action-btn access-splat-eye-btn btn-ripple-host${visible ? ' is-visible' : ''}" data-action="toggle-mp-eye" title="${visible ? t('accessControl.assets.space.disableMap') : t('accessControl.assets.space.enableMap')}" aria-pressed="${visible ? 'true' : 'false'}">
-              ${visible ? iconEye() : iconEyeOff()}
-            </button>
-            <button type="button" class="access-action-btn access-action-btn--danger btn-ripple-host" data-action="delete-mp" title="${t('accessControl.assets.space.deleteLinkTitle')}">${t('accessControl.common.delete')}</button>
-          </div>
-        </div>`;
-      })
-      .join('');
-
-    matterportList.querySelectorAll('[data-action="toggle-mp-eye"]').forEach((btn) => {
+    list.innerHTML = rows.map((row) => {
+      const visible = row.is_active !== false;
+      const name = kind === 'navme' ? parseNavmeMapSlug(row.media_url) : parseMatterportModelId(row.media_url);
+      return `<div class="access-splat-row${visible ? '' : ' is-hidden-splat'}" data-id="${escapeHtml(row.id)}">
+        <span class="access-switch-icon" aria-hidden="true">${iconNavigate()}</span>
+        <div class="access-switch-copy">
+          <span class="access-switch-label">${escapeHtml(kind === 'navme' ? 'NavMe Maps' : 'Matterport')} · ${escapeHtml(name || '—')}</span>
+          <span class="access-switch-desc">${visible ? t('accessControl.assets.space.activeMap') : t('accessControl.common.inactive')}</span>
+        </div>
+        <div class="access-splat-row-actions">
+          <button type="button" class="access-action-btn access-splat-eye-btn btn-ripple-host${visible ? ' is-visible' : ''}" data-action="toggle-space" title="${visible ? t('accessControl.assets.space.disableMap') : t('accessControl.assets.space.enableMap')}" aria-pressed="${visible ? 'true' : 'false'}">${visible ? iconEye() : iconEyeOff()}</button>
+          <button type="button" class="access-action-btn access-action-btn--danger btn-ripple-host" data-action="delete-space" title="${t('accessControl.assets.space.deleteLinkTitle')}">${t('accessControl.common.delete')}</button>
+        </div>
+      </div>`;
+    }).join('');
+    list.querySelectorAll('[data-action="toggle-space"]').forEach((btn) => {
       btn.addEventListener('click', async () => {
         const id = btn.closest('.access-splat-row')?.dataset.id;
-        const row = activeMatterports.find((r) => String(r.id) === String(id));
+        const row = activeMatterports.find((item) => String(item.id) === String(id));
         if (!row) return;
         const next = row.is_active === false;
         try {
-          await updateMediaRow(row.id, { is_active: next });
-          row.is_active = next;
-          // Only one active Matterport map at a time.
           if (next) {
-            await Promise.all(
-              activeMatterports
-                .filter((r) => String(r.id) !== String(id) && r.is_active !== false)
-                .map((r) => updateMediaRow(r.id, { is_active: false }).then(() => { r.is_active = false; })),
-            );
+            await Promise.all(activeMatterports.filter((item) => String(item.id) !== String(id) && item.is_active !== false)
+              .map((item) => updateSpaceMediaRow(item.id, { is_active: false }).then(() => { item.is_active = false; })));
           }
+          await updateSpaceMediaRow(row.id, { is_active: next });
+          row.is_active = next;
           renderMatterportList();
-          const active = activeMatterports.find((r) => r.is_active !== false);
-          if (matterportUrlInput) {
-            matterportUrlInput.value = active
-              ? parseMatterportModelId(String(active.media_url || '')) || ''
-              : '';
-          }
-          setMatterportStatus(
-            active ? t('accessControl.assets.space.mapEnabled') : t('accessControl.assets.space.mapDisabledStatus'),
-          );
+          syncSpaceFields();
           showToast(next ? t('accessControl.assets.space.mapEnabled') : t('accessControl.assets.space.mapDisabled'), 'success');
-        } catch (err) {
-          showToast(String(err?.message ?? err), 'error');
-        }
+        } catch (err) { showToast(String(err?.message ?? err), 'error'); }
       });
     });
-
-    matterportList.querySelectorAll('[data-action="delete-mp"]').forEach((btn) => {
+    list.querySelectorAll('[data-action="delete-space"]').forEach((btn) => {
       btn.addEventListener('click', async () => {
         const id = btn.closest('.access-splat-row')?.dataset.id;
-        const row = activeMatterports.find((r) => String(r.id) === String(id));
+        const row = activeMatterports.find((item) => String(item.id) === String(id));
         if (!row) return;
-        const ok = await askConfirm({
-          title: t('accessControl.confirm.removeSpaceLinkTitle'),
-          message: t('accessControl.confirm.removeSpaceLinkMessage'),
-          confirmLabel: t('accessControl.common.remove'),
-          cancelLabel: t('accessControl.common.cancel'),
-          danger: true,
-        });
+        const ok = await askConfirm({ title: t('accessControl.confirm.removeSpaceLinkTitle'), message: t('accessControl.confirm.removeSpaceLinkMessage'), confirmLabel: t('accessControl.common.remove'), cancelLabel: t('accessControl.common.cancel'), danger: true });
         if (!ok) return;
         try {
           await deleteMediaRow(row.id);
           await loadActiveMatterport();
           showToast(t('accessControl.toast.spaceLinkRemoved'), 'success');
-        } catch (err) {
-          showToast(String(err?.message ?? err), 'error');
-        }
+        } catch (err) { showToast(String(err?.message ?? err), 'error'); }
       });
     });
   }
 
-  async function saveMatterportLink() {
+  function renderMatterportList() {
+    renderSpaceList(matterportList, 'matterport');
+    renderSpaceList(navmeList, 'navme');
+  }
+
+  async function saveSpaceLink(kind) {
     if (!activeLogin || matterportSaving) return;
+    const isNavme = kind === 'navme';
     const poiType = String(activeLogin.poi_type ?? '').trim();
-    const raw = String(matterportUrlInput?.value || '').trim();
-    const sid = parseMatterportModelId(raw);
-    if (!poiType) {
-      showToast(t('accessControl.toast.missingPoiType'), 'error');
+    const input = isNavme ? navmeUrlInput : matterportUrlInput;
+    const saveBtn = isNavme ? navmeSaveBtn : matterportSaveBtn;
+    const raw = String(input?.value || '').trim();
+    const id = isNavme ? parseNavmeMapSlug(raw) : parseMatterportModelId(raw);
+    if (!poiType) { showToast(t('accessControl.toast.missingPoiType'), 'error'); return; }
+    if (!id) {
+      showToast(isNavme ? 'Enter a valid NavMe Maps slug or URL.' : t('accessControl.toast.invalidShowUrl'), 'error');
       return;
     }
-    if (!sid) {
-      showToast(t('accessControl.toast.invalidShowUrl'), 'error');
-      return;
-    }
-    const normalized = `https://my.matterport.com/show/?m=${sid}`;
+    const normalized = isNavme ? navmeMapUrl(id) : `https://my.matterport.com/show/?m=${id}`;
     matterportSaving = true;
-    matterportSaveBtn.disabled = true;
-    setMatterportStatus(t('accessControl.assets.space.savingStatus'));
+    saveBtn.disabled = true;
+    setSpaceStatus(kind, t('accessControl.assets.space.savingStatus'));
     try {
-      // Deactivate existing space rows, then upsert one active link.
-      await Promise.all(
-        activeMatterports.map((r) =>
-          r.is_active === false ? Promise.resolve() : updateMediaRow(r.id, { is_active: false }),
-        ),
-      );
-      const existing = activeMatterports[0];
-      if (existing?.id) {
-        await updateMediaRow(existing.id, {
-          media_url: normalized,
-          file_name: sid,
-          label: `3D space ${sid}`,
-          is_active: true,
-          // Keep compatible type until DB migration adds `matterport`
-          media_type: 'model',
-          mime_type: MATTERPORT_MIME,
-        });
-      } else {
-        await insertMediaRow({
-          poi_type: poiType,
-          media_url: normalized,
-          media_type: 'model',
-          mime_type: MATTERPORT_MIME,
-          file_name: sid,
-          label: `3D space ${sid}`,
-          pos_x: 0,
-          pos_y: 0,
-          pos_z: 0,
-          is_active: true,
-        });
-      }
+      const existing = spaceRows(kind)[0] || activeMatterports.find((row) => row.is_active !== false) || activeMatterports[0];
+      await Promise.all(activeMatterports.filter((row) => row.is_active !== false && row.id !== existing?.id)
+        .map((row) => updateSpaceMediaRow(row.id, { is_active: false })));
+      const patch = {
+        media_url: normalized,
+        url: normalized,
+        // The localhost media table uses matterport as its 3D-space row type;
+        // metadata and the URL identify which player should load it.
+        media_type: 'matterport',
+        metadata: isNavme
+          ? { title: `NavMe Maps · ${id}`, tour_provider: 'navme_maps', slug: id }
+          : { title: `Matterport · ${id}`, model_id: id },
+        is_active: true,
+      };
+      if (existing?.id) await updateSpaceMediaRow(existing.id, patch);
+      else await insertSpaceMediaRow({ poi_type: poiType, ...patch });
       await loadActiveMatterport();
-      showToast(t('accessControl.toast.spaceLinkSaved', { brand: BRAND_NAME }), 'success');
+      showToast(isNavme ? 'NavMe map loaded for this project.' : t('accessControl.toast.spaceLinkSaved', { brand: BRAND_NAME }), 'success');
     } catch (err) {
       console.error('[access-space-map]', err);
       showToast(String(err?.message ?? err), 'error');
-      setMatterportStatus(t('accessControl.common.saveFailed'));
+      setSpaceStatus(kind, t('accessControl.common.saveFailed'));
     } finally {
       matterportSaving = false;
-      matterportSaveBtn.disabled = false;
+      saveBtn.disabled = false;
     }
   }
 
-  async function clearMatterportLink() {
-    if (!activeLogin || !activeMatterports.length) {
-      if (matterportUrlInput) matterportUrlInput.value = '';
-      setMatterportStatus(t('accessControl.assets.space.noLink'));
+  async function clearSpaceLink(kind) {
+    const rows = spaceRows(kind);
+    const input = kind === 'navme' ? navmeUrlInput : matterportUrlInput;
+    if (!activeLogin || !rows.length) {
+      if (input) input.value = '';
+      setSpaceStatus(kind, t('accessControl.assets.space.noLink'));
       return;
     }
-    const ok = await askConfirm({
-      title: t('accessControl.confirm.clearSpaceLinkTitle'),
-      message: t('accessControl.confirm.clearSpaceLinkMessage'),
-      confirmLabel: t('accessControl.common.clear'),
-      cancelLabel: t('accessControl.common.cancel'),
-      danger: true,
-    });
+    const ok = await askConfirm({ title: t('accessControl.confirm.clearSpaceLinkTitle'), message: t('accessControl.confirm.clearSpaceLinkMessage'), confirmLabel: t('accessControl.common.clear'), cancelLabel: t('accessControl.common.cancel'), danger: true });
     if (!ok) return;
     try {
-      await Promise.all(activeMatterports.map((r) => deleteMediaRow(r.id)));
+      await Promise.all(rows.map((row) => deleteMediaRow(row.id)));
       await loadActiveMatterport();
       showToast(t('accessControl.toast.spaceLinkCleared'), 'success');
-    } catch (err) {
-      showToast(String(err?.message ?? err), 'error');
-    }
+    } catch (err) { showToast(String(err?.message ?? err), 'error'); }
   }
 
   function setNavmeshStatus(text) {
@@ -3054,22 +3045,46 @@ export function initAccessControlPage(container) {
       showToast(t('accessControl.toast.openProjectFirst'), 'error');
       return;
     }
-    saveMatterportLink();
+    saveSpaceLink('matterport');
   });
   matterportClearBtn?.addEventListener('click', () => {
     if (!activeLogin) {
       showToast(t('accessControl.toast.openProjectFirst'), 'error');
       return;
     }
-    clearMatterportLink();
+    clearSpaceLink('matterport');
   });
   matterportUrlInput?.addEventListener('keydown', (e) => {
     if (e.key === 'Enter') {
       e.preventDefault();
-      saveMatterportLink();
+      saveSpaceLink('matterport');
     }
   });
 
+  navmeSaveBtn?.addEventListener('click', () => {
+    if (!activeLogin) { showToast(t('accessControl.toast.openProjectFirst'), 'error'); return; }
+    saveSpaceLink('navme');
+  });
+  navmeClearBtn?.addEventListener('click', () => {
+    if (!activeLogin) { showToast(t('accessControl.toast.openProjectFirst'), 'error'); return; }
+    clearSpaceLink('navme');
+  });
+  navmeUrlInput?.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter') { e.preventDefault(); saveSpaceLink('navme'); }
+  });
+
+  page.querySelector('#access-navmesh-editor-btn')?.addEventListener('click', () => {
+    if (!activeLogin) return;
+    const row = activeMatterports.find(item => item.is_active !== false);
+    const source = row?.media_url || row?.url || '';
+    let model = '';
+    try { model = new URL(source).searchParams.get('m') || ''; } catch (_) {}
+    if (!model) { showToast('Add an active Matterport model to this project first.', 'error'); return; }
+    const url = new URL('/navmesh-editor/', location.origin);
+    url.searchParams.set('project', activeLogin.poi_type);
+    url.searchParams.set('model', model);
+    location.href = url.href;
+  });
   navmeshUploadBtn?.addEventListener('click', () => {
     if (!activeLogin) {
       showToast(t('accessControl.toast.openProjectFirst'), 'error');

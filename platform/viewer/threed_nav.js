@@ -2486,6 +2486,13 @@
   }
 
   async function open(route) {
+    const pendingOpen = ++openGen;
+    if (window.MpPreview?.enterMatterportRoute) {
+      const connection = await window.MpPreview.enterMatterportRoute();
+      if (pendingOpen !== openGen) return;
+      if (connection) return openUsingLiveConnection(route, connection);
+      if (document.body.classList.contains("navme-tour-bg")) return;
+    }
     var live = window.MpPreview && window.MpPreview.getLiveConnection && window.MpPreview.getLiveConnection();
     if (live) return openUsingLiveConnection(route, live);
     if (!window.__WF_NAV_WALKTHROUGH_PAGE && isCoarseMobile()) {
@@ -2569,6 +2576,7 @@
   }
 
   function close() {
+    window.MpPreview?.returnToNavme?.();
     openGen++;
     if (locateActive) stopLocateFromMe();
     if (unsubPose) { unsubPose(); unsubPose = null; }

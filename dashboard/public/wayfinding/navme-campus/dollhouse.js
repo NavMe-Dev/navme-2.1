@@ -1,0 +1,340 @@
+// Dollhouse view v2: dense voxelised scan points (1.5-2 cm, true colours, normals) drawn as lit round splats,
+// ceiling cut, scan floor texture + architectural plan lines underneath, progressive chunk loading,
+// decluttered room labels, clickable sweep markers and tags. Falls back to legacy dollhouse.bin if dh2.json is missing.
+import * as THREE from './vendor/three.module.min.js';
+import {OrbitControls} from './vendor/OrbitControls.js';
+async function inflate(buf){const ds=new DecompressionStream('deflate');return new Uint8Array(await new Response(new Blob([buf]).stream().pipeThrough(ds)).arrayBuffer());}
+const VS=`uniform float uSize,uScale,uCut,uFloor,uMin,uMax;uniform int uTrimN;uniform vec3 uTMin[32];uniform vec3 uTMax[32];attribute vec3 nrm;varying vec3 vC;
+void main(){
+ if(position.z<uMin||position.z>uMax){gl_Position=vec4(2.0,2.0,2.0,1.0);gl_PointSize=0.0;vC=vec3(0.0);return;}
+ for(int i=0;i<32;i++){if(i>=uTrimN)break;if(all(greaterThanEqual(position,uTMin[i]))&&all(lessThanEqual(position,uTMax[i]))){gl_Position=vec4(2.0,2.0,2.0,1.0);gl_PointSize=0.0;vC=vec3(0.0);return;}}
+ vec4 mv=modelViewMatrix*vec4(position,1.0);gl_Position=projectionMatrix*mv;
+ gl_PointSize=clamp(uSize*uScale/max(-mv.z,0.1),1.5,28.0);
+ vec3 n=normalize(nrm*2.0-1.0+1e-4);float up=abs(n.z);
+ float l=0.55+0.30*abs(dot(n,normalize(vec3(0.45,-0.75,0.5))))+0.15*abs(dot(n,normalize(vec3(-0.7,0.4,0.6))));
+ l=mix(l,1.0,smoothstep(0.75,0.95,up));
+ float h=position.z-uFloor;float ao=0.78+0.22*smoothstep(0.0,1.4,h);
+ vec3 c=pow(color,vec3(0.92))*l*ao*1.06;
+ vC=c;}`;
+const FS=`varying vec3 vC;void main(){vec2 d=gl_PointCoord-0.5;float r=dot(d,d);if(r>0.25)discard;gl_FragColor=vec4(vC*(1.0-r*0.6),1.0);}`;
+export async function createDollhouse(host,{assetUrl,M,S,ROOMS,PLAN,onSweep,onTag,dhFile,onTrimDrawn,mobile,touch}){
+  const A=assetUrl||(p=>'assets/'+p);const t0=performance.now();const stats={points:0,bytes:0};window.__dhStats=stats;
+  const mobileDH=!!mobile;
+  const coarse=!!(touch!=null?touch:mobileDH);
+  const renderer=new THREE.WebGLRenderer({antialias:!mobileDH,preserveDrawingBuffer:true,powerPreference:mobileDH?'low-power':'high-performance'});renderer.setPixelRatio(Math.min(mobileDH?1.25:2, window.__navmeDpr||devicePixelRatio));
+  renderer.domElement.style.touchAction='none';
+  host.insertBefore(renderer.domElement,host.firstChild);
+  const scene=new THREE.Scene();scene.background=new THREE.Color(0x15171b);
+  const cam=new THREE.PerspectiveCamera(45,1,0.1,3000);cam.up.set(0,0,1);
+  const ctl=new OrbitControls(cam,renderer.domElement);ctl.enableDamping=true;ctl.maxPolarAngle=Math.PI*0.47;ctl.screenSpacePanning=!!mobile;ctl.zoomToCursor=!mobile;ctl.enablePan=true;
+  const floorLevels=[];
+  for(const z of [...new Set(S.map(s=>s.floor))].sort((a,b)=>a-b)){
+    if(!floorLevels.length||z-floorLevels[floorLevels.length-1]>1)floorLevels.push(z);
+  }
+  let floorZ=floorLevels[0],allFloors=true;
+  const upperFor=z=>Math.min(z+4,(floorLevels.find(next=>next>z+1)||z+4)-0.35);
+  const uni={uSize:{value:0.03},uScale:{value:500},uCut:{value:upperFor(floorZ)},uFloor:{value:floorZ},uMin:{value:floorZ-0.3},uMax:{value:upperFor(floorZ)},uTrimN:{value:0},
+    uTMin:{value:Array.from({length:32},()=>new THREE.Vector3())},uTMax:{value:Array.from({length:32},()=>new THREE.Vector3())}};
+  const mat=new THREE.ShaderMaterial({uniforms:uni,vertexShader:VS,fragmentShader:FS,vertexColors:true});
+  const ptsGroup=new THREE.Group();scene.add(ptsGroup);
+  // dh5 spans the whole campus and distributes each progressive chunk across it.
+  let info=null;for(const f of (dhFile?[dhFile]:(mobileDH?['dh5','dh4m','dh4','dh3','dh2']:['dh5','dh4','dh3','dh2']))){try{const r=await fetch(A(f+'.json'));if(r.ok){info=await r.json();stats.file=f;break;}}catch(e){}}
+  const bb=new THREE.Box3();
+  function addChunk(u8,n,origin,scale){const q=new Uint16Array(u8.buffer,u8.byteOffset,n*3),col=new Uint8Array(u8.buffer,u8.byteOffset+n*6,n*3),nr=new Uint8Array(u8.buffer,u8.byteOffset+n*9,n*3);
+    const pos=new Float32Array(n*3);for(let i=0;i<n;i++){pos[3*i]=origin[0]+q[3*i]*scale[0];pos[3*i+1]=origin[1]+q[3*i+1]*scale[1];pos[3*i+2]=origin[2]+q[3*i+2]*scale[2];}
+    const g=new THREE.BufferGeometry();g.setAttribute('position',new THREE.BufferAttribute(pos,3));g.setAttribute('color',new THREE.BufferAttribute(new Uint8Array(col),3,true));
+    g.setAttribute('nrm',new THREE.BufferAttribute(new Uint8Array(nr),3,true));g.computeBoundingBox();bb.union(g.boundingBox);
+    const p=new THREE.Points(g,mat);p.frustumCulled=false;ptsGroup.add(p);stats.points+=n;}
+  let rest=Promise.resolve();
+  if(info){
+    // Slightly larger splats close small gaps between sampled cloud points on
+    // touch devices while retaining the source colour and normal detail.
+    uni.uSize.value=(info.splatSize||info.voxel*1.9)*(mobileDH?1.2:1);
+    const planar=info.layout==='planar-delta';
+    function unplanar(u8,n){ // dx,dy,dz as lo/hi byte planes of u16 deltas, then r,g,b, nx,ny,nz planes -> interleaved chunk
+      const out=new Uint8Array(n*12),q=new Uint16Array(out.buffer,0,n*3),col=new Uint8Array(out.buffer,n*6,n*3),nr=new Uint8Array(out.buffer,n*9,n*3);
+      for(let a=0;a<3;a++){const lo=a*2*n,hi=lo+n;let acc=0;for(let i=0;i<n;i++){acc=(acc+(u8[lo+i]|(u8[hi+i]<<8)))&0xffff;q[3*i+a]=acc;}}
+      for(let a=0;a<3;a++){const o=6*n+a*n,o2=9*n+a*n;for(let i=0;i<n;i++){col[3*i+a]=u8[o+i];nr[3*i+a]=u8[o2+i];}}
+      return out;}
+    const lowMem=mobileDH||(navigator.deviceMemory&&navigator.deviceMemory<=4)||/Mobi|Android|iPhone|iPad/i.test(navigator.userAgent);
+    // The old mobile cap stopped after roughly four chunks, leaving visible
+    // holes in the dollhouse. Keep five million points resident on phones so
+    // the building reads as one continuous cloud without loading the full 13M.
+    const budget=mobileDH?5000000:(lowMem?5000000:Infinity);let loadedPts=0;
+    const load=c=>{if(loadedPts>=budget)return Promise.resolve();loadedPts+=c.n;
+      return fetch(A(c.file)).then(r=>{if(!r.ok)throw new Error(c.file+' '+r.status);return r.arrayBuffer();}).then(b=>{stats.bytes+=b.byteLength;return inflate(b);}).then(u8=>{addChunk(planar?unplanar(u8,c.n):u8,c.n,info.origin,info.scale);});};
+    await load(info.chunks[0]);stats.firstChunkMs=Math.round(performance.now()-t0);
+    const detail=document.createElement('div');detail.className='dh-progress';detail.textContent='Loading dollhouse detail…';host.appendChild(detail);
+    // Overview starts with a site-wide sample. Extra density is user requested.
+    detail.remove();
+    const more=document.createElement('button');more.textContent='More detail';more.type='button';
+    more.style.cssText='position:absolute;right:16px;top:16px;z-index:20;padding:10px;border:0;border-radius:16px;background:#fff;color:#123';host.appendChild(more);
+    more.onclick=()=>{more.disabled=true;more.textContent='Loading detail…';rest=(async()=>{
+      for(let i=1;i<info.chunks.length;i+=2)await Promise.all(info.chunks.slice(i,i+2).map(load));
+      stats.allMs=Math.round(performance.now()-t0);more.remove();
+    })().catch(()=>{more.disabled=false;more.textContent='Retry detail';});};
+    // scan floor texture
+    const tl=new THREE.TextureLoader();tl.setCrossOrigin('anonymous');
+    const ft=info.floorTex;if(ft&&info.cut>0)tl.load(A(ft.file),tex=>{tex.colorSpace=THREE.SRGBColorSpace;tex.anisotropy=8;const w=ft.w*ft.res,h=ft.h*ft.res;
+      const m=new THREE.Mesh(new THREE.PlaneGeometry(w,h),new THREE.MeshBasicMaterial({map:tex,transparent:true,depthWrite:false,color:0xd8d8d8}));
+      m.position.set(ft.x0+w/2,ft.y1-h/2,info.floor+0.004);m.renderOrder=-1;scene.add(m);});
+    // architectural plan lines (shows unscanned rooms too)
+    if(PLAN&&ROOMS?.length){tl.load(A('dh_plan_lines.webp'),tex=>{tex.colorSpace=THREE.SRGBColorSpace;tex.anisotropy=8;const w=PLAN.w*PLAN.res,h=PLAN.h*PLAN.res;
+      const m=new THREE.Mesh(new THREE.PlaneGeometry(w,h),new THREE.MeshBasicMaterial({map:tex,transparent:true,opacity:0.55,depthWrite:false}));
+      m.position.set(PLAN.x0+w/2,PLAN.y1-h/2,info.floor-0.01);m.renderOrder=-2;scene.add(m);});}
+  }else{ // legacy v1 file
+    const buf=await fetch(A('dollhouse.bin')).then(r=>r.arrayBuffer());stats.bytes=buf.byteLength;const dv=new DataView(buf);const n=dv.getUint32(4,true);const f=new Float32Array(buf.slice(8,32));
+    const u8=new Uint8Array(n*12);u8.set(new Uint8Array(buf,32,n*9));addChunk(u8,n,[f[0],f[1],f[2]],[f[3],f[4],f[5]]);uni.uSize.value=0.06;stats.firstChunkMs=Math.round(performance.now()-t0);
+  }
+  window.__dhRest=rest;
+  const c=new THREE.Vector3();bb.getCenter(c);const sz=new THREE.Vector3();bb.getSize(sz);
+  // sweep markers: larger floor rings, plus a still larger invisible hit disc (especially on touch)
+  const marker={inner:coarse?0.28:0.20,radius:coarse?0.50:0.36,hitRadius:coarse?0.90:0.55};
+  const hitOpts={screenRadius:56,touchScreenRadius:80,clickToWalkthrough:true};
+  function makeRingG(){return new THREE.RingGeometry(marker.inner,marker.radius,28);}
+  function makeHitG(){return new THREE.CircleGeometry(marker.hitRadius,24);}
+  const ringG=makeRingG();const mmat=new THREE.MeshBasicMaterial({color:0xffffff,transparent:true,opacity:0.78,side:THREE.DoubleSide,depthWrite:false});
+  const marks=new THREE.InstancedMesh(ringG,mmat,S.length);const m4=new THREE.Matrix4();
+  S.forEach((s,i)=>{m4.makeTranslation(s.x,s.y,s.floor+0.03);marks.setMatrixAt(i,m4);marks.setColorAt(i,new THREE.Color(0xffffff));});
+  marks.instanceColor.needsUpdate=true;marks.renderOrder=2;scene.add(marks);
+  const hmat=new THREE.MeshBasicMaterial({transparent:true,opacity:0,depthWrite:false,side:THREE.DoubleSide,colorWrite:false});
+  const hits=new THREE.InstancedMesh(makeHitG(),hmat,S.length);
+  S.forEach((s,i)=>{m4.makeTranslation(s.x,s.y,s.floor+0.04);hits.setMatrixAt(i,m4);});
+  hits.instanceMatrix.needsUpdate=true;hits.renderOrder=2;scene.add(hits);
+  const curMark=new THREE.Mesh(new THREE.ConeGeometry(0.3,0.8,20),new THREE.MeshBasicMaterial({color:0xe53935}));curMark.rotation.x=-Math.PI/2;scene.add(curMark);
+  const hoverDisc=new THREE.Mesh(new THREE.CircleGeometry(1,32),new THREE.MeshBasicMaterial({color:0xffb300,transparent:true,opacity:0.32,depthWrite:false,side:THREE.DoubleSide}));
+  hoverDisc.visible=false;hoverDisc.renderOrder=3;scene.add(hoverDisc);
+  const tagGroup=new THREE.Group();scene.add(tagGroup);
+  // invisible extruded room volumes for click-anywhere hit testing (not the 4M-point cloud)
+  const proxy=new THREE.Group();const pmat=new THREE.MeshBasicMaterial({transparent:true,opacity:0,depthWrite:false,colorWrite:false,side:THREE.DoubleSide});
+  const wallH=Math.max(1.6,(uni.uCut.value||floorZ+2.25)-floorZ);
+  for(const r of (ROOMS||[])){const poly=r.polygon;if(!poly||poly.length<3)continue;
+    try{const sh=new THREE.Shape();sh.moveTo(poly[0][0],poly[0][1]);for(let i=1;i<poly.length;i++)sh.lineTo(poly[i][0],poly[i][1]);sh.closePath();
+      const g=new THREE.ExtrudeGeometry(sh,{depth:wallH,bevelEnabled:false});const mesh=new THREE.Mesh(g,pmat);mesh.position.z=floorZ;mesh.userData.room=r.id;proxy.add(mesh);}catch(err){}}
+  scene.add(proxy);
+  // labels: scanned rooms by size; unscanned only when close; greedy collision avoidance
+  const lh=host.querySelector('#dhlabels');
+  const labels=ROOMS.map(r=>{const el=document.createElement('div');el.className='dhl'+(r.scanned?'':' un');el.textContent=r.name;
+    if(r.number){const s=document.createElement('span');s.className='no';s.textContent=r.number;el.appendChild(s);}el.style.display='none';lh.appendChild(el);
+    return{el,r,pri:(r.scanned?1e6:0)+(r.sf||0),p:new THREE.Vector3(r.label[0],r.label[1],floorZ+0.2),w:0,h:0};}).sort((a,b)=>b.pri-a.pri);
+  let labelsOn=true,visible=false,hovered=-1,current=-1,lastKey='',flying=false;
+  // default camera: oblique view from the south fitted to the model
+  function home(){const asp=Math.max(0.5,host.clientWidth/Math.max(1,host.clientHeight));const tilt=38*Math.PI/180;
+    const local=allFloors?S:S.filter(s=>Math.abs(s.floor-floorZ)<0.75);
+    const xs=local.map(s=>s.x),ys=local.map(s=>s.y);
+    const minX=xs.length?Math.min(...xs):c.x-sz.x/2,maxX=xs.length?Math.max(...xs):c.x+sz.x/2;
+    const minY=ys.length?Math.min(...ys):c.y-sz.y/2,maxY=ys.length?Math.max(...ys):c.y+sz.y/2;
+    const cx=(minX+maxX)/2,cy=(minY+maxY)/2;
+    const minZ=allFloors?Math.min(...S.map(s=>s.floor)):floorZ;
+    const maxZ=allFloors?Math.max(...S.map(s=>s.z))+2:floorZ+4;
+    const midZ=(minZ+maxZ)/2;
+    const half=Math.max((maxX-minX)/asp,(maxY-minY)*1.25,(maxZ-minZ)*1.4,20)*0.5;
+    const dist=half/Math.tan(cam.fov*Math.PI/360)*1.2;
+    ctl.target.set(cx,cy,midZ);cam.position.set(cx,cy-Math.sin(tilt)*dist,midZ+Math.cos(tilt)*dist);ctl.update();}
+  const ray=new THREE.Raycaster();const v2=new THREE.Vector2();const proj=new THREE.Vector3();
+  const fplane=new THREE.Plane(new THREE.Vector3(0,0,1),-floorZ);const hitP=new THREE.Vector3();
+  function inPoly(x,y,poly){let n=0;for(let i=0,j=poly.length-1;i<poly.length;j=i++){const yi=poly[i][1],yj=poly[j][1],xi=poly[i][0],xj=poly[j][0];
+    if(((yi>y)!==(yj>y))&&(x<(xj-xi)*(y-yi)/((yj-yi)||1e-12)+xi))n++;}return n%2===1;}
+  function nearestSweep(x,y){let best=-1,bd=Infinity;for(let i=0;i<S.length;i++){if(!allFloors&&Math.abs(S[i].floor-floorZ)>=0.75)continue;
+    const d=(S[i].x-x)*(S[i].x-x)+(S[i].y-y)*(S[i].y-y);if(d<bd){bd=d;best=i;}}return{id:best,dist:Math.sqrt(bd)};}
+  let bminX=Infinity,bminY=Infinity,bmaxX=-Infinity,bmaxY=-Infinity;
+  for(const r of (ROOMS||[])){for(const p of (r.polygon||[])){if(p[0]<bminX)bminX=p[0];if(p[0]>bmaxX)bmaxX=p[0];if(p[1]<bminY)bminY=p[1];if(p[1]>bmaxY)bmaxY=p[1];}}
+  function onModel(x,y){for(const r of (ROOMS||[])){if(r.polygon&&r.polygon.length>=3&&inPoly(x,y,r.polygon))return true;}
+    if(nearestSweep(x,y).dist<1.25)return true;
+    return x>=bminX-1&&x<=bmaxX+1&&y>=bminY-1&&y<=bmaxY+1;}
+  function nearestSweepScreen(e,radiusPx){const r=renderer.domElement.getBoundingClientRect();let best=-1,bd=radiusPx*radiusPx;cam.updateMatrixWorld();
+    for(let i=0;i<S.length;i++){if(!allFloors&&Math.abs(S[i].floor-floorZ)>=0.75)continue;proj.set(S[i].x,S[i].y,S[i].floor+0.03).project(cam);if(proj.z<0||proj.z>1)continue;
+      const sx=(proj.x+1)/2*r.width+r.left,sy=(1-proj.y)/2*r.height+r.top;const d=(sx-e.clientX)*(sx-e.clientX)+(sy-e.clientY)*(sy-e.clientY);if(d<bd){bd=d;best=i;}}
+    return best>=0?{id:best,dist:Math.sqrt(bd)}:null;}
+  function eventRect(e){const r=renderer.domElement.getBoundingClientRect();return{r,nx:(e.clientX-r.left)/Math.max(1,r.width),ny:(e.clientY-r.top)/Math.max(1,r.height)};}
+  function pick(e){const {r,nx,ny}=eventRect(e);v2.set(nx*2-1,-(ny*2-1));ray.setFromCamera(v2,cam);
+    const screen={x:e.clientX,y:e.clientY,nx,ny};
+    const mh=(ray.intersectObject(hits)[0]||ray.intersectObject(marks)[0]);
+    if(mh&&mh.instanceId!=null){const s=S[mh.instanceId];return{type:'sweep',hitType:'marker',id:mh.instanceId,point:{x:s.x,y:s.y,z:s.floor},screen};}
+    const th=ray.intersectObjects(tagGroup.children)[0];
+    if(th)return{type:'tag',hitType:'tag',id:th.object.userData.id,point:{x:th.point.x,y:th.point.y,z:th.point.z},screen};
+    if(hitOpts.clickToWalkthrough){
+      const ph=ray.intersectObject(proxy,true)[0];
+      if(ph){const ns=nearestSweep(ph.point.x,ph.point.y);return{type:'sweep',hitType:'model',id:ns.id,point:{x:ph.point.x,y:ph.point.y,z:ph.point.z},screen,dist:ns.dist};}
+      if(ray.ray.intersectPlane(fplane,hitP)&&onModel(hitP.x,hitP.y)){const ns=nearestSweep(hitP.x,hitP.y);return{type:'sweep',hitType:'floor',id:ns.id,point:{x:hitP.x,y:hitP.y,z:hitP.z},screen,dist:ns.dist};}
+      const rad=coarse?hitOpts.touchScreenRadius:hitOpts.screenRadius;
+      const ss=nearestSweepScreen(e,rad);
+      if(ss){const s=S[ss.id];return{type:'sweep',hitType:'screen',id:ss.id,point:{x:s.x,y:s.y,z:s.floor},screen,pixelDist:ss.dist};}
+    }
+    return null;}
+  function pickAt(nx,ny){const r=renderer.domElement.getBoundingClientRect();return pick({clientX:r.left+nx*r.width,clientY:r.top+ny*r.height});}
+  function showHover(id){if(id!==hovered){if(hovered>=0&&hovered!==current)marks.setColorAt(hovered,new THREE.Color(0xffffff));if(id>=0&&id!==current)marks.setColorAt(id,new THREE.Color(0xffb300));marks.instanceColor.needsUpdate=true;hovered=id;}
+    if(id>=0){const s=S[id];hoverDisc.position.set(s.x,s.y,s.floor+0.045);hoverDisc.scale.setScalar(Math.max(marker.radius*1.65,0.5));hoverDisc.visible=true;}
+    else hoverDisc.visible=false;}
+  let down=null;
+  // ---- manual trim tool: in trim mode a drag draws a floor rectangle; the box spans floor..ceiling cut
+  let trimMode=false,trimDrag=null;const trimGroup=new THREE.Group();scene.add(trimGroup);
+  function floorAt(e){const r=renderer.domElement.getBoundingClientRect();v2.set((e.clientX-r.left)/r.width*2-1,-(e.clientY-r.top)/r.height*2+1);ray.setFromCamera(v2,cam);
+    return ray.ray.intersectPlane(fplane,hitP)?hitP.clone():null;}
+  const dragBox=new THREE.Mesh(new THREE.BoxGeometry(1,1,1),new THREE.MeshBasicMaterial({color:0xff5252,transparent:true,opacity:0.18,depthWrite:false}));dragBox.visible=false;scene.add(dragBox);
+  function boxFrom(a,b){const zmin=floorZ-0.15,zmax=uni.uCut.value+0.3;return{min:{x:Math.min(a.x,b.x),y:Math.min(a.y,b.y),z:zmin},max:{x:Math.max(a.x,b.x),y:Math.max(a.y,b.y),z:zmax}};}
+  function showBox(m,bx){m.position.set((bx.min.x+bx.max.x)/2,(bx.min.y+bx.max.y)/2,(bx.min.z+bx.max.z)/2);m.scale.set(Math.max(.01,bx.max.x-bx.min.x),Math.max(.01,bx.max.y-bx.min.y),Math.max(.01,bx.max.z-bx.min.z));}
+  renderer.domElement.addEventListener('pointerdown',e=>{if(trimMode&&e.button===0){const p=floorAt(e);if(p){trimDrag={a:p};ctl.enabled=false;e.preventDefault();return;}}},true);
+  renderer.domElement.addEventListener('pointermove',e=>{if(!trimDrag)return;const p=floorAt(e);if(!p)return;trimDrag.b=p;showBox(dragBox,boxFrom(trimDrag.a,p));dragBox.visible=true;},true);
+  window.addEventListener('pointerup',e=>{if(!trimDrag)return;const d=trimDrag;trimDrag=null;ctl.enabled=true;dragBox.visible=false;down=null;
+    if(d.b&&Math.abs(d.b.x-d.a.x)>0.05&&Math.abs(d.b.y-d.a.y)>0.05&&onTrimDrawn)onTrimDrawn(boxFrom(d.a,d.b));},true);
+  const TAP_PX=10,TAP_MS=350,TAP_MS_MOUSE=500;
+  function evXY(e){const t=(e.changedTouches&&e.changedTouches[0])||(e.touches&&e.touches[0]);return t?{x:t.clientX,y:t.clientY}:{x:e.clientX,y:e.clientY};}
+  let lastPick=0;
+  const startTap=e=>{if(flying){down=null;return;}if(e.pointerType==='mouse'&&e.button!==0)return;if(e.touches&&e.touches.length>1){down=null;return;}const p=evXY(e);
+    down={x:p.x,y:p.y,t:performance.now(),cx:cam.position.x,cy:cam.position.y,cz:cam.position.z};};
+  const endTap=e=>{if(trimMode||flying){down=null;return;}
+    const d=down;down=null;if(!d)return;
+    const p=evXY(e);const ms=(e.pointerType==='mouse')?TAP_MS_MOUSE:TAP_MS;
+    if(Math.hypot(p.x-d.x,p.y-d.y)>TAP_PX||performance.now()-d.t>ms)return;
+    if(Math.hypot(cam.position.x-d.cx,cam.position.y-d.cy,cam.position.z-d.cz)>0.12)return;
+    if(performance.now()-lastPick<120)return;lastPick=performance.now();
+    const hit=pick({clientX:d.x,clientY:d.y});if(!hit)return;
+    if(hit.type==='sweep')onSweep(hit.id,hit);else onTag(hit.id);};
+  renderer.domElement.addEventListener('pointerdown',startTap);
+  renderer.domElement.addEventListener('pointermove',e=>{if(trimMode||trimDrag||flying)return;const p=pick(e);const id=p&&p.type==='sweep'?p.id:-1;
+    renderer.domElement.style.cursor=p?'pointer':'grab';showHover(id);});
+  renderer.domElement.addEventListener('pointerup',endTap);
+  renderer.domElement.addEventListener('pointercancel',()=>{down=null;});
+  renderer.domElement.addEventListener('pointerleave',()=>{if(!flying&&!trimMode)showHover(-1);renderer.domElement.style.cursor=trimMode?'crosshair':'grab';});
+  renderer.domElement.addEventListener('touchstart',startTap,{passive:true});
+  renderer.domElement.addEventListener('touchend',endTap,{passive:true});
+  renderer.domElement.addEventListener('touchcancel',()=>{down=null;},{passive:true});
+  renderer.domElement.addEventListener('gesturestart',()=>{down=null;});
+  function resize(){const w=host.clientWidth,h=host.clientHeight;if(!w||!h)return;renderer.setSize(w,h);cam.aspect=w/h;cam.updateProjectionMatrix();
+    uni.uScale.value=h*renderer.getPixelRatio()/(2*Math.tan(cam.fov*Math.PI/360));lastKey='';}
+  let ctxLost=false;
+  renderer.domElement.addEventListener('webglcontextlost',e=>{e.preventDefault();ctxLost=true;visible=false;const el=host.querySelector('#loading');if(el){el.style.display='flex';el.textContent='Restoring dollhouse…';}});
+  renderer.domElement.addEventListener('webglcontextrestored',()=>{ctxLost=false;try{mat.needsUpdate=true;ptsGroup.children.forEach(p=>{if(p.material)p.material.needsUpdate=true;});}catch(err){}
+    const el=host.querySelector('#loading');if(el)el.style.display='none';resize();if(host.offsetParent!==null){visible=true;lastKey='';frame();}});
+  window.addEventListener('resize',resize);resize();home();
+  const tmp=new THREE.Vector3();
+  function layoutLabels(){const w=host.clientWidth,h=host.clientHeight;const placed=[];const camD=cam.position.distanceTo(ctl.target);
+    for(const L of labels){const el=L.el;if(!labelsOn){el.style.display='none';continue;}
+      const d=cam.position.distanceTo(L.p);if(!L.r.scanned&&d>Math.max(22,camD*0.45)){el.style.display='none';continue;}
+      tmp.copy(L.p).project(cam);if(!(tmp.z<1&&tmp.x>-1.05&&tmp.x<1.05&&tmp.y>-1.05&&tmp.y<1.05)){el.style.display='none';continue;}
+      const x=(tmp.x+1)/2*w,y=(1-tmp.y)/2*h;if(!L.w){el.style.display='block';L.w=el.offsetWidth+6;L.h=el.offsetHeight+4;}
+      const R=[x-L.w/2,y-L.h/2,x+L.w/2,y+L.h/2];if(placed.some(q=>R[0]<q[2]&&R[2]>q[0]&&R[1]<q[3]&&R[3]>q[1])){el.style.display='none';continue;}
+      placed.push(R);el.style.display='block';el.style.left=x+'px';el.style.top=y+'px';}}
+  function frame(){if(!visible)return;requestAnimationFrame(frame);if(!flying)ctl.update();renderer.render(scene,cam);
+    const key=cam.position.toArray().map(v=>v.toFixed(2)).join()+labelsOn;if(key!==lastKey){lastKey=key;layoutLabels();}}
+  function easeInOut(t){return t<0.5?2*t*t:1-Math.pow(-2*t+2,2)/2;}
+  function viewRotation(){const d=ctl.target.clone().sub(cam.position);const L=Math.hypot(d.x,d.y,d.z)||1;
+    return{x:Math.asin(Math.max(-1,Math.min(1,d.z/L)))*180/Math.PI,y:Math.atan2(-d.y,d.x)*180/Math.PI};}
+  function flyToSweep(id,opts={}){id=+id;if(!(id>=0&&id<S.length))return Promise.reject(new Error('unknown sweep '+id));
+    const s=S[id],ms=Math.max(0,Math.min(2000,opts.ms!=null?+opts.ms:800));
+    const startPos=cam.position.clone(),startTarget=ctl.target.clone();
+    const eye=new THREE.Vector3(s.x,s.y,s.z);
+    const horiz=new THREE.Vector3(eye.x-startPos.x,eye.y-startPos.y,0);if(horiz.lengthSq()<1e-6)horiz.set(0,1,0);horiz.normalize();
+    const endPos=eye.clone().addScaledVector(horiz,-0.2);endPos.z=s.z;
+    const endTarget=eye.clone().add(horiz);endTarget.z=s.z;
+    hoverDisc.visible=false;flying=true;ctl.enabled=false;const damp=ctl.enableDamping;ctl.enableDamping=false;
+    const finish=()=>{cam.position.copy(endPos);ctl.target.copy(endTarget);ctl.update();ctl.enableDamping=damp;ctl.enabled=true;flying=false;};
+    if(ms<=16){finish();return Promise.resolve(id);}
+    return new Promise(res=>{const t0=performance.now();(function step(){const t=Math.min(1,(performance.now()-t0)/ms),k=easeInOut(t);
+      cam.position.lerpVectors(startPos,endPos,k);ctl.target.lerpVectors(startTarget,endTarget,k);ctl.update();
+      if(t<1)requestAnimationFrame(step);else{finish();res(id);}})();});}
+  // Eye-level route flight uses the same world cloud as the overview, without orbit controls.
+  async function flyRoute(ids,pose,T,stat){
+    if(ids.length<2||ids.some(id=>!S[id]))throw new Error('Invalid cloud route');
+    // Start with loaded coverage; slow detail downloads must not stall navigation.
+    await Promise.race([rest,new Promise(resolve=>setTimeout(resolve,5000))]);
+    if(ctxLost||!stats.points)throw new Error('Dollhouse cloud unavailable');
+    const saved={pos:cam.position.clone(),q:cam.quaternion.clone(),target:ctl.target.clone(),
+      fov:cam.fov,near:cam.near,min:uni.uMin.value,max:uni.uMax.value,enabled:ctl.enabled,flying};
+    // Keep only the nearby world cloud on the GPU during an eye-level flight.
+    const routeCloud=new THREE.Group(),bounds=new THREE.Box3();
+    ids.forEach(id=>bounds.expandByPoint(new THREE.Vector3(S[id].x,S[id].y,S[id].z)));
+    bounds.expandByScalar(18);let routePoints=0;
+    for(const chunk of ptsGroup.children){const attrs=chunk.geometry.attributes,pos=attrs.position.array,indices=[];
+      for(let i=0;i<attrs.position.count;i++){const j=i*3;
+        if(pos[j]>=bounds.min.x&&pos[j]<=bounds.max.x&&pos[j+1]>=bounds.min.y&&pos[j+1]<=bounds.max.y&&pos[j+2]>=bounds.min.z&&pos[j+2]<=bounds.max.z)indices.push(i);}
+      if(!indices.length)continue;const g=new THREE.BufferGeometry();
+      for(const name of ['position','color','nrm']){const attr=attrs[name],values=new attr.array.constructor(indices.length*3);
+        indices.forEach((index,i)=>values.set(attr.array.subarray(index*3,index*3+3),i*3));
+        g.setAttribute(name,new THREE.BufferAttribute(values,3,attr.normalized));}
+      routeCloud.add(new THREE.Points(g,mat));routePoints+=indices.length;
+    }
+    if(!routePoints)throw new Error('No cloud coverage near route');
+    const objects=scene.children.map(obj=>[obj,obj.visible]);
+    objects.forEach(([obj])=>{obj.visible=false;});scene.add(routeCloud);
+    flying=true;ctl.enabled=false;uni.uMin.value=-1e6;uni.uMax.value=1e6;
+    const lengths=[0];for(let i=1;i<ids.length;i++){
+      const a=S[ids[i-1]],b=S[ids[i]];lengths.push(lengths[i-1]+Math.hypot(b.x-a.x,b.y-a.y,b.z-a.z));}
+    const total=lengths.at(-1),duration=Math.max(T,Math.min(20000,total/2*1000));
+    const yaw=pose.yaw*Math.PI/180,pitch=pose.pitch*Math.PI/180;
+    const direction=new THREE.Vector3(Math.cos(pitch)*Math.cos(yaw),-Math.cos(pitch)*Math.sin(yaw),Math.sin(pitch));
+    host.classList.add('route-flight');resize();
+    cam.fov=2*Math.atan(Math.tan(pose.hfov*Math.PI/360)/cam.aspect)*180/Math.PI;
+    cam.near=0.03;resize();
+    // Some exports store scan anchors at floor level, rather than optical camera height.
+    const eyeZ=s=>Number.isFinite(s.floor)&&s.z-s.floor<0.75?s.floor+1.6:s.z;
+    const target=new THREE.Vector3();
+    const draw=distance=>{let k=0;while(k<ids.length-2&&distance>=lengths[k+1])k++;
+      const u=Math.min(1,(distance-lengths[k])/(lengths[k+1]-lengths[k]||1));
+      const a=S[ids[k]],b=S[ids[k+1]];
+      cam.position.set(a.x+(b.x-a.x)*u,a.y+(b.y-a.y)*u,eyeZ(a)+(eyeZ(b)-eyeZ(a))*u);
+      cam.lookAt(target.copy(cam.position).add(direction));renderer.render(scene,cam);};
+    let released=false;
+    const release=()=>{if(released)return;released=true;host.classList.remove('route-flight');
+      scene.remove(routeCloud);routeCloud.children.forEach(obj=>obj.geometry.dispose());
+      objects.forEach(([obj,on])=>{obj.visible=on;});cam.position.copy(saved.pos);cam.quaternion.copy(saved.q);
+      ctl.target.copy(saved.target);cam.fov=saved.fov;cam.near=saved.near;
+      uni.uMin.value=saved.min;uni.uMax.value=saved.max;ctl.enabled=saved.enabled;flying=saved.flying;resize();};
+    try{draw(0);stat.renderer='three-point-cloud';stat.path=ids.slice();stat.cloudPoints=routePoints;stat.availableCloudPoints=stats.points;
+      stat.travelYaw=pose.yaw;stat.travelPitch=pose.pitch;
+      await new Promise((resolve,reject)=>{const start=performance.now();let frames=0;
+        const tick=()=>{try{if(ctxLost)throw new Error('Cloud context lost');
+          const t=Math.min(1,(performance.now()-start)/duration);draw(total*easeInOut(t));frames++;
+          if(t<1)requestAnimationFrame(tick);else{stat.frames=frames;stat.flightMs=duration;resolve();}
+        }catch(error){reject(error);}};requestAnimationFrame(tick);});
+      return release; // Keep the final cloud frame until the destination panorama is ready.
+    }catch(error){release();throw error;}
+  }
+  function layoutMarks(){S.forEach((s,i)=>{if(!allFloors&&Math.abs(s.floor-floorZ)>=0.75){m4.makeScale(0,0,0);marks.setMatrixAt(i,m4);hits.setMatrixAt(i,m4);return;}
+    m4.makeTranslation(s.x,s.y,s.floor+0.03);marks.setMatrixAt(i,m4);m4.makeTranslation(s.x,s.y,s.floor+0.04);hits.setMatrixAt(i,m4);});
+    marks.instanceMatrix.needsUpdate=true;hits.instanceMatrix.needsUpdate=true;}
+  const picker=document.createElement('label');picker.className='dhfloor-picker';picker.textContent='Dollhouse floor ';
+  const floorSelect=document.createElement('select');floorSelect.setAttribute('aria-label','Dollhouse floor');
+  floorSelect.add(new Option('All levels','all'));
+  floorLevels.forEach((z,i)=>floorSelect.add(new Option(`Level ${i+1}`,String(i))));
+  picker.appendChild(floorSelect);host.appendChild(picker);
+  function setFloor(z,recenter=true){allFloors=z==null;floorZ=allFloors?floorLevels[0]:z;
+    uni.uFloor.value=floorZ;uni.uMin.value=allFloors?-1e5:floorZ-0.3;
+    uni.uMax.value=allFloors?1e5:upperFor(floorZ);
+    uni.uCut.value=allFloors?1e5:upperFor(floorZ);
+    fplane.constant=-floorZ;floorSelect.value=allFloors?'all':String(floorLevels.indexOf(floorZ));layoutMarks();curMark.visible=current>=0&&(allFloors||Math.abs(S[current].floor-floorZ)<0.75);
+    if(recenter)home();lastKey='';}
+  floorSelect.addEventListener('change',()=>setFloor(floorSelect.value==='all'?null:floorLevels[+floorSelect.value]));
+  setFloor(null,false);
+  function setMarkerSize(o={}){if(o.radius!=null)marker.radius=+o.radius;if(o.inner!=null)marker.inner=+o.inner;else if(o.radius!=null)marker.inner=marker.radius*(0.20/0.36);
+    if(o.hitRadius!=null)marker.hitRadius=+o.hitRadius;else if(o.radius!=null)marker.hitRadius=Math.max(marker.radius*1.5,marker.hitRadius);
+    marks.geometry.dispose();marks.geometry=makeRingG();hits.geometry.dispose();hits.geometry=makeHitG();layoutMarks();return getMarkerSize();}
+  function getMarkerSize(){return{inner:marker.inner,radius:marker.radius,hitRadius:marker.hitRadius};}
+  function setHitOptions(o={}){if(o.screenRadius!=null)hitOpts.screenRadius=+o.screenRadius;if(o.touchScreenRadius!=null)hitOpts.touchScreenRadius=+o.touchScreenRadius;
+    if(o.clickToWalkthrough!=null)hitOpts.clickToWalkthrough=!!o.clickToWalkthrough;return getHitOptions();}
+  function getHitOptions(){return{screenRadius:hitOpts.screenRadius,touchScreenRadius:hitOpts.touchScreenRadius,clickToWalkthrough:!!hitOpts.clickToWalkthrough};}
+  window.__dh={cam,ctl,marks,hits,S,home,stats,pick,pickAt,flyToSweep,viewRotation,setMarkerSize,getMarkerSize,setHitOptions,getHitOptions,renderer};
+  return{
+    show(){visible=true;resize();lastKey='';frame();},hide(){visible=false;},
+    setCurrent(id){if(current>=0)marks.setColorAt(current,new THREE.Color(0xffffff));current=id;if(id>=0){marks.setColorAt(id,new THREE.Color(0xe53935));const s=S[id];curMark.position.set(s.x,s.y,s.floor+0.6);
+      const nearest=floorLevels.reduce((best,z)=>Math.abs(z-s.floor)<Math.abs(best-s.floor)?z:best,floorLevels[0]);
+      if(!allFloors&&nearest!==floorZ)setFloor(nearest);}curMark.visible=id>=0&&(allFloors||Math.abs(S[id].floor-floorZ)<0.75);marks.instanceColor.needsUpdate=true;},
+    setTags(tags){
+      for(let i=labels.length-1;i>=0;i--)if(labels[i].category){labels[i].el.remove();labels.splice(i,1);}
+      for(const t of tags.filter(t=>String(t.id).startsWith('category:'))){
+        const a=t.anchorPosition,el=document.createElement('button');el.className='dhl';el.type='button';el.textContent=t.label;
+        el.style.cssText='pointer-events:auto;border:1px solid #ffffff66;border-radius:18px;background:#18222deb;color:white;padding:8px 12px;font:600 12px system-ui;cursor:pointer;';
+        el.onclick=e=>{e.stopPropagation();onTag(t.id);};lh.appendChild(el);
+        labels.unshift({el,r:{scanned:true},category:true,p:new THREE.Vector3(a.x,a.y,a.z),w:0,h:0});
+      }
+      lastKey='';for(const m of tagGroup.children){m.geometry.dispose();m.material.dispose();}tagGroup.clear();for(const t of tags){const a=t.anchorPosition;const m=new THREE.Mesh(new THREE.SphereGeometry(0.18,16,12),new THREE.MeshBasicMaterial({color:t.color||'#1e88e5'}));
+      m.position.set(a.x,a.y,a.z);m.userData.id=t.id;tagGroup.add(m);}},
+    setLabelsVisible(v){labelsOn=!!v;lastKey='';},
+    setTrims(list,showBoxes){const L=(list||[]).filter(t=>t.enabled!==false).slice(0,32);uni.uTrimN.value=L.length;
+      L.forEach((t,i)=>{uni.uTMin.value[i].set(t.min.x,t.min.y,t.min.z);uni.uTMax.value[i].set(t.max.x,t.max.y,t.max.z);});
+      trimGroup.clear();if(showBoxes)for(const t of L){const m=new THREE.Mesh(new THREE.BoxGeometry(1,1,1),new THREE.MeshBasicMaterial({color:0xffb300,transparent:true,opacity:0.12,depthWrite:false}));
+        showBox(m,t);trimGroup.add(m);const e=new THREE.LineSegments(new THREE.EdgesGeometry(new THREE.BoxGeometry(1,1,1)),new THREE.LineBasicMaterial({color:0xffb300}));showBox(e,t);trimGroup.add(e);}},
+    setTrimMode(on){trimMode=!!on;renderer.domElement.style.cursor=on?'crosshair':'grab';},
+    flyRoute,home,camera:cam,controls:ctl,renderer,pick,pickAt,flyToSweep,viewRotation,setMarkerSize,getMarkerSize,setHitOptions,getHitOptions};
+}
