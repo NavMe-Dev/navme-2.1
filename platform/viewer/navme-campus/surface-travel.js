@@ -50,19 +50,21 @@ export async function createSurfaceTravel({host,assetUrl,S,mobile,onPose,loadDep
         vec3 n=cross(dFdx(vWorld),dFdy(vWorld));
         n/=max(length(n),.000001);
         if(dot(n,cameraPosition-vWorld)<0.) n=-n;
-        float va=smoothstep(-.02,.15,dot(n,-normalize(rayA)))*navVisible(uDepthA,rayA);
-        float vb=smoothstep(-.02,.15,dot(n,-normalize(rayB)))*navVisible(uDepthB,rayB);
+        float va=mix(.8,1.,smoothstep(-.02,.15,dot(n,-normalize(rayA))))*navVisible(uDepthA,rayA);
+        float vb=mix(.8,1.,smoothstep(-.02,.15,dot(n,-normalize(rayB))))*navVisible(uDepthB,rayB);
         float t=smoothstep(.18,.82,uBlend);
         float wa=(1.-t)*va,wb=t*vb;
         float blend=(wb+.001*t)/(wa+wb+.001);
         // When crossing an open doorway the scan mesh can contain a thin face
         // almost touching the lens. Limit reprojection there to avoid stretched pixels.
         vec3 sight=vWorld-cameraPosition;
-        float proximity=smoothstep(.35,1.,length(sight));
-        sight=normalize(sight);
-        vec3 dirA=normalize(rayA),dirB=normalize(rayB);
-        dirA=mix(sight,dirA,proximity*smoothstep(.65,.95,dot(sight,dirA)));
-        dirB=mix(sight,dirB,proximity*smoothstep(.65,.95,dot(sight,dirB)));
+        float range=length(sight);
+        sight/=max(range,.00001);
+        vec3 offsetA=cameraPosition-uEyeA,offsetB=cameraPosition-uEyeB;
+        // Bound angular displacement when a photo has no observation behind a
+        // nearby object. Distant, well-covered surfaces keep their true parallax.
+        vec3 dirA=sight*max(range,3.*length(offsetA))+offsetA;
+        vec3 dirB=sight*max(range,3.*length(offsetB))+offsetB;
         gl_FragColor=vec4(mix(navCube(uNavA,uYawA,dirA),navCube(uNavB,uYawB,dirB),blend),1.);
         #include <colorspace_fragment>
       }`
