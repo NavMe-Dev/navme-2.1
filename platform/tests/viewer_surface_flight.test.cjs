@@ -31,8 +31,8 @@ test('mesh flight crosses intermediate scans without loading their panoramas or 
   assert.deepEqual(loaded,[0,3]);assert.deepEqual(pairs,[[0,3]]);assert.equal(startCount,1);
   assert(positions.some(x=>x>1&&x<2));assert.equal(positions.at(-1),3);
   for(let i=1;i<blends.length;i++)assert(blends[i]>=blends[i-1]);
-  // The clock advances in 50 ms frames. The first render precedes the 900 ms flight.
-  assert(blends.slice(0,16).every(v=>v===0));assert(blends[16]>0 && blends[16]<1);
+  assert.equal(stats.targetFlightMs,900);
+  assert(Math.abs(blends[9]-.5)<1e-9);
   assert.equal(blends.at(-1),1);release();assert.equal(ctx.el.style.display,'none');
 });
 

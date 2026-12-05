@@ -52,7 +52,7 @@ export async function createSurfaceTravel({host,assetUrl,S,mobile,onPose,loadDep
         if(dot(n,cameraPosition-vWorld)<0.) n=-n;
         float va=mix(.8,1.,smoothstep(-.02,.15,dot(n,-normalize(rayA))))*navVisible(uDepthA,rayA);
         float vb=mix(.8,1.,smoothstep(-.02,.15,dot(n,-normalize(rayB))))*navVisible(uDepthB,rayB);
-        float t=smoothstep(0.,1.,uBlend);
+        float t=smoothstep(.18,.82,uBlend);
         float wa=(1.-t)*va,wb=t*vb;
         float blend=(wb+.001*t)/(wa+wb+.001);
         // When crossing an open doorway the scan mesh can contain a thin face
@@ -74,7 +74,7 @@ export async function createSurfaceTravel({host,assetUrl,S,mobile,onPose,loadDep
     vertexShader:'varying vec2 vScreen;void main(){vScreen=position.xy;gl_Position=vec4(position.xy,1.,1.);}',
     fragmentShader:`varying vec2 vScreen;uniform vec3 uForward,uRight,uUp;uniform vec2 uTan;${panoGLSL}
       void main(){vec3 ray=normalize(uForward+uRight*vScreen.x*uTan.x+uUp*vScreen.y*uTan.y);
-        gl_FragColor=vec4(mix(navCube(uNavA,uYawA,ray),navCube(uNavB,uYawB,ray),smoothstep(0.,1.,uBlend)),1.);
+        gl_FragColor=vec4(mix(navCube(uNavA,uYawA,ray),navCube(uNavB,uYawB,ray),smoothstep(.05,.95,uBlend)),1.);
         #include <colorspace_fragment>
       }`}));background.frustumCulled=false;background.renderOrder=-1000;scene.add(background);
   async function warmPanorama(id,stats){if(panoramaBlobs.has(id))return panoramaBlobs.get(id);
@@ -170,7 +170,7 @@ export async function createSurfaceTravel({host,assetUrl,S,mobile,onPose,loadDep
     const legs=[];
     let duration=0;
     for(let i=1;i<stops.length;i++){
-      const moveMs=Math.max(900,Math.min(8000,Math.round((stops[i]-stops[i-1])*115)));
+      const moveMs=stops[i]-stops[i-1]<=8?900:2000;
       legs.push({start:duration,moveMs,from:stops[i-1],to:stops[i]});
       duration+=moveMs+(i<stops.length-1?300:0);
     }
@@ -193,7 +193,7 @@ export async function createSurfaceTravel({host,assetUrl,S,mobile,onPose,loadDep
     resize(pose.hfov);
     const flightPose={...pose};stats.headingMode='next-scan';stats.segmentHeadings=[];
     let activeSegment=-1;
-    const draw=(point,timeProgress)=>{
+    const draw=point=>{
       if(point.segment!==activeSegment)activeSegment=point.segment;
       resize(pose.hfov);
       const ramp=Math.min(1,Math.max(0,Math.min(point.progress,1-point.progress)*total/.75));
@@ -211,8 +211,7 @@ export async function createSurfaceTravel({host,assetUrl,S,mobile,onPose,loadDep
       camera.lookAt(target.copy(camera.position).add(direction));
       bgUniforms.uForward.value.copy(direction);bgUniforms.uRight.value.set(-Math.sin(yaw),-Math.cos(yaw),0);bgUniforms.uUp.value.crossVectors(bgUniforms.uRight.value,direction).normalize();
       bgUniforms.uTan.value.set(Math.tan(pose.hfov*Math.PI/360),Math.tan(pose.hfov*Math.PI/360)/camera.aspect);
-      // Wall-clock progress keeps the reveal in the final 12% even as the camera eases.
-      panoUniforms.uBlend.value=Math.max(0,Math.min(1,(timeProgress-.88)/.12));
+      panoUniforms.uBlend.value=point.progress||0;
       renderer.render(scene,camera);
       if(stats.segmentHeadings.at(-1)?.vertex!==nextIndex)stats.segmentHeadings.push({vertex:nextIndex,yaw:flightPose.yaw,pitch:flightPose.pitch});
       if(onPose)onPose({...point,z:cameraZ},flightPose);
@@ -221,7 +220,7 @@ export async function createSurfaceTravel({host,assetUrl,S,mobile,onPose,loadDep
     if(renderer.compileAsync)await renderer.compileAsync(scene,camera);
     for(const record of cache.values())for(const mesh of record.group.children)mesh.frustumCulled=false;
     for(const p of panoramas.values()){renderer.initTexture(p.atlas);renderer.initTexture(p.depth);}
-    draw(at(0),0);
+    draw(at(0));
     for(const record of cache.values())for(const mesh of record.group.children)mesh.frustumCulled=true;
     stats.prepareMs=Math.round(performance.now()-begin);
     el.style.display='block';
@@ -234,7 +233,7 @@ export async function createSurfaceTravel({host,assetUrl,S,mobile,onPose,loadDep
         const u=Math.min(1,Math.max(0,(elapsed-leg.start)/leg.moveMs));
         const point=at(leg.from+(leg.to-leg.from)*u*u*(3-2*u));
 
-        draw(point,t);frames++;if(t<1)requestAnimationFrame(tick);else{stats.frames=frames;stats.flightMs=Math.round(elapsed);resolve();}
+        draw(point);frames++;if(t<1)requestAnimationFrame(tick);else{stats.frames=frames;stats.flightMs=Math.round(elapsed);resolve();}
       }catch(error){reject(error);}};requestAnimationFrame(tick);});
       return ()=>{el.style.display='none';panoramaBlobs.clear();if(onPose)onPose(null);};
     }catch(error){el.style.display='none';if(onPose)onPose(null);throw error;}
