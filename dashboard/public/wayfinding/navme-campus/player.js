@@ -237,7 +237,7 @@ let goChain=Promise.resolve();
 let goPending=0;
 function goTo(id,opts={}){goPending++;const p=goChain.then(()=>goTo1(id,opts)).finally(()=>{goPending--;});goChain=p.catch(()=>{});return p;}
 /* Panorama-only scan changes: retain the old image while the next loads,
-   then reveal the destination in small pieces without moving through geometry. */
+   then glide toward the target and blend into the loaded destination. One panorama renderer, no travel mesh. */
 const reduceMotion=window.matchMedia?matchMedia('(prefers-reduced-motion: reduce)'):{matches:false};
 let xf=null,xfx=null,xfToken=0;
 function xfCanvas(){if(!xf){xf=document.createElement('canvas');xf.id='xfade';
@@ -315,13 +315,39 @@ function prefetchView(id,yaw,pitch,hfov){const {urls}=viewTiles(id,yaw,pitch,hfo
   return n;}
 window.__navmeViewTiles=viewTiles;
 let transitioning=false;window.__xfStats=[];
+// A continuous directional glide, using compositor transforms on two images.
+// The incoming panorama is already rendered before this starts; never expose blank tiles.
+async function flyPanoramaTransition(outgoing,incoming,target,duration,token,fly){
+  const W=outgoing.clientWidth||innerWidth,H=outgoing.clientHeight||innerHeight;
+  const ox=target?Math.max(.15,Math.min(.85,target[0]/W)):.5;
+  const oy=target?Math.max(.15,Math.min(.85,target[1]/H)):.5;
+  outgoing.style.background='transparent';outgoing.style.transition='none';
+  outgoing.style.transformOrigin=`${ox*100}% ${oy*100}%`;
+  const oldTransform=incoming?.style.transform||'',oldOrigin=incoming?.style.transformOrigin||'';
+  try{
+    if(duration>0)await new Promise(resolve=>{
+      const start=performance.now();
+      const frame=now=>{
+        if(token!==xfToken){resolve();return;}
+        const t=Math.min(1,Math.max(0,(now-start)/duration)),e=t*t*(3-2*t);
+        outgoing.style.transform=fly?`scale(${1+.18*e})`:'none';
+        outgoing.style.opacity=String(1-Math.max(0,Math.min(1,(e-.15)/.85)));
+        if(incoming&&fly){incoming.style.transformOrigin=`${ox*100}% ${oy*100}%`;incoming.style.transform=`scale(${1+.055*(1-e)})`;}
+        if(t===1)resolve();else requestAnimationFrame(frame);
+      };requestAnimationFrame(frame);
+    });
+  }finally{
+    outgoing.style.opacity='0';outgoing.style.transform='none';
+    if(incoming){incoming.style.transform=oldTransform;incoming.style.transformOrigin=oldOrigin;}
+  }
+}
 async function goTo1(id,opts={}){
   id=+id;if(!(id>=0&&id<S.length))throw new Error('unknown sweep '+id);
-  let kind=String(opts.transition||'fade').replace(/^transition\./,'');
-  kind=kind==='instant'||reduceMotion.matches?'instant':'fade';
+  let kind=String(opts.transition||'fly').replace(/^transition\./,'');
+  kind=kind==='instant'||reduceMotion.matches?'instant':kind==='fade'?'fade':'fly';
   const fromOther=mode!==MODES.INSIDE;
   if(reduceMotion.matches&&kind==='fly')kind='fade';
-  const T=kind==='instant'?0:220;
+  const T=kind==='instant'?0:Math.max(350,Math.min(800,Number(opts.transitionTime)||550));
   const rot=opts.worldRotation ? {...opts.worldRotation,y:panoYaw(opts.worldRotation.y,id)} : (opts.rotation||{});
   if(id===cur){if(rot.x!=null||rot.y!=null)await new Promise(resolve=>{let done=false;const finish=()=>{if(!done){done=true;resolve();}};viewer.lookAt(rot.x!=null?rot.x:viewer.getPitch(),rot.y!=null?rot.y:viewer.getYaw(),opts.zoom||undefined,kind==='instant'?false:600,finish);setTimeout(finish,750);});
     if(fromOther){if(opts.dhSnap){setMode(MODES.INSIDE,{transition:'instant'});const c=xfCanvas();c.style.transition='opacity 400ms ease-out';c.style.opacity='0';await sleep(430);}
@@ -333,6 +359,7 @@ async function goTo1(id,opts={}){
   const h0=viewer.getHfov(),yaw0=viewer.getYaw(),p0=viewer.getPitch();
   const arrivalPitch=rot.x!=null?rot.x:p0,arrivalYaw=rot.y!=null?rot.y:panoYaw(worldYaw(yaw0,prev),id);
   const holdAngle=kind==='fly'&&!fromOther;
+  const targetScreen=!fromOther?project([S[id].x,S[id].y,S[id].z]):null;
   const pitch=holdAngle?p0:arrivalPitch,yaw=holdAngle?panoYaw(worldYaw(yaw0,prev),id):arrivalYaw,hf=opts.zoom||h0;
   st.holdAngle=holdAngle;st.travelWorldYaw=worldYaw(yaw0,prev);st.travelPitch=p0;
   st.prefetched=prefetchView(id,yaw,pitch,hf); // 1. parallel fetch of the target view
@@ -351,21 +378,8 @@ async function goTo1(id,opts={}){
   const drawn=await waitDrawn(0,10000);st.drawn=drawn.how;
   await raf2();
   if(snap&&token===xfToken){
-    // Clear small pieces of the old image to reveal the new panorama underneath.
-    // No geometry, camera flight, zoom, or intermediate scans.
-    c.style.background='transparent';c.style.transition='none';c.style.transform='none';
-    if(T>0)await new Promise(resolve=>{
-      const cols=12,rows=8,total=cols*rows,start=performance.now();let cleared=0;
-      const frame=now=>{
-        if(token!==xfToken){resolve();return;}
-        const count=Math.min(total,Math.floor((now-start)/T*total));
-        while(cleared<count){const tile=(cleared++*37)%total;
-          const x=tile%cols,y=Math.floor(tile/cols);
-          xfx.clearRect(Math.floor(x*c.width/cols),Math.floor(y*c.height/rows),Math.ceil(c.width/cols)+1,Math.ceil(c.height/rows)+1);}
-        if(count===total)resolve();else requestAnimationFrame(frame);
-      };requestAnimationFrame(frame);
-    });
-    c.style.opacity='0';st.mode='panorama-reveal';
+    await flyPanoramaTransition(c,viewer.getRenderer()?.getCanvas(),targetScreen,T,token,kind==='fly'&&!fromOther);
+    st.mode=kind==='fly'?'panorama-fly':'panorama-fade';
   }
   if(token===xfToken&&holdAngle&&(rot.x!=null||rot.y!=null)){
     await API.Camera.rotateTo(arrivalYaw,arrivalPitch,{speed:650});st.arrivalTurn=true;
@@ -392,7 +406,7 @@ function moveDirectional(sign){const B=basis();const F=[B.F[0],B.F[1],0];const c
   if(best!=null)goTo(best);}
 
 /* ---------- prefetch (v2 behaviour: base tile levels of neighbours, max 4 in flight, LRU 14) ---------- */
-const pcache=new Map(),pq=[];let inflight=0;const PREFETCH_LEVELS=(IS_MOBILE||LOW_MEM)?[1]:[1,2],CACHE_CAP=(IS_MOBILE||LOW_MEM)?8:14,FACES='frbldu';
+const pcache=new Map(),pq=[];let inflight=0;const PREFETCH_LEVELS=Array.from({length:Math.min(TILE.maxLevel,(IS_MOBILE||LOW_MEM)?1:2)},(_,i)=>i+1),CACHE_CAP=(IS_MOBILE||LOW_MEM)?8:14,FACES='frbldu';
 function pump(){while(inflight<4&&pq.length){const job=pq.shift();if(job.dead)continue;inflight++;
   const done=()=>{inflight--;setTimeout(pump,25)};
   if(job.depth!=null){loadDepth(job.depth,false).then(done,done);}else{const im=job.img;im.onload=im.onerror=done;im.src=job.u;}}}
