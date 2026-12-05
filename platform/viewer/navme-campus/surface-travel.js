@@ -85,7 +85,8 @@ export async function createSurfaceTravel({host,assetUrl,S,mobile,onPose,loadDep
   let lost=false;el.addEventListener('webglcontextlost',e=>{e.preventDefault();lost=true;});
   el.addEventListener('webglcontextrestored',()=>{lost=false;});
   const distance=(t,p)=>Math.hypot(Math.max(t.min[0]-p.x,0,p.x-t.max[0]),Math.max(t.min[1]-p.y,0,p.y-t.max[1]),Math.max(t.min[2]-p.z,0,p.z-t.max[2]));
-  const gpu=t=>t.batches.reduce((n,b)=>n+b.gpuBytes,0);
+  let textureSize=mobile?384:768;
+  const gpu=t=>t.batches.reduce((n,b)=>n+(b.vertices*20)+textureSize*textureSize*4,0);
   function select(p){return sections.filter(t=>distance(t,p)<12);}
   function dispose(record){scene.remove(record.group);for(const mesh of record.group.children){mesh.geometry.dispose();mesh.material.map.dispose();mesh.material.dispose();}}
   async function fetchBatch(batch,stats){
@@ -98,8 +99,13 @@ export async function createSurfaceTravel({host,assetUrl,S,mobile,onPose,loadDep
     for(let i=0;i<points.length;i++){const a=points[i],b=points[Math.min(i+1,points.length-1)],steps=Math.max(1,Math.ceil(Math.hypot(b.x-a.x,b.y-a.y,b.z-a.z)/1));
       for(let j=0;j<=steps;j++){const u=j/steps;for(const tile of select({x:a.x+(b.x-a.x)*u,y:a.y+(b.y-a.y)*u,z:a.z+(b.z-a.z)*u}))candidates.set(tile.id,tile);}}
     const queue=[...candidates.values()];
+    const budget=(mobile?48:160)*1024*1024,previousSize=textureSize;
+    const sizes=mobile?[384,256,128]:[768,512,256,128];
+    for(const size of sizes){textureSize=size;if(queue.reduce((n,t)=>n+gpu(t),0)<=budget)break;}
+    if(textureSize!==previousSize){for(const record of cache.values())dispose(record);cache.clear();}
     const routeGpuBytes=queue.reduce((n,t)=>n+gpu(t),0);
-    if(routeGpuBytes>(mobile?48:160)*1024*1024)throw new Error("Route mesh exceeds this device's memory budget");
+    stats.meshTextureSize=textureSize;
+    if(routeGpuBytes>budget)throw new Error("Route mesh geometry exceeds this device's memory budget");
     if(!queue.length)throw new Error("No textured mesh coverage along this route");
     stats.prefetchBytes=queue.reduce((n,t)=>n+t.batches[0].bytes,0);
     // Decode and upload in bounded batches, retaining every route section until arrival.
@@ -119,6 +125,11 @@ export async function createSurfaceTravel({host,assetUrl,S,mobile,onPose,loadDep
       try{[buffer,texture]=await Promise.all([
         new Response(new Blob([data.geometry]).stream().pipeThrough(new DecompressionStream('gzip'))).arrayBuffer(),
         new THREE.TextureLoader().loadAsync(url)]);}finally{URL.revokeObjectURL(url);}
+      // Downsample before the first GPU upload. Panorama endpoints stay unchanged.
+      const image=texture.image,w=image.naturalWidth||image.width,h=image.naturalHeight||image.height;
+      if(Math.max(w,h)>textureSize){const scale=textureSize/Math.max(w,h),canvas=document.createElement('canvas');
+        canvas.width=Math.max(1,Math.round(w*scale));canvas.height=Math.max(1,Math.round(h*scale));
+        canvas.getContext('2d').drawImage(image,0,0,canvas.width,canvas.height);texture.image=canvas;texture.needsUpdate=true;}
       texture.colorSpace=THREE.SRGBColorSpace;texture.generateMipmaps=false;texture.minFilter=THREE.LinearFilter;texture.anisotropy=1;
       const interleaved=new THREE.InterleavedBuffer(new Float32Array(buffer),5),g=new THREE.BufferGeometry();
       g.setAttribute('position',new THREE.InterleavedBufferAttribute(interleaved,3,0));g.setAttribute('uv',new THREE.InterleavedBufferAttribute(interleaved,2,3));

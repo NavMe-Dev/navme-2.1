@@ -1,6 +1,13 @@
 const {test}=require('node:test'),assert=require('node:assert/strict');
 const fs=require('fs'),path=require('path'),vm=require('vm');
 const source=fs.readFileSync(path.join(__dirname,'../viewer/navme-campus/surface-travel.js'),'utf8');
+const player=fs.readFileSync(path.join(__dirname,'../viewer/navme-campus/player.js'),'utf8');
+test('scan clicks use a visible hop or connected path, never an unconnected straight-line shortcut',()=>{
+  const ctx={S:[0,1,2,3].map(id=>({id})),NB:{0:[1],1:[0,2],2:[1],3:[]},visibleFromCur:()=>false};
+  vm.createContext(ctx);vm.runInContext(player.slice(player.indexOf('function scanFlightPath'),player.indexOf('async function goTo1')),ctx);
+  assert.deepEqual(Array.from(ctx.scanFlightPath(0,2)),[0,1,2]);assert.equal(ctx.scanFlightPath(0,3),null);
+  ctx.visibleFromCur=()=>true;assert.deepEqual(Array.from(ctx.scanFlightPath(0,2)),[0,2]);
+});
 class Vector{
   constructor(x=0,y=0,z=0){this.set(x,y,z)}set(x,y,z){Object.assign(this,{x,y,z});return this}
   copy(v){return this.set(v.x,v.y,v.z)}add(v){return this.set(this.x+v.x,this.y+v.y,this.z+v.z)}

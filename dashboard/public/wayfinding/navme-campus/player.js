@@ -341,6 +341,15 @@ async function flyPanoramaTransition(outgoing,incoming,target,duration,token,fly
     if(incoming){incoming.style.transform=oldTransform;incoming.style.transformOrigin=oldOrigin;}
   }
 }
+function scanFlightPath(from,to){
+  if(visibleFromCur(S[to]))return [from,to];
+  const queue=[from],parents=new Map([[from,null]]);
+  for(let i=0;i<queue.length;i++){
+    const id=queue[i];if(id===to){const path=[];for(let n=to;n!=null;n=parents.get(n))path.push(n);return path.reverse();}
+    for(const next of NB[id]||[])if(!parents.has(next)){parents.set(next,id);queue.push(next);}
+  }
+  return null;
+}
 async function goTo1(id,opts={}){
   id=+id;if(!(id>=0&&id<S.length))throw new Error('unknown sweep '+id);
   let kind=String(opts.transition||'fly').replace(/^transition\./,'');
@@ -371,7 +380,7 @@ async function goTo1(id,opts={}){
     const faces=await facesP;st.preview=drawPreview(c,faces,yaw,pitch,hf);
     setMode(MODES.INSIDE,{transition:'instant'});if(kind==='fly')kind='fade';st.kind=kind;}}
   let done=false;
-  if(kind==='fly'&&!fromOther&&cur>=0&&T>0&&Array.isArray(opts.path)&&opts.path.length>1){
+  if(kind==='fly'&&!fromOther&&cur>=0&&T>0){
     let path;
     if(Array.isArray(opts.path)&&opts.path.length){
       // The navigation service already supplied this route; the sparse scan graph
@@ -379,7 +388,7 @@ async function goTo1(id,opts={}){
       const requested=[cur,...opts.path.map(Number),id].filter((n,i,a)=>i===0||n!==a[i-1]);
       if(requested.every(n=>Number.isInteger(n)&&S[n])){path=requested;st.pathSource='navigation';}
       else{path=null;st.pathError='Invalid scan in navigation route';}
-    }
+    }else{path=scanFlightPath(cur,id);st.pathSource='scan-selection';}
     if(path&&path.length>1){let releaseSurface;try{
       const surface=await ensureSurfaceTravel();
       const a=S[path[0]],b=S[path[1]],flightYaw=Math.atan2(-(b.y-a.y),b.x-a.x)*180/Math.PI;
