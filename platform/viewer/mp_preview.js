@@ -33,6 +33,7 @@ function wfDbg(level, source, message, meta) {
   let fromName = null;  // origin POI name, for the shared arrival card's route feedback
   let modelId = DEFAULT_MODEL;
   let applicationKey = "";
+  let navmeTourUrl = "";
   let accessToken = "";  // X-WF-Access / ?access= for twin=pin
   let connectError = "";
   let sdkScriptPromise = null;
@@ -370,6 +371,107 @@ function wfDbg(level, source, message, meta) {
     return trimmed;
   }
 
+  function navmeTourUrlForBuilding(value, buildingSlug) {
+    try {
+      const url = new URL(String(value || ""));
+      const match = url.pathname.match(/^\/maps\/([a-z0-9]+(?:-[a-z0-9]+)*)\/?$/i);
+      if (url.origin !== "https://navme-maps.onrender.com" || !match || match[1] !== buildingSlug) return "";
+      return url.origin + "/maps/" + match[1] + "/";
+    } catch (_) { return ""; }
+  }
+
+  async function resolveNavmeTourUrl(buildingSlug) {
+    const sb = window.WF_SUPABASE;
+    if (!sb || !sb.url || !sb.anonKey || !buildingSlug) return "";
+    const endpoint = sb.url.replace(/\/$/, "") + "/navme_media?select=media_url,metadata,is_active&is_active=eq.true";
+    const response = await fetch(endpoint, { headers: { apikey: sb.anonKey, Authorization: "Bearer " + sb.anonKey }, cache: "no-store" });
+    if (!response.ok) throw new Error("Could not check the NavMe map linked to this building");
+    const rows = await response.json();
+    for (const row of Array.isArray(rows) ? rows : []) {
+      const url = navmeTourUrlForBuilding(row.media_url, buildingSlug);
+      if (url) return url;
+    }
+    return "";
+  }
+
+  let navmeSdkScriptPromise = null;
+  function loadNavmeSdkScript(tourUrl) {
+    if (window.NavmeTour?.connect) return Promise.resolve();
+    if (navmeSdkScriptPromise) return navmeSdkScriptPromise;
+    navmeSdkScriptPromise = new Promise((resolve, reject) => {
+      const script = document.createElement("script");
+      script.src = new URL("navme-tour-sdk.js?v=20261204surface8", tourUrl).toString();
+      script.onload = resolve;
+      script.onerror = () => { navmeSdkScriptPromise = null; reject(new Error("NavMe Maps SDK unavailable")); };
+      document.head.appendChild(script);
+    });
+    return navmeSdkScriptPromise;
+  }
+
+  function adaptNavmeTourSdk(raw) {
+    const toMp = p => p && ({ x:Number(p.x), y:Number(p.z), z:-Number(p.y) });
+    const toTour = p => p && ({ x:Number(p.x), y:-Number(p.z), z:Number(p.y) });
+    const observe = (source, map) => ({
+      subscribe(cb) { return source.subscribe(value => cb(map(value))); },
+      getLatest() { return map(source.get()); },
+      getSnapshot() { return map(source.get()); },
+      waitUntil(predicate) { return source.waitUntil(value => predicate(map(value))).then(map); }
+    });
+    const sweep = row => ({ ...row, id:String(row.id), sid:String(row.id), position:toMp(row.position),
+      neighbors:(row.neighbors || []).map(String) });
+    const pose = value => value && ({ ...value, sweep:String(value.sweep), position:toMp(value.position),
+      rotation:value.worldRotation ? {x:value.worldRotation.x,y:-90-value.worldRotation.y} : value.rotation });
+    const phase = { PLAYING:"appphase.playing", STARTING:"appphase.starting", WAITING:"appphase.waiting", ERROR:"appphase.error" };
+    const state = { phase:phase.PLAYING };
+    const appState = { getLatest:() => state, getSnapshot:() => state,
+      subscribe(cb) { queueMicrotask(() => cb(state)); return {cancel(){}}; },
+      waitUntil(predicate) { return predicate(state) ? Promise.resolve(state) : new Promise(() => {}); } };
+    let navmeSweepMapPromise = null;
+    async function navmeSweepId(value) {
+      const text = String(value == null ? "" : value);
+      if (/^s?\d+$/.test(text)) return Number(text.replace(/^s/, ""));
+      if (!navmeSweepMapPromise) navmeSweepMapPromise = raw.Model.getData().then(data => {
+        const map = new Map();
+        for (const sweep of data.sweeps || []) {
+          if (sweep.matterport_id) map.set(String(sweep.matterport_id), Number(sweep.id));
+        }
+        return map;
+      }).catch(() => new Map());
+      const mapped = (await navmeSweepMapPromise).get(text);
+      return mapped == null ? Number(text) : mapped;
+    }
+    return {
+      ...raw, App:{ Phase:phase, state:appState },
+      Model:{ getData:async () => { const data = await raw.Model.getData(); return { ...data, sweeps:(data.sweeps || []).map(sweep) }; } },
+      Sweep:{ ...raw.Sweep, data:null,
+        getData:async () => (await raw.Sweep.getData()).map(sweep),
+        moveTo:async (id,opts={}) => {
+          const mapped = { ...opts, transition:String(opts.transition || "fly").replace(/^transition\./, "") };
+          const targetId = await navmeSweepId(id);
+          if (Array.isArray(opts.path)) mapped.path = await Promise.all(opts.path.map(navmeSweepId));
+          if (opts.rotation && Number.isFinite(opts.rotation.y)) {
+            mapped.worldRotation = { ...opts.rotation, y:-90-opts.rotation.y };
+            delete mapped.rotation;
+          }
+          return raw.Sweep.moveTo(targetId, mapped);
+        },
+        Transition:{FLY:"fly",FADE:"fade",INSTANT:"instant"} },
+      Camera:{ ...raw.Camera,
+        pose:observe(raw.Camera.pose, pose),
+        getPose:async () => pose(await raw.Camera.getPose()),
+        lookAt:(point,opts) => raw.Camera.lookAt(toTour(point),opts),
+        setRotation:(rotation,opts={}) => raw.Camera.rotateToWorld(-90-rotation.y,rotation.x,{speed:opts.speed || 650}),
+        zoomTo:value => raw.Camera.zoomTo(value < 3 ? value * 180 / Math.PI : value),
+        TransitionType:{FLY:"fly",FADEOUT:"fade",INSTANT:"instant"} },
+      Tag:{ ...raw.Tag,
+        add:tags => raw.Tag.add((Array.isArray(tags) ? tags : [tags]).map(tag => ({ ...tag,
+          anchorPosition:toTour(tag.anchorPosition), stemVector:toTour(tag.stemVector) }))),
+        click:{ subscribe(cb) { return raw.on("tag.click", cb); } } },
+      Pointer:{ ...raw.Pointer, intersection:observe(raw.Pointer.intersection, hit => hit && ({ ...hit, position:toMp(hit.position) })) },
+      disconnect:() => raw.disconnect(),
+    };
+  }
+
   async function resolveConfig() {
     // Resolve into local values: an older request must never change the model
     // or key belonging to a newer viewer session while it awaits the network.
@@ -414,6 +516,11 @@ function wfDbg(level, source, message, meta) {
       if (cfg.matterport_model_id) modelId = cfg.matterport_model_id;
       else if (cfg.model_id) modelId = cfg.model_id;
     } catch (_) { /* ignore */ }
+
+    const buildingSlug = String((window.WF?.building?.slug || window.WF?.cfg?.slug || window.WF_CONFIG?.building || "")).trim();
+    const requestedProvider = new URLSearchParams(location.search).get("tourProvider");
+    const linkedTourUrl = requestedProvider === "matterport" ? "" : await resolveNavmeTourUrl(buildingSlug);
+    if (linkedTourUrl) return { modelId, applicationKey:"", tourUrl:linkedTourUrl };
 
     // Fire the prototype config fetch and the platform endpoint fetch together — step 2
     // only *depends* on step 1 for precedence when applying results (step 2's model_id
@@ -878,6 +985,23 @@ function wfDbg(level, source, message, meta) {
     else if (typeof col.forEach === "function") { entries = []; col.forEach(v => entries.push(v)); }
     else entries = Object.values(col);
     return parseSweepEntries(entries);
+  }
+
+  function rtFramedSweep(rtSweeps, anchor, look) {
+    const nearest = rtNearestSweep(rtSweeps, anchor);
+    if (!nearest || !look) return nearest;
+    const distance = p => Math.hypot(p.position.x-look.x, p.position.z-look.z);
+    if (distance(nearest) >= 2.4) return nearest;
+    const linked = new Set(nearest.neighbours || []);
+    let best = nearest, bestScore = Infinity;
+    for (const sw of rtSweeps) {
+      if (!linked.has(sw.sid) || Math.abs(sw.position.y-anchor.y) > 0.8) continue;
+      const d = distance(sw);
+      if (d < 2.4 || d > 5.5) continue;
+      const score = Math.abs(d-3.5) + Math.hypot(sw.position.x-nearest.position.x, sw.position.z-nearest.position.z)*0.05;
+      if (score < bestScore) { best = sw; bestScore = score; }
+    }
+    return best;
   }
 
   function rtDist3(a, b) {
@@ -1791,6 +1915,14 @@ function wfDbg(level, source, message, meta) {
     return rotation;
   }
 
+  function facingRotationNavme(from, to) {
+    const yaw = yawSdk(from, to);
+    if (yaw == null || !Number.isFinite(yaw)) return null;
+    const horizontal = Math.hypot(to.x - from.x, to.z - from.z);
+    const pitch = Math.atan2(to.y - from.y, horizontal) * 180 / Math.PI;
+    return {x:Math.max(-85, Math.min(85, pitch)), y:yaw};
+  }
+
   /** Look-ahead: current sweep → next (or dest). Model Z-up via modelToSdk. */
   function headingToward(i) {
     const a = modelToSdk(sweepNodes[i]);
@@ -2052,6 +2184,22 @@ function wfDbg(level, source, message, meta) {
     const current = () => sdkConnection === entry && viewerEpoch === epoch && canCommit()
       && entry.model === modelId && source === (iframe.getAttribute ? iframe.getAttribute("src") : iframe.src);
     entry.promise = (async () => {
+      if (navmeTourUrl) {
+        try {
+          await loadNavmeSdkScript(navmeTourUrl);
+          if (!current()) return null;
+          const raw = await window.NavmeTour.connect(iframe);
+          if (!current()) { raw.disconnect(); return null; }
+          const connected = adaptNavmeTourSdk(raw);
+          mpSdk = connected;
+          window.__mpSdk = connected;
+          connectError = "";
+          return connected;
+        } catch (error) {
+          if (current()) { connectError = String(error?.message || error); console.warn("[NavMe Maps] connection failed", error); }
+          return null;
+        }
+      }
       if (!key) return null;
       try {
         await loadSdkScript();
@@ -2231,6 +2379,46 @@ function wfDbg(level, source, message, meta) {
   // Inside view instead of requesting the same Dollhouse view again. From Inside,
   // remember the scan and viewing direction so the overview button can bring both back.
   let homeTogglePose = null, homeToggleTask = null;
+  let routeMarkerLayer = null, routeMarkerPoseSub = null, routeMarkerRaf = 0;
+
+  function clearRouteMarkers() {
+    if (routeMarkerRaf) cancelAnimationFrame(routeMarkerRaf);
+    routeMarkerRaf = 0;
+    if (routeMarkerPoseSub) { try { routeMarkerPoseSub(); } catch (_) {} routeMarkerPoseSub = null; }
+    if (routeMarkerLayer) { routeMarkerLayer.remove(); routeMarkerLayer = null; }
+  }
+  function setRouteMarkers(markers) {
+    clearRouteMarkers();
+    const sdk = mpSdk, iframe = $("mpFrame");
+    if (!sdk || !iframe || !Array.isArray(markers) || !markers.length || !sdk.Conversion?.worldToScreen) return;
+    const container = iframe.parentElement; if (!container) return;
+    routeMarkerLayer = document.createElement("div");
+    routeMarkerLayer.className = "mp-route-markers";
+    routeMarkerLayer.setAttribute("aria-label", "Route endpoints");
+    markers.slice(0, 2).forEach((m) => {
+      const el = document.createElement("div");
+      el.className = "mp-route-marker " + (m.kind === "to" ? "to" : "from");
+      el.innerHTML = `<span class="mp-route-marker-pin">${m.kind === "to" ? "📍" : "●"}</span><span>${esc(m.label || (m.kind === "to" ? "To" : "From"))}</span>`;
+      routeMarkerLayer.appendChild(el); m.el = el;
+    });
+    container.appendChild(routeMarkerLayer);
+    const draw = async () => {
+      if (!routeMarkerLayer || !mpSdk || !sdk.Camera?.getPose) return;
+      const pose = await sdk.Camera.getPose().catch(() => null); if (!pose) return;
+      const bounds = container.getBoundingClientRect(), frame = iframe.getBoundingClientRect();
+      const size = { w: iframe.clientWidth, h: iframe.clientHeight };
+      markers.slice(0, 2).forEach((m) => {
+        let p = null; try { p = sdk.Conversion.worldToScreen(modelToSdk(m.position), pose, size); } catch (_) {}
+        const el = m.el;
+        if (!el || !p || !Number.isFinite(p.x) || !Number.isFinite(p.y)) { if (el) el.hidden = true; return; }
+        el.hidden = false; el.style.left = (frame.left - bounds.left + p.x * frame.width / size.w) + "px";
+        el.style.top = (frame.top - bounds.top + p.y * frame.height / size.h) + "px";
+      });
+    };
+    const schedule = () => { if (!routeMarkerRaf) routeMarkerRaf = requestAnimationFrame(() => { routeMarkerRaf = 0; void draw(); }); };
+    routeMarkerPoseSub = sdk.Camera.pose?.subscribe ? sdk.Camera.pose.subscribe(schedule) : null;
+    schedule();
+  }
   function toggleHomeView() {
     const sdk = mpSdk;
     if (!sdk) return Promise.resolve({ active: false, ok: false });
@@ -2278,7 +2466,7 @@ function wfDbg(level, source, message, meta) {
         if (!(await ensureDollhouse(sdk, current))) return current() ? { active: false, ok: false } : stale();
         if (!current()) return stale();
         homeTogglePose = saved;
-        if (typeof document !== "undefined" && document.body) document.body.classList.remove("nav", "dir");
+        if (typeof document !== "undefined" && document.body) document.body.classList.remove("nav");
         try { if (categoryMarkers && typeof categoryMarkers.refresh === "function") categoryMarkers.refresh(); } catch (_) { /* Labels cannot fail a completed camera move. */ }
         return { active: true, ok: true };
       } catch (e) {
@@ -2290,6 +2478,24 @@ function wfDbg(level, source, message, meta) {
     homeToggleTask = entry;
     entry.promise = run().finally(() => { if (homeToggleTask === entry) homeToggleTask = null; });
     return entry.promise;
+  }
+  async function currentScanPoint() {
+    const live = mpSdk ? { sdk: mpSdk } : (getLiveConnection() || null);
+    const sdk = live && live.sdk;
+    if (!sdk || !sdk.Camera || typeof sdk.Camera.getPose !== "function") return null;
+    let pose = await sdk.Camera.getPose().catch(() => null);
+    if (!pose && sdk.Camera.pose?.subscribe) {
+      pose = await new Promise(resolve => {
+        let done = false, sub = null;
+        const finish = value => { if (done) return; done = true; try { if (typeof sub === "function") sub(); else sub?.cancel?.(); } catch (_) {} resolve(value || null); };
+        try { sub = sdk.Camera.pose.subscribe(value => { if (value?.position) finish(value); }); } catch (_) { finish(null); }
+        setTimeout(() => finish(null), 1200);
+      });
+    }
+    if (!pose || !pose.position) return null;
+    const p = sdkToModel(pose.position);
+    if (!p) return null;
+    return { x: p.x, y: p.y, z: p.z || 0, rotation: pose.rotation || null, scanId: pose.sweepId || pose.sweep || null, floorIndex: pose.floorIndex ?? null };
   }
 
   async function alignSweepIds(sdk) {
@@ -2329,10 +2535,57 @@ function wfDbg(level, source, message, meta) {
     return Math.round(base * tourPaceScale);
   }
 
+  async function faceNavmeNextStop(i, run) {
+    if (!navmeTourUrl || !mpSdk?.Camera?.setRotation) return true;
+    const sdk = mpSdk;
+    let to = await sdkSweepPosition(sweepIds[i]) || modelToSdk(sweepNodes[i]);
+    if (!to) {
+      const sweeps = await rtReadSweeps(sdk);
+      to = sweeps.find(row => row.sid === sweepIds[i])?.position || null;
+    }
+    const pose = await sdk.Camera.getPose().catch(() => null);
+    if (run != null && !playbackCurrent(run)) return false;
+    const from = pose?.position;
+    const yaw = yawSdk(from, to);
+    if (yaw == null) return true;
+    try { await sdk.Camera.setRotation({y:yaw},{speed:650}); }
+    catch (e) { console.warn("NavMe camera turn failed", e); }
+    return run == null || playbackCurrent(run);
+  }
+
+  async function faceNavmeDestination(i, current = () => true) {
+    if (!navmeTourUrl || i !== sweepIds.length - 1 || !routeHasLookTarget || !routeDest) return;
+    const sdk = mpSdk;
+    const target = modelToSdk(routeDest);
+    if (!sdk?.Camera?.setRotation || !target) return;
+    const pose = await sdk.Camera.getPose().catch(() => null);
+    if (sdk !== mpSdk || !current() || !pose?.position) return;
+    const rotation = facingRotationNavme(pose.position, target);
+    if (!rotation) return;
+    try { await sdk.Camera.setRotation(rotation,{speed:650}); }
+    catch (e) { console.warn("NavMe destination facing failed", e); }
+  }
+
+  function navigationStopIndices(from) {
+    const stops = new Set([from, sweepIds.length - 1]);
+    for (const instruction of tourNavSteps) {
+      if (!instruction?.pt || instruction.type === "walk") continue;
+      const index = nearestIndexForPoint(instruction.pt);
+      if (index > from) stops.add(index);
+    }
+    return [...stops].filter(i => i >= 0).sort((a,b) => a-b);
+  }
+  function navmeLegOptions(i, options) {
+    if (!navmeTourUrl || i === stepI) return options;
+    const path = i > stepI ? sweepIds.slice(stepI,i+1) : sweepIds.slice(i,stepI+1).reverse();
+    return {...options, path};
+  }
+
   async function moveTo(i, run) {
     if (!mpSdk || i < 0 || i >= sweepIds.length || (run != null && !(await waitForPlayback(run)))) return false;
     const id = sweepIds[i];
     const tr = mpSdk.Sweep.Transition;
+    if (navmeTourUrl && !(await faceNavmeNextStop(Math.min(stepI+1,i), run))) return false;
     // navPathTour: same distance-scaled cinematic FLY as the standard branch — this used
     // to be a hardcoded fast 600ms regardless of hop length, which read as "teleporting".
     if (navPathTour) {
@@ -2342,9 +2595,9 @@ function wfDbg(level, source, message, meta) {
       // next — instead of arriving facing backward and snap-rotating after stopping.
       const navOpts = { transition: (tr && tr.FLY) || "transition.fly", transitionTime: tFly };
       const hNav = headingToward(i);
-      if (hNav != null && Number.isFinite(hNav)) navOpts.rotation = { x: 0, y: hNav };
+      if (!navmeTourUrl && hNav != null && Number.isFinite(hNav)) navOpts.rotation = { x: 0, y: hNav };
       try {
-        if (!(await timedCameraMove(id,navOpts,run))) return false;
+        if (!(await timedCameraMove(id,navmeLegOptions(i,navOpts),run))) return false;
         if (run != null) lastConfirmedSweep = id;
       } catch (e) {
         console.warn("Sweep.moveTo failed", id, e);
@@ -2352,10 +2605,13 @@ function wfDbg(level, source, message, meta) {
       }
       // Safety-net correction only — the in-flight rotation above should already have
       // landed on this heading, so faceAlongRoute is a no-op unless something drifted.
-      if (run != null) {
-        if (!(await timedFacing(i, run))) return false;
-      } else try { await faceAlongRoute(i); } catch (_) {}
+      if (!navmeTourUrl) {
+        if (run != null) {
+          if (!(await timedFacing(i, run))) return false;
+        } else try { await faceAlongRoute(i); } catch (_) {}
+      }
       if (run != null && !playbackCurrent(run)) return false;
+      if (navmeTourUrl) await faceNavmeDestination(i, () => run == null || playbackCurrent(run));
       lastConfirmedSweep=id;
       stepI = i;
       updateStep();
@@ -2370,9 +2626,9 @@ function wfDbg(level, source, message, meta) {
     // Rotate toward the NEXT waypoint (look-ahead) during the flight so the turn happens
     // mid-transit, landing already facing onward instead of snap-rotating after arrival.
     const h = headingToward(i);
-    if (h != null && Number.isFinite(h)) opts.rotation = { x: 0, y: h };
+    if (!navmeTourUrl && h != null && Number.isFinite(h)) opts.rotation = { x: 0, y: h };
     try {
-      if (!(await timedCameraMove(id,opts,run))) return false;
+      if (!(await timedCameraMove(id,navmeLegOptions(i,opts),run))) return false;
       if (run != null) lastConfirmedSweep = id;
     } catch (e1) {
       try {
@@ -2384,10 +2640,13 @@ function wfDbg(level, source, message, meta) {
         return false;
       }
     }
-    if (run != null) {
-      if (!(await timedFacing(i, run))) return false;
-    } else try { await faceAlongRoute(i); } catch (e3) { console.warn("faceAlongRoute",e3); }
+    if (!navmeTourUrl) {
+      if (run != null) {
+        if (!(await timedFacing(i, run))) return false;
+      } else try { await faceAlongRoute(i); } catch (e3) { console.warn("faceAlongRoute",e3); }
+    }
     if (run != null && !playbackCurrent(run)) return false;
+    if (navmeTourUrl) await faceNavmeDestination(i, () => run == null || playbackCurrent(run));
     lastConfirmedSweep=id;
     stepI = i;
     updateStep();
@@ -2420,7 +2679,9 @@ function wfDbg(level, source, message, meta) {
       setStatus("");
       updateDistHud(stepI);
       let completed = 0, failed = 0;
-      for (let i = stepI; i < sweepIds.length; i++) {
+      const stops = navmeTourUrl ? navigationStopIndices(stepI)
+        : Array.from({length:sweepIds.length-stepI},(_,n)=>stepI+n);
+      for (const i of stops) {
         if (!(await waitForPlayback(run))) return;
         const ok = await moveTo(i, run);
         if (!playbackCurrent(run)) return;
@@ -3171,6 +3432,8 @@ function wfDbg(level, source, message, meta) {
         return showBackground();
       }
       modelId = resolved.modelId; applicationKey = resolved.applicationKey;
+      navmeTourUrl = resolved.tourUrl || "";
+      document.body.classList.toggle("navme-tour-bg", Boolean(navmeTourUrl));
       session.model = modelId;
       viewerTrace("model.change", {generation:session.epoch, modelId, previousModelId:session.previousModel});
     } catch (e) {
@@ -3180,18 +3443,43 @@ function wfDbg(level, source, message, meta) {
       return fail();
     }
     if (!current()) return false;
-    const nativeStartup = false;
-    const url = showcaseUrl(applicationKey, null, { nativeStartup });
+    // iOS WebKit is much more sensitive to the Quickstart + dollhouse burst.
+    // Let Showcase use its native, incremental startup there instead.
+    const nativeStartup = isIOSClient();
+    const url = navmeTourUrl ? (() => {
+      const embed = new URL(navmeTourUrl);
+      embed.searchParams.set("ui", "0");
+      embed.searchParams.set("novoice", "1");
+      embed.searchParams.set("embed", "1");
+      embed.searchParams.set("mode", "inside");
+      return embed.toString();
+    })() : showcaseUrl(applicationKey, null, { nativeStartup });
     const iframe = $("mpFrame");
+    iframe.title = navmeTourUrl ? "NavMe Maps tour" : "Matterport digital twin";
     mpSdk = null;
     const loadP = waitIframeLoad(iframe, gen);
     if (!current()) return false;
     iframe.src = url;
     // The SDK bootstrap does not depend on the iframe document finishing.
     // connectSdk still handles any failure when it uses this same promise.
-    void loadSdkScript().catch(() => {});
+    if (!navmeTourUrl) void loadSdkScript().catch(() => {});
     await loadP;
     if (!current()) return false;
+    if (navmeTourUrl) {
+      setStatus("Connecting to NavMe map…");
+      const sdk = await connectSdk(iframe, session.epoch, current);
+      if (!current() || !sdk) { setStatus(connectError || "NavMe map could not load", true); return fail(); }
+      if (startup) { startup.modelVisible(gen); startup.modelReady(gen); if (session.chromeReady) startup.uiReady(gen); }
+      else document.body.classList.add("mp-frame-loaded");
+      session.ready = true;
+      setStatus("");
+      monitorBackground(session, sdk);
+      if (!window.__mpBackgroundReady) {
+        window.__mpBackgroundReady = true;
+        window.dispatchEvent(new Event("mp-background-ready"));
+      }
+      return true;
+    }
     // iframe.load only means its document loaded, not that a model frame exists.
     // Keep the branded surface until PLAYING and the existing camera setup finish.
     if (!applicationKey) { setStatus("We couldn't open the 3D view right now. You can continue using the regular map.", true); return fail(); }
@@ -3266,9 +3554,11 @@ function wfDbg(level, source, message, meta) {
         );
       } catch (_) { return false; }
     })();
-    try {
+      try {
       const Mode = sdk.Mode;
-      if (Mode && Mode.moveTo && Mode.Mode) {
+      // Do not force a dollhouse transition on iOS. The extra WebGL transition
+      // frequently leaves cross-origin Matterport iframes black or suspended.
+      if (!isIOS && Mode && Mode.moveTo && Mode.Mode) {
         const dh = Mode.Mode.DOLLHOUSE || Mode.Mode.Dollhouse || "mode.dollhouse";
         const tr = (sdk.Camera && sdk.Camera.TransitionType) || Mode.TransitionType || Mode.Transition;
         const transition = isIOS
@@ -3427,7 +3717,7 @@ function wfDbg(level, source, message, meta) {
    * background mode — the same Sweep.moveTo + yawSdk mechanics moveTo()/
    * faceAlongRoute() use internally for the auto-played tour, just standalone.
    */
-  async function focusAt(target, face, requestId) {
+  async function focusAt(target, face, requestId, view = {}) {
     viewerTrace("navigation", {action:"camera-focus"});
     const gen = requestId == null ? ++focusGen : requestId;
     if (!mpSdk || !target || target.x == null || target.y == null) return false;
@@ -3436,13 +3726,23 @@ function wfDbg(level, source, message, meta) {
     const rtSweeps = await rtReadSweeps(sdk);
     if (!current() || !rtSweeps.length) return false;
     const mpTarget = modelToSdk(target);
-    const sw = rtNearestSweep(rtSweeps, mpTarget);
+    const preferred = navmeTourUrl && view.preferredPosition;
+    const preferredPoint = preferred && [preferred.x,preferred.z].every(Number.isFinite)
+      ? {x:preferred.x,y:mpTarget.y,z:preferred.z} : null;
+    const mpFace = (face && face.x != null) ? modelToSdk(face) : null;
+    const sw = preferredPoint ? rtNearestSweep(rtSweeps, preferredPoint)
+      : navmeTourUrl ? rtFramedSweep(rtSweeps, mpTarget, mpFace || mpTarget)
+        : rtNearestSweep(rtSweeps, mpTarget);
     if (!sw) return false;
     const tr = sdk.Sweep && sdk.Sweep.Transition;
     const opts = { transition: (tr && tr.FLY) || "transition.fly", transitionTime: 1200 };
-    const mpFace = (face && face.x != null) ? modelToSdk(face) : null;
     const separateTarget = face && ["x", "y", "z"].some(axis => +face[axis] !== +target[axis]);
-    const rotation = mpFace ? facingRotationSdk(sw.position, mpFace, separateTarget) : null;
+    const savedRotation = navmeTourUrl && view.rotation;
+    const rotation = savedRotation && Number.isFinite(savedRotation.pitch) && Number.isFinite(savedRotation.yaw)
+      ? {x:savedRotation.pitch,y:savedRotation.yaw}
+      : mpFace ? (navmeTourUrl
+        ? facingRotationNavme(sw.position, mpFace)
+        : facingRotationSdk(sw.position, mpFace, separateTarget)) : null;
     if (rotation) opts.rotation = rotation;
     try {
       await sdk.Sweep.moveTo(sw.sid, opts);
@@ -3451,11 +3751,29 @@ function wfDbg(level, source, message, meta) {
       return false;
     }
     if (!current()) return false;
+    if (navmeTourUrl && rotation && sdk.Camera?.setRotation) {
+      try { await sdk.Camera.setRotation(rotation, {speed:650}); }
+      catch (e) { console.warn("[MpBackground] POI arrival turn failed", e); }
+      if (!current()) return false;
+    }
     // Matterport's default Inside/Panorama zoom (~1.0-1.1) lands too tight/close-up for a
     // POI preview — Camera.zoomTo DOES work in this mode (unlike Dollhouse, where it
     // rejects live with "Zoom controls are currently only supported in Panorama mode").
     // Best-effort/fire-and-forget: a rejection here should never block the POI focus.
-    try { if (sdk.Camera && sdk.Camera.zoomTo) sdk.Camera.zoomTo(0.7).catch(() => {}); } catch (_) { /* ignore */ }
+    if (!navmeTourUrl) {
+      try { if (sdk.Camera && sdk.Camera.zoomTo) sdk.Camera.zoomTo(0.7).catch(() => {}); } catch (_) { /* ignore */ }
+    }
+    return true;
+  }
+  async function restoreScanPoint(target, rotation) {
+    if (!mpSdk || !target || target.x == null || target.y == null) return false;
+    const sdk = mpSdk, sweeps = await rtReadSweeps(sdk);
+    const sw = rtNearestSweep(sweeps, modelToSdk(target));
+    if (!sw || !sdk.Sweep?.moveTo) return false;
+    const tr = sdk.Sweep.Transition;
+    const opts = { transition: (tr && (tr.FLY || tr.INSTANT)) || "transition.fly", transitionTime: 1200 };
+    if (rotation && Number.isFinite(rotation.x) && Number.isFinite(rotation.y)) opts.rotation = { x: rotation.x, y: rotation.y };
+    await sdk.Sweep.moveTo(sw.sid, opts).catch(() => false);
     return true;
   }
 
@@ -3480,6 +3798,45 @@ function wfDbg(level, source, message, meta) {
     const gen = ++focusGen, sdk = mpSdk, activeModel = modelId;
     if (!sdk || !poi || poi.id == null) return false;
     const current = () => gen === focusGen && sdk === mpSdk && activeModel === modelId;
+    if (navmeTourUrl) {
+      // Legacy camera_viewpoints contain Matterport scan IDs. A NavMe Maps tour
+      // has its own scan IDs, so navigate from the authored POI position instead.
+      const point = { x:Number(poi.x), y:Number(poi.y), z:Number(poi.z ?? 0) };
+      if (poi.x == null || poi.y == null || ![point.x, point.y, point.z].every(Number.isFinite)) {
+        if (current()) toast("This location has no position on the NavMe map.");
+        return false;
+      }
+      const expected = [poi.expected_x, poi.expected_y, poi.expected_z];
+      const face = expected.every(v => v != null && Number.isFinite(Number(v)))
+        ? {x:Number(expected[0]),y:Number(expected[1]),z:Number(expected[2])}
+        : (options && options.legacyFace && Number.isFinite(Number(options.legacyFace.x))
+          ? options.legacyFace : point);
+      const cfg = (window.WF && WF.cfg) || {};
+      const slug = (window.WF && WF.building && WF.building.slug) || cfg.slug || "";
+      let saved = capturedViewpoint(poi.camera_viewpoint);
+      if (slug && typeof fetch === "function") {
+        const apiBase = (cfg.apiBase || (window.WF_CONFIG && WF_CONFIG.apiBase) || "/api/v1/public/").replace(/\/?$/, "/");
+        try {
+          const response = await fetch(apiBase + "buildings/" + encodeURIComponent(slug)
+            + "/camera-viewpoints/" + encodeURIComponent(String(poi.id)), {
+              cache:"no-store",headers:{Accept:"application/json"}
+            });
+          if (!current()) return false;
+          if (response.ok) {
+            const data = await response.json();
+            if (!current()) return false;
+            if (data && data.building_slug === slug && String(data.location_id) === String(poi.id)
+                && data.model_id === activeModel && data.status === "saved") {
+              saved = capturedViewpoint(data.viewpoint);
+            }
+          }
+        } catch (_) { /* the nearest framed scan remains available offline */ }
+      }
+      if (!current()) return false;
+      const view = saved && saved.model_id === activeModel
+        ? {preferredPosition:saved.camera_position,rotation:saved.camera_rotation} : {};
+      return focusAt(point, face, gen, view);
+    }
     const unavailable = () => { if (current()) toast("This saved view is no longer available. Please choose another location."); return false; };
     const cfg = (window.WF && WF.cfg) || {};
     const slug = (window.WF && WF.building && WF.building.slug) || cfg.slug || "";
@@ -3714,9 +4071,10 @@ function wfDbg(level, source, message, meta) {
     const isLastStop = targetIdx === sweepIds.length - 1;
     let tFly = flyTransitionMs(hopM);
     if (isLastStop && targetIdx > 0) tFly = Math.min(Math.round(tFly * 1.5), 4500);
+    if (navmeTourUrl && !(await faceNavmeNextStop(targetIdx))) return false;
     const opts = { transition: (tr && tr.FLY) || "transition.fly", transitionTime: tFly };
     const h = headingToward(targetIdx);
-    if (h != null && Number.isFinite(h)) opts.rotation = { x: 0, y: h };
+    if (!navmeTourUrl && h != null && Number.isFinite(h)) opts.rotation = { x: 0, y: h };
 
     const fromRemaining = remainingDistM(fromIdx);
     const toRemaining = remainingDistM(targetIdx);
@@ -3732,7 +4090,7 @@ function wfDbg(level, source, message, meta) {
     }
     try {
       try {
-        await mpSdk.Sweep.moveTo(id, opts);
+        await mpSdk.Sweep.moveTo(id, navmeLegOptions(targetIdx, opts));
       } catch (e1) {
         await mpSdk.Sweep.moveTo(id, { transition: (tr && tr.FLY) || "transition.fly", transitionTime: tFly });
       }
@@ -3743,8 +4101,9 @@ function wfDbg(level, source, message, meta) {
     }
     if (tickTimer) clearInterval(tickTimer);
     if (gen !== walkGen) return false;
-    try { await faceAlongRoute(targetIdx); } catch (_) { /* ignore */ }
+    if (!navmeTourUrl) try { await faceAlongRoute(targetIdx); } catch (_) { /* ignore */ }
     if (gen !== walkGen) return false;
+    if (navmeTourUrl) await faceNavmeDestination(targetIdx, () => gen === walkGen);
     stepI = targetIdx;
     updateStep();
     try { await updateDirArrow(targetIdx); } catch (_) { /* ignore */ }
@@ -3778,7 +4137,7 @@ function wfDbg(level, source, message, meta) {
   function pauseForPlanNavigation() { if (playing) pause(); cancelWalkTo(); }
 
   window.MpPreview = {
-    open, close, showBackground, recoverBackground, focusAt, focusPoi, setFloor, zoomBy, resetView, toggleHomeView,
+    open, close, showBackground, recoverBackground, focusAt, focusPoi, restoreScanPoint, setFloor, zoomBy, resetView, toggleHomeView, currentScanPoint, setRouteMarkers, clearRouteMarkers,
     prepareWalk, nearestIndexForPoint, walkToIndex, cancelWalkTo, moveTo,
     currentSweepIndex, totalSweepStops, sweepPointAt, pickOnMap, getLiveConnection,
     thumbnailSweepNodes, pauseForPlanNavigation, getStepImageContext, captureStepImage
