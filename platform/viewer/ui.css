@@ -140,7 +140,7 @@ h1.pname{font-size:1.55em;font-weight:400;margin:4px 0 2px;line-height:1.2}
 .route-share{display:grid;place-items:center;flex:none;width:32px;height:32px;margin-top:-1px;border:0;border-radius:50%;background:transparent;color:var(--blue-d)!important;cursor:pointer}
 .route-share:hover{background:var(--bg2)!important}
 .route-share .ms{font-size:21px}
-.route-actions-primary{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;overflow:visible}
+.route-actions-primary{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr) 36px;gap:8px;overflow:visible}
 .route-actions-primary .pill{width:100%;min-width:0;justify-content:center}
 .route-actions-primary .route-action-wide{grid-column:1/-1}
 .route-actions-secondary{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;overflow:visible}
@@ -826,3 +826,9 @@ body.nav .weather-row,body.dir .weather-row,body.n3d-open .weather-row{display:n
   body.large .explore-grid{grid-template-columns:minmax(0,1fr)}
 }
 @media(max-width:300px){.explore-grid{grid-template-columns:minmax(0,1fr)}}
+
+/* Compact route actions, with Share beside Walkthrough. */
+body.mp-bg-mode .route-actions-primary .pill-sm{height:36px;padding:0 8px!important;font-size:13px;gap:5px}
+body.mp-bg-mode .route-actions-primary .pill-sm .ms{font-size:18px}
+.route-actions-primary .walkthrough-footsteps{width:18px;height:18px;flex-shrink:0}
+.route-actions-primary .route-share{width:36px;height:36px;margin:0;border:1px solid var(--line,#dadce0)}

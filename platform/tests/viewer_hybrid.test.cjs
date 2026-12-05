@@ -24,8 +24,8 @@ test('no eager Matterport load; repeated selection uses one session; route exit 
   assert.equal(x.counts().connects,1);assert.equal(c.mpSdk,x.navme);
   const warm=x.elements.find(n=>n.id==='mpWarmFrame');assert.equal(new URL(warm.src).searchParams.get('ss'),'original-sweep');assert.equal(new URL(warm.src).searchParams.get('dh'),'0');
   const live=await c.enterMatterportRoute();assert.equal(live.sdk,x.native);assert.equal(c.mpSdk,x.native);assert.equal(x.frame.hidden,true);assert.equal(c.navmeTourUrl,'');
-  c.returnToNavme();assert.equal(c.mpSdk,x.navme);assert.equal(x.frame.id,'mpFrame');assert.equal(x.frame.hidden,false);assert.equal(x.counts().disconnected,0);
-  assert.equal((await c.enterMatterportRoute()).sdk,x.native);assert.equal(x.counts().connects,1);c.returnToNavme();c.disposeHybrid();
+  await c.returnToNavme();assert.equal(c.mpSdk,x.navme);assert.equal(x.frame.id,'mpFrame');assert.equal(x.frame.hidden,false);assert.equal(x.counts().disconnected,0);
+  assert.equal((await c.enterMatterportRoute()).sdk,x.native);assert.equal(x.counts().connects,1);await c.returnToNavme();c.disposeHybrid();
 });
 test('failed preparation leaves NavMe usable and releases failed iframe',async()=>{const x=setup({fail:true});assert.equal(await x.ctx.enterMatterportRoute(),null);assert.equal(x.ctx.mpSdk,x.navme);assert.equal(x.frame.id,'mpFrame');assert.equal(x.counts().disconnected,1)});
 test('cancel during loading cannot activate a late Matterport result',async()=>{const x=setup({pending:true});const work=x.ctx.enterMatterportRoute();await new Promise(setImmediate);x.ctx.returnToNavme();x.resolveReady(true);assert.equal(await work,null);assert.equal(x.ctx.mpSdk,x.navme);x.ctx.disposeHybrid()});
@@ -39,4 +39,19 @@ test('requested walkthrough exposes pending Showcase and cancellation restores b
   const cancel=x.elements.find(n=>typeof n.onclick==='function');cancel.onclick();
   assert.equal(warm.style.opacity,'0');assert.equal(warm.style.pointerEvents,'none');
   x.resolveReady(true);assert.equal(await task,null);assert.equal(x.ctx.mpSdk,x.navme);x.ctx.disposeHybrid();
+});
+
+test('return maps the native scan ID and pose before revealing NavMe',async()=>{
+  const x=setup();let poseCb,sweepCb,finish,requested;
+  x.native.Camera={pose:{subscribe(cb){poseCb=cb;return{cancel(){}}}}};
+  x.native.Sweep={current:{subscribe(cb){sweepCb=cb;return{cancel(){}}}}};
+  x.navme.Mode={moveTo:async()=>{}};
+  x.navme.Sweep={getData:async()=>[{id:'7',matterport_id:'native-scan',position:{x:1,y:2,z:3}}],
+    moveTo:(id,opts)=>{requested={id,opts};return new Promise(r=>finish=r)}};
+  await x.ctx.enterMatterportRoute();poseCb({position:{x:1,y:2,z:3},rotation:{x:12,y:-35}});sweepCb({sid:'native-scan'});
+  const returned=x.ctx.returnToNavme();await new Promise(setImmediate);
+  assert.equal(requested.id,'7');assert.equal(requested.opts.transition,'instant');
+  assert.equal(requested.opts.rotation.x,12);assert.equal(requested.opts.rotation.y,-35);
+  assert.equal(x.ctx.mpSdk,x.native);assert.equal(x.frame.style.opacity,'0');
+  finish();await returned;assert.equal(x.ctx.mpSdk,x.navme);assert.equal(x.frame.style.opacity,'1');x.ctx.disposeHybrid();
 });

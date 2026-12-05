@@ -3227,6 +3227,7 @@ function wfDbg(level, source, message, meta) {
     const h = hybrid; hybrid = null;
     if (!h) return;
     clearTimeout(h.expiry);
+    for (const sub of h.poseSubs || []) { try { typeof sub === "function" ? sub() : sub?.cancel?.(); } catch (_) {} }
     try { h.sdk?.disconnect?.(); } catch (_) {}
     if (h.frame) { h.frame.src = "about:blank"; h.frame.remove(); }
   }
@@ -3266,6 +3267,9 @@ function wfDbg(level, source, message, meta) {
       const sdk = await window.MP_SDK.connect(frame, config.applicationKey, "");
       if (hybrid !== h) { sdk.disconnect?.(); return null; }
       h.sdk = sdk;
+      h.poseSubs = [];
+      if (sdk.Camera?.pose?.subscribe) h.poseSubs.push(sdk.Camera.pose.subscribe(pose => { h.pose = pose; }));
+      if (sdk.Sweep?.current?.subscribe) h.poseSubs.push(sdk.Sweep.current.subscribe(sweep => { h.sweep = sweep; }));
       if (!(await waitPlaying(sdk, 60000, null, () => hybrid === h))) throw new Error("Walkthrough is not ready yet");
       if (hybrid !== h) return null;
       expireHybrid(h);
@@ -3282,6 +3286,7 @@ function wfDbg(level, source, message, meta) {
     return h.promise;
   }
   async function enterMatterportRoute() {
+    if (hybrid?.returning) await hybrid.returning;
     if (hybrid?.active) return getLiveConnection(true);
     if (!navmeTourUrl) return getLiveConnection(true);
     const request = ++hybridRequest;
@@ -3316,16 +3321,47 @@ function wfDbg(level, source, message, meta) {
     hybridRequest++;
     showHybridLoading(false);
     const h = hybrid;
-    if (!h?.active) return;
+    if (!h?.active) return Promise.resolve();
+    if (h.returning) return h.returning;
     focusGen++; cancelWalkTo(); cancelPlayback();
-    h.frame.id = "mpWarmFrame"; h.frame.style.opacity = "0"; h.frame.style.pointerEvents = "none";
-    h.frame.setAttribute("aria-hidden", "true"); h.frame.tabIndex = -1;
-    h.navme.frame.id = "mpFrame"; h.navme.frame.hidden = false;
-    mpSdk = h.navme.sdk; window.__mpSdk = mpSdk; navmeTourUrl = h.navme.url; h.active = false;
-    document.body.classList.add("navme-tour-bg");
-    document.body.classList.remove("hybrid-route-active");
-    // Reuse a prepared session during short map visits; idle timeout frees memory.
-    expireHybrid(h);
+    // Keep Matterport on screen while the matching NavMe panorama renders behind it.
+    h.returning = (async () => {
+      const pose = h.pose || h.sdk.Camera?.pose?.getLatest?.();
+      const sid = h.sweep?.sid || h.sweep?.id || pose?.sweep;
+      h.navme.frame.style.opacity = "0";
+      h.navme.frame.hidden = false;
+      try {
+        if (pose?.position || sid) {
+          const sweeps = await h.navme.sdk.Sweep.getData();
+          if (hybrid !== h) return;
+          let target = sid && sweeps.find(s => String(s.matterport_id) === String(sid));
+          if (!target && pose?.position) {
+            const p = pose.position;
+            target = sweeps.filter(s => s.position && Math.abs(s.position.y-p.y)<1)
+              .sort((a,b) => Math.hypot(a.position.x-p.x,a.position.y-p.y,a.position.z-p.z)
+                - Math.hypot(b.position.x-p.x,b.position.y-p.y,b.position.z-p.z))[0];
+          }
+          if (!target) throw new Error("No matching NavMe scan for the current walkthrough position");
+          await h.navme.sdk.Mode.moveTo("mode.inside", {transition:"instant"});
+          if (hybrid !== h) return;
+          const rotation = pose?.rotation;
+          await h.navme.sdk.Sweep.moveTo(target.id, {transition:"instant",
+            ...(rotation && Number.isFinite(rotation.x) && Number.isFinite(rotation.y) ? {rotation:{x:rotation.x,y:rotation.y}} : {})});
+        }
+      } catch (error) {
+        console.warn("[Hybrid] return position sync failed", error.message);
+        toast("Couldn't match the walkthrough position. Returning to your previous map view.");
+      }
+      if (hybrid !== h || !h.active) return;
+      h.frame.id = "mpWarmFrame"; h.frame.style.opacity = "0"; h.frame.style.pointerEvents = "none";
+      h.frame.setAttribute("aria-hidden", "true"); h.frame.tabIndex = -1;
+      h.navme.frame.id = "mpFrame"; h.navme.frame.style.opacity = "1";
+      mpSdk = h.navme.sdk; window.__mpSdk = mpSdk; navmeTourUrl = h.navme.url; h.active = false;
+      document.body.classList.add("navme-tour-bg");
+      document.body.classList.remove("hybrid-route-active");
+      expireHybrid(h);
+    })().finally(() => { h.returning = null; });
+    return h.returning;
   }
 
   async function open(route) {
