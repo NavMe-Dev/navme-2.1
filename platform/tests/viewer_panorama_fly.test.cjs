@@ -12,7 +12,9 @@ function fixture(){
 test('flight glides toward the selected point and restores canvas transforms',async()=>{
   const f=fixture(),p=f.ctx.flyPanoramaTransition(f.outgoing,f.incoming,[300,100],550,1,true);
   f.tick(275);assert.equal(f.outgoing.style.transformOrigin,'75% 33.33333333333333%');
-  assert.equal(f.outgoing.style.transform,'scale(1.09)');assert(+f.outgoing.style.opacity>0&&+f.outgoing.style.opacity<1);
+  assert.equal(f.outgoing.style.transform,'scale(1.09)');assert.equal(+f.outgoing.style.opacity,1);
+  f.tick(484);assert.equal(+f.outgoing.style.opacity,1);
+  f.tick(517);assert(Math.abs(+f.outgoing.style.opacity-.5)<1e-6);
   f.tick(550);await p;assert.equal(f.outgoing.style.opacity,'0');assert.equal(f.incoming.style.transform,'original');
   assert.equal(f.incoming.style.transformOrigin,'center');
 });

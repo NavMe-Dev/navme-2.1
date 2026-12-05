@@ -31,6 +31,8 @@ test('mesh flight crosses intermediate scans without loading their panoramas or 
   assert.deepEqual(loaded,[0,3]);assert.deepEqual(pairs,[[0,3]]);assert.equal(startCount,1);
   assert(positions.some(x=>x>1&&x<2));assert.equal(positions.at(-1),3);
   for(let i=1;i<blends.length;i++)assert(blends[i]>=blends[i-1]);
+  // The clock advances in 50 ms frames. The first render precedes the 900 ms flight.
+  assert(blends.slice(0,16).every(v=>v===0));assert(blends[16]>0 && blends[16]<1);
   assert.equal(blends.at(-1),1);release();assert.equal(ctx.el.style.display,'none');
 });
 
@@ -40,4 +42,31 @@ test('a routed leg follows the intermediate navmesh bends at eye height',()=>{
   vm.runInContext(player.slice(player.indexOf('function flightCameraPath'),player.indexOf('async function goTo1')),ctx);
   const path=ctx.flightCameraPath([0,1],[{x:0,y:0,z:0},{x:0,y:8,z:1},{x:12,y:8,z:2}]);
   assert.deepEqual(Array.from(path,p=>[p.x,p.y,p.z]),[[0,0,2],[0,8,3],[12,8,4]]);
+});
+
+const preview=fs.readFileSync(path.join(__dirname,'../viewer/mp_preview.js'),'utf8');
+function plan(points,scans,reachable=()=>true){
+  const ctx={};
+  vm.createContext(ctx);
+  vm.runInContext(preview.slice(preview.indexOf('  function navmeRouteStops('),preview.indexOf('  // When route.sweep_ids is empty')),ctx);
+  const model=points.map(([x,y])=>({x,y,z:0}));
+  const sweeps=scans.map(([x,y],i)=>({sid:String(i),position:{x,y:1.5,z:-y}}));
+  return JSON.parse(JSON.stringify(ctx.navmeRouteStops(model,sweeps,reachable)));
+}
+test('NavMe stops at 20 degrees inclusive and drives through gentler bends',()=>{
+  for(const degrees of [19,20,21]){
+    const radians=degrees*Math.PI/180;
+    const points=[[0,0],[6,0],[6+6*Math.cos(radians),6*Math.sin(radians)]];
+    assert.deepEqual(plan(points,points).nodes.map(n=>n.id),degrees<20?['0','2']:['0','1','2']);
+  }
+});
+test('a straight two-vertex navmesh leg pauses at reachable scans in order',()=>{
+  const p=plan([[0,0],[48,0]],[[0,0],[12,0],[24,1],[36,0],[48,0],[24,0]],c=>c.sw.sid!=='2');
+  assert.deepEqual(p.nodes.map(n=>n.id),['0','1','5','3','4']);
+  assert(p.ground.every(n=>!n.pause));
+});
+test('an unscanned corner gets a camera pause at the bend with no adjacent-room visit',()=>{
+  const p=plan([[0,0],[12,0],[12,12]],[[0,0],[12,1],[12,12]],c=>c.sw.sid!=='1');
+  assert.deepEqual(p.nodes.map(n=>n.id),['0','2']);
+  assert.deepEqual(p.ground.filter(n=>n.pause).map(p=>[p.x,p.y]),[[12,0]]);
 });
