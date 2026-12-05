@@ -64,15 +64,6 @@ export async function createDollhouse(host,{assetUrl,M,S,ROOMS,PLAN,onSweep,onTa
     const load=c=>{if(loadedPts>=budget)return Promise.resolve();loadedPts+=c.n;
       return fetch(A(c.file)).then(r=>{if(!r.ok)throw new Error(c.file+' '+r.status);return r.arrayBuffer();}).then(b=>{stats.bytes+=b.byteLength;return inflate(b);}).then(u8=>{addChunk(planar?unplanar(u8,c.n):u8,c.n,info.origin,info.scale);});};
     await load(info.chunks[0]);stats.firstChunkMs=Math.round(performance.now()-t0);
-    const detail=document.createElement('div');detail.className='dh-progress';detail.textContent='Loading dollhouse detail…';host.appendChild(detail);
-    // Overview starts with a site-wide sample. Extra density is user requested.
-    detail.remove();
-    const more=document.createElement('button');more.textContent='More detail';more.type='button';
-    more.style.cssText='position:absolute;right:16px;top:16px;z-index:20;padding:10px;border:0;border-radius:16px;background:#fff;color:#123';host.appendChild(more);
-    more.onclick=()=>{more.disabled=true;more.textContent='Loading detail…';rest=(async()=>{
-      for(let i=1;i<info.chunks.length;i+=2)await Promise.all(info.chunks.slice(i,i+2).map(load));
-      stats.allMs=Math.round(performance.now()-t0);more.remove();
-    })().catch(()=>{more.disabled=false;more.textContent='Retry detail';});};
     // scan floor texture
     const tl=new THREE.TextureLoader();tl.setCrossOrigin('anonymous');
     const ft=info.floorTex;if(ft&&info.cut>0)tl.load(A(ft.file),tex=>{tex.colorSpace=THREE.SRGBColorSpace;tex.anisotropy=8;const w=ft.w*ft.res,h=ft.h*ft.res;
