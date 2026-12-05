@@ -350,6 +350,27 @@ function scanFlightPath(from,to){
   }
   return null;
 }
+// Navmesh vertices are floor positions; panorama centers are eye positions.
+function flightCameraPath(ids,ground){
+  const scans=ids.map(id=>S[id]),start=scans[0],end=scans.at(-1);
+  if(!Array.isArray(ground)||ground.length<3||!ground.every(p=>p&&[p.x,p.y,p.z].every(Number.isFinite)))return scans;
+  const distances=[0];
+  for(let i=1;i<ground.length;i++){
+    const a=ground[i-1],b=ground[i];
+    distances.push(distances[i-1]+Math.hypot(b.x-a.x,b.y-a.y,b.z-a.z));
+  }
+  const length=distances.at(-1);
+  if(!length)return scans;
+  const riseA=start.z-ground[0].z,riseB=end.z-ground.at(-1).z;
+  const path=[start];
+  for(let i=1;i<ground.length-1;i++){
+    const p=ground[i],height=riseA+(riseB-riseA)*distances[i]/length;
+    const prev=path.at(-1);
+    if(Math.hypot(p.x-prev.x,p.y-prev.y,p.z+height-prev.z)>.05)path.push({x:p.x,y:p.y,z:p.z+height});
+  }
+  if(path.length>1&&Math.hypot(end.x-path.at(-1).x,end.y-path.at(-1).y,end.z-path.at(-1).z)<.05)path.pop();
+  return [...path,end];
+}
 async function goTo1(id,opts={}){
   id=+id;if(!(id>=0&&id<S.length))throw new Error('unknown sweep '+id);
   let kind=String(opts.transition||'fly').replace(/^transition\./,'');
@@ -391,17 +412,18 @@ async function goTo1(id,opts={}){
     }else{path=scanFlightPath(cur,id);st.pathSource='scan-selection';}
     if(path&&path.length>1){let releaseSurface;try{
       const surface=await ensureSurfaceTravel();
-      const a=S[path[0]],b=S[path[1]],flightYaw=Math.atan2(-(b.y-a.y),b.x-a.x)*180/Math.PI;
+      const cameraPath=flightCameraPath(path,opts.groundPath);
+      const a=cameraPath[0],b=cameraPath[1],flightYaw=Math.atan2(-(b.y-a.y),b.x-a.x)*180/Math.PI;
       const scanEye=s=>(Number.isFinite(s.z)?s.z:(Number.isFinite(s.floor)?s.floor:0));
       const flightPitch=Math.atan2(scanEye(b)-scanEye(a),Math.hypot(b.x-a.x,b.y-a.y))*180/Math.PI;
-      const endA=S[path.at(-2)],endB=S[path.at(-1)];
+      const endA=cameraPath.at(-2),endB=cameraPath.at(-1);
       const endYaw=Math.atan2(-(endB.y-endA.y),endB.x-endA.x)*180/Math.PI;
       const endPitch=Math.atan2(scanEye(endB)-scanEye(endA),Math.hypot(endB.x-endA.x,endB.y-endA.y))*180/Math.PI;
       // Turn in the panorama while stationary, then translate through the panorama-projected surfaces.
       await API.Camera.rotateTo(panoYaw(flightYaw,prev),flightPitch,{speed:450});
       st.mode='textured-flight';st.travelWorldYaw=flightYaw;
       const localYaw=panoYaw(endYaw,id);let destinationReady;
-      releaseSurface=await surface.flyRoute(path,{yaw:flightYaw,pitch:flightPitch,hfov:h0},T,st,()=>{
+      releaseSurface=await surface.flyRoute(path,{yaw:flightYaw,pitch:flightPitch,hfov:h0,cameraPath},T,st,()=>{
         // Prepare the destination behind the opaque mesh while the flight is moving.
         destinationReady=new Promise(res=>{moving={id,res};setTimeout(()=>{if(moving&&moving.id===id){moving=null;res(id);}},15000);viewer.loadScene('s'+id,endPitch,localYaw,h0);})
           .then(()=>waitDrawn(0,10000)).then(()=>raf2());
@@ -697,7 +719,7 @@ async function enterWalkthroughFromDollhouse(id,info={}){id=+id;if(!(id>=0&&id<S
   finally{dhEntering=false;}}
 let surfaceTravelLoading=null,surfacePose=null;
 function ensureSurfaceTravel(){
-  if(!surfaceTravelLoading)surfaceTravelLoading=import('./surface-travel.js?v=20261205photoflight2')
+  if(!surfaceTravelLoading)surfaceTravelLoading=import('./surface-travel.js?v=20261205routeflight3')
     .then(mod=>mod.createSurfaceTravel({host:$('#inside'),assetUrl:A,S,loadDepth,mobile:IS_MOBILE,onPose:(point,view)=>{surfacePose=point?{sweep:cur,mode,position:point,rotation:{x:view.pitch,y:panoYaw(view.yaw,cur)},worldRotation:{x:view.pitch,y:view.yaw},hfov:view.hfov}:null;lastPose='';if(!point){const s=S[cur],pose={sweep:cur,mode,position:{x:s.x,y:s.y,z:s.z},rotation:{x:viewer.getPitch(),y:viewer.getYaw()},worldRotation:{x:viewer.getPitch(),y:worldYaw(viewer.getYaw(),cur)},hfov:viewer.getHfov()};OB['camera.pose'].set(pose);emit('camera.move',pose);}}}))
     .catch(error=>{surfaceTravelLoading=null;throw error;});
   return surfaceTravelLoading;

@@ -26,6 +26,7 @@ function wfDbg(level, source, message, meta) {
   let stopped = true;
   let stepI = 0;
   let sweepIds = [];
+  let tourGroundPath = [];
   let sweepNodes = []; // {id,x,y,z} ordered, kind===sweep
   let routeDest = null; // final look target (last path node)
   let routeHasLookTarget = false; // only an explicitly supplied, valid arrival target has pitch
@@ -1322,29 +1323,28 @@ function wfDbg(level, source, message, meta) {
       console.warn("[MpPreview] Sweep data unavailable — cannot compute tour route from navPath");
       return;
     }
-    const byId = {};
-    for (const s of rtSweeps) byId[s.sid] = s;
-
     // FROM + up to 22 sharpest turns + a stop at least every 5m of straight corridor + TO,
     // capped at 40 total stops — many more scan points than before so the tour reads as a
     // walk through the space rather than a handful of long jumps.
     const keyPts = rtSampleKeyPoints(pts, 22, 5, 40);
 
     // For each key waypoint, find the nearest scan point in Matterport Y-up space.
-    const ids = [];
+    const nodes = [];
     for (const p of keyPts) {
-      const mp = rtToMp(p);
-      const sw = rtNearestSweep(rtSweeps, mp);
-      if (sw && (!ids.length || ids[ids.length - 1] !== sw.sid)) ids.push(sw.sid);
+      const sw = rtNearestSweep(rtSweeps, rtToMp(p));
+      if (!sw) continue;
+      const routeIndex = pts.indexOf(p);
+      if (nodes.length && nodes.at(-1).id === sw.sid) {
+        if (routeIndex === pts.length - 1) nodes.at(-1).routeIndex = routeIndex;
+        continue;
+      }
+      nodes.push({id:sw.sid, x:sw.position.x, y:-sw.position.z, z:sw.position.y, routeIndex});
     }
-    if (!ids.length) return;
-
-    // Update module state; use NavMe Z-up coords for sweepNodes so modelToSdk works.
+    if (!nodes.length) return;
+    tourGroundPath = route.source === "navmesh" ? pts : [];
+    const ids = nodes.map(n => n.id);
     sweepIds = ids;
-    sweepNodes = ids.map(sid => {
-      const s = byId[sid];
-      return s ? { id: sid, x: s.position.x, y: -s.position.z, z: s.position.y } : { id: sid };
-    });
+    sweepNodes = nodes;
     stepI = 0;
     // Point at the destination POI's own xyz when passed (more exact than the navPath's
     // terminal point, which often stops at a doorway rather than the POI's in-room position).
@@ -1380,6 +1380,7 @@ function wfDbg(level, source, message, meta) {
   }
 
   function prepareRoute(route) {
+    tourGroundPath = [];
     navPathTour = false;
     const ids = dedupeConsecutive(route && route.sweep_ids);
     const allNodes = (route && route.nodes) || [];
@@ -1746,7 +1747,6 @@ function wfDbg(level, source, message, meta) {
     return duration;
   }
   function scheduledDwellMs(i) {
-    if (navmeTourUrl) return 0;
     return Math.round((i < 2 ? 400 : 220) * Math.max(0.5,Math.min(1.6,tourPaceScale)));
   }
   function remainingPlaybackSchedule(from) {
@@ -2549,7 +2549,9 @@ function wfDbg(level, source, message, meta) {
       return [];
     }
     if (stillBad.length) {
-      sweepIds = mapped.filter(id => known.has(id));
+      sweepNodes = sweepNodes.filter(node => known.has(node.id));
+      sweepIds = sweepNodes.map(node => node.id);
+      buildSweepDistances({});
       setStatus("Some tour stops aren't available. You can explore the remaining " + sweepIds.length + (sweepIds.length === 1 ? " stop." : " stops."), false);
     }
     updateStep();
@@ -2601,26 +2603,25 @@ function wfDbg(level, source, message, meta) {
     catch (e) { console.warn("NavMe destination facing failed", e); }
   }
 
-  function navigationStopIndices(from) {
-    const stops = new Set([from, sweepIds.length - 1]);
-    for (const instruction of tourNavSteps) {
-      if (!instruction?.pt || instruction.type === "walk") continue;
-      const index = nearestIndexForPoint(instruction.pt);
-      if (index > from) stops.add(index);
-    }
-    return [...stops].filter(i => i >= 0).sort((a,b) => a-b);
-  }
   function navmeLegOptions(i, options) {
-    if (!navmeTourUrl || i === stepI) return options;
-    const path = i > stepI ? sweepIds.slice(stepI,i+1) : sweepIds.slice(i,stepI+1).reverse();
-    return {...options, path};
+    if (!navmeTourUrl) return options;
+    // During the preview introduction stepI already names the next stop.
+    const from = i === stepI && i > 0 && lastConfirmedSweep === sweepIds[i-1] ? i-1 : stepI;
+    if (from === i) return options;
+    const path = from < i ? sweepIds.slice(from,i+1) : sweepIds.slice(i,from+1).reverse();
+    const a = sweepNodes[from]?.routeIndex, b = sweepNodes[i]?.routeIndex;
+    if (!tourGroundPath.length || a == null || b == null) return {...options, path};
+    const groundPath = tourGroundPath.slice(Math.min(a,b),Math.max(a,b)+1)
+      .map(({x,y,z}) => ({x,y,z}));
+    if (a > b) groundPath.reverse();
+    return {...options, path, groundPath};
   }
 
   async function moveTo(i, run) {
     if (!mpSdk || i < 0 || i >= sweepIds.length || (run != null && !(await waitForPlayback(run)))) return false;
     const id = sweepIds[i];
     const tr = mpSdk.Sweep.Transition;
-    if (navmeTourUrl && !(await faceNavmeNextStop(Math.min(stepI+1,i), run))) return false;
+    if (navmeTourUrl && !tourGroundPath.length && !(await faceNavmeNextStop(Math.min(stepI+1,i), run))) return false;
     // navPathTour: same distance-scaled cinematic FLY as the standard branch — this used
     // to be a hardcoded fast 600ms regardless of hop length, which read as "teleporting".
     if (navPathTour) {
@@ -2714,9 +2715,8 @@ function wfDbg(level, source, message, meta) {
       setStatus("");
       updateDistHud(stepI);
       let completed = 0, failed = 0;
-      const stops = navmeTourUrl ? navigationStopIndices(stepI)
-        : Array.from({length:sweepIds.length-stepI},(_,n)=>stepI+n);
-      for (const i of stops) {
+      // Both renderers visit the same ordered stops selected from the route.
+      for (let i=stepI; i<sweepIds.length; i++) {
         if (!(await waitForPlayback(run))) return;
         const ok = await moveTo(i, run);
         if (!playbackCurrent(run)) return;
@@ -4299,7 +4299,7 @@ function wfDbg(level, source, message, meta) {
     const isLastStop = targetIdx === sweepIds.length - 1;
     let tFly = flyTransitionMs(hopM);
     if (isLastStop && targetIdx > 0) tFly = Math.min(Math.round(tFly * 1.5), 4500);
-    if (navmeTourUrl && !(await faceNavmeNextStop(targetIdx))) return false;
+    if (navmeTourUrl && !tourGroundPath.length && !(await faceNavmeNextStop(targetIdx))) return false;
     const opts = { transition: (tr && tr.FLY) || "transition.fly", transitionTime: tFly };
     const h = headingToward(targetIdx);
     if (!navmeTourUrl && h != null && Number.isFinite(h)) opts.rotation = { x: 0, y: h };

@@ -53,7 +53,7 @@ function environment({ holdFlights = false, holdRotations = false } = {}) {
         updateStep=function(){}; updateDirArrow=async function(){};
         updateTourInstruction=function(){};
       },
-      prepare:prepareRoute, begin:beginPlayback, play:play, pause:pause, start:startRoutePlayback,
+      useNavme:()=>{navmeTourUrl="local";}, prepare:prepareRoute, begin:beginPlayback, play:play, pause:pause, start:startRoutePlayback,
       schedule:remainingPlaybackSchedule, moveMs:scheduledMoveMs, dwellMs:scheduledDwellMs,
       phase:playbackPhase, delay:playbackDelay,
       updateDistance:updateDistHud,
@@ -294,4 +294,14 @@ test('repeated Play shares one playback loop and Exit cancels a configured dwell
   assert.equal(f.state().cancellers, 0);
   assert.equal(f.counts().poseSubscriptions, 0);
   assert.deepEqual(f.frameWrites, []);
+});
+
+test('NavMe visits every prepared preview stop even when there are no text instructions', async () => {
+  const f = environment();
+  f.c.__playback.useNavme();
+  const run = f.c.__playback.begin(0);
+  const task = f.c.__playback.play(run);
+  await f.advance(20000);
+  await task;
+  assert.deepEqual(f.moves.filter(move => move.options.transitionTime).map(move => move.id), ['a','b','c']);
 });

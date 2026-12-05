@@ -17,7 +17,7 @@ class Vector{
 }
 test('mesh flight crosses intermediate scans without loading their panoramas or resetting the blend',async()=>{
   let now=0,startCount=0;const loaded=[],pairs=[],blends=[],positions=[],heights=[];
-  const ctx={lost:false,THREE:{Vector3:Vector},S:[0,1,2,3].map(x=>({x,y:0,z:1.6})),
+  const ctx={lost:false,mobile:false,THREE:{Vector3:Vector},S:[0,1,2,3].map(x=>({x,y:0,z:1.6})),
     performance:{now:()=>now},panoramaBlobs:new Map(),panoramas:new Map(),cache:new Map(),warm:new Map(),
     prewarm:async()=>{},panorama:async id=>{loaded.push(id)},applyPair:(a,b)=>pairs.push([a,b]),resize(){},
     camera:{position:new Vector(),aspect:1,lookAt(){}},scene:{},el:{style:{}},
@@ -32,4 +32,12 @@ test('mesh flight crosses intermediate scans without loading their panoramas or 
   assert(positions.some(x=>x>1&&x<2));assert.equal(positions.at(-1),3);
   for(let i=1;i<blends.length;i++)assert(blends[i]>=blends[i-1]);
   assert.equal(blends.at(-1),1);release();assert.equal(ctx.el.style.display,'none');
+});
+
+test('a routed leg follows the intermediate navmesh bends at eye height',()=>{
+  const ctx={S:[{x:0,y:0,z:2},{x:12,y:8,z:4}]};
+  vm.createContext(ctx);
+  vm.runInContext(player.slice(player.indexOf('function flightCameraPath'),player.indexOf('async function goTo1')),ctx);
+  const path=ctx.flightCameraPath([0,1],[{x:0,y:0,z:0},{x:0,y:8,z:1},{x:12,y:8,z:2}]);
+  assert.deepEqual(Array.from(path,p=>[p.x,p.y,p.z]),[[0,0,2],[0,8,3],[12,8,4]]);
 });
