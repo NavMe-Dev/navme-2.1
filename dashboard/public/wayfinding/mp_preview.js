@@ -1423,7 +1423,7 @@ function wfDbg(level, source, message, meta) {
         nodes.push({id:c.sw.sid,x,y:-z,z:y,routeIndex:ground.length,instruction:!!c.instruction});
       }
       const photoId=!c.sw && c.instruction?inspectionScan(c):undefined;
-      ground.push({...c.foot,pause:!c.sw,holdMs:c.instruction?1400:300,photoId});
+      ground.push({...c.foot,scanId:c.sw?.sid,pause:!c.sw,holdMs:c.instruction?1400:300,photoId});
     }
     return {nodes,ground};
   }
@@ -2738,10 +2738,19 @@ function wfDbg(level, source, message, meta) {
     const path = from < i ? sweepIds.slice(from,i+1) : sweepIds.slice(i,from+1).reverse();
     const a = sweepNodes[from]?.routeIndex, b = sweepNodes[i]?.routeIndex;
     if (!tourGroundPath.length || a == null || b == null) return {...options, path};
-    const groundPath = tourGroundPath.slice(Math.min(a,b),Math.max(a,b)+1)
-      .map(({x,y,z,pause,holdMs,photoId}) => ({x,y,z,pause:!!pause,holdMs,photoId}));
-    if (a > b) groundPath.reverse();
-    return {...options, path, groundPath};
+    const visits=tourGroundPath.slice(Math.min(a,b),Math.max(a,b)+1);
+    if(a>b)visits.reverse();
+    const scanStops=[];
+    for(const visit of visits){
+      const id=visit.scanId ?? visit.photoId;
+      if(id==null)continue;
+      const previous=scanStops.at(-1);
+      if(previous && previous.id===id){
+        previous.holdMs=Math.max(previous.holdMs,visit.pause?visit.holdMs:0);
+      }else scanStops.push({id,holdMs:visit.pause?visit.holdMs:0});
+    }
+    if(scanStops[0]?.id!==path[0] || scanStops.at(-1)?.id!==path.at(-1))return {...options,path};
+    return {...options,path:scanStops.map(stop=>stop.id),scanStops};
   }
 
   async function moveTo(i, run) {

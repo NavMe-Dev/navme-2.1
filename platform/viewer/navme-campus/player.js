@@ -350,26 +350,15 @@ function scanFlightPath(from,to){
   }
   return null;
 }
-// Navmesh vertices are floor positions; panorama centers are eye positions.
-function flightCameraPath(ids,ground){
-  const scans=ids.map(id=>S[id]),start=scans[0],end=scans.at(-1);
-  if(!Array.isArray(ground)||ground.length<3||!ground.every(p=>p&&[p.x,p.y,p.z].every(Number.isFinite)))return scans;
-  const distances=[0];
-  for(let i=1;i<ground.length;i++){
-    const a=ground[i-1],b=ground[i];
-    distances.push(distances[i-1]+Math.hypot(b.x-a.x,b.y-a.y,b.z-a.z));
-  }
-  const length=distances.at(-1);
-  if(!length)return scans;
-  const riseA=start.z-ground[0].z,riseB=end.z-ground.at(-1).z;
-  const path=[start];
-  for(let i=1;i<ground.length-1;i++){
-    const p=ground[i],height=riseA+(riseB-riseA)*distances[i]/length;
-    const prev=path.at(-1);
-    if(Math.hypot(p.x-prev.x,p.y-prev.y,p.z+height-prev.z)>.05)path.push({x:p.x,y:p.y,z:p.z+height,pause:!!p.pause,holdMs:p.holdMs,photoId:p.photoId});
-  }
-  if(path.length>1&&Math.hypot(end.x-path.at(-1).x,end.y-path.at(-1).y,end.z-path.at(-1).z)<.05)path.pop();
-  return [...path,end];
+// The route chooses the visits. The campus model supplies every camera pose.
+function flightCameraPath(ids,scanStops){
+  let visit=0;
+  return ids.map(id=>{
+    const stop=scanStops?.[visit];
+    if(!stop || Number(stop.id)!==id)return S[id];
+    visit++;
+    return stop.holdMs>0?{...S[id],pause:true,holdMs:stop.holdMs,photoId:id}:S[id];
+  });
 }
 async function goTo1(id,opts={}){
   id=+id;if(!(id>=0&&id<S.length))throw new Error('unknown sweep '+id);
@@ -410,9 +399,9 @@ async function goTo1(id,opts={}){
       if(requested.every(n=>Number.isInteger(n)&&S[n])){path=requested;st.pathSource='navigation';}
       else{path=null;st.pathError='Invalid scan in navigation route';}
     }else{path=scanFlightPath(cur,id);st.pathSource='scan-selection';}
-    if(path&&path.length>1){let releaseSurface;try{
+    if(path&&path.length>1){let releaseSurface,turn;try{
       const surface=await ensureSurfaceTravel();
-      const cameraPath=flightCameraPath(path,opts.groundPath);
+      const cameraPath=flightCameraPath(path,opts.scanStops).map(surface.capturePose);
       const a=cameraPath[0],b=cameraPath[1],flightYaw=Math.atan2(-(b.y-a.y),b.x-a.x)*180/Math.PI;
       const scanEye=s=>(Number.isFinite(s.z)?s.z:(Number.isFinite(s.floor)?s.floor:0));
       const flightPitch=Math.atan2(scanEye(b)-scanEye(a),Math.hypot(b.x-a.x,b.y-a.y))*180/Math.PI;
@@ -420,16 +409,17 @@ async function goTo1(id,opts={}){
       const endYaw=Math.atan2(-(endB.y-endA.y),endB.x-endA.x)*180/Math.PI;
       const endPitch=Math.atan2(scanEye(endB)-scanEye(endA),Math.hypot(endB.x-endA.x,endB.y-endA.y))*180/Math.PI;
       // Turn in the panorama while stationary, then translate through the panorama-projected surfaces.
-      await API.Camera.rotateTo(panoYaw(flightYaw,prev),flightPitch,{speed:450});
+      turn=API.Camera.rotateTo(panoYaw(flightYaw,prev),flightPitch,{speed:450});
+      turn.catch(()=>{}); // Surface preparation and the stationary turn run concurrently.
       st.mode='textured-flight';st.travelWorldYaw=flightYaw;
       const localYaw=panoYaw(endYaw,id);let destinationReady;
-      releaseSurface=await surface.flyRoute(path,{yaw:flightYaw,pitch:flightPitch,hfov:h0,cameraPath},T,st,()=>{
+      releaseSurface=await surface.flyRoute(path,{yaw:flightYaw,pitch:flightPitch,hfov:h0,cameraPath,turn},T,st,()=>{
         // Prepare the destination behind the opaque mesh while the flight is moving.
         destinationReady=new Promise(res=>{moving={id,res};setTimeout(()=>{if(moving&&moving.id===id){moving=null;res(id);}},15000);viewer.loadScene('s'+id,endPitch,localYaw,h0);})
           .then(()=>waitDrawn(0,10000)).then(()=>raf2());
       });
       const arrivalWait=performance.now();await destinationReady;st.arrivalWaitMs=Math.round(performance.now()-arrivalWait);done=true;st.surfaceFlight=true;
-    }catch(error){st.pathError=String(error.message||error);}
+    }catch(error){if(turn)await turn.catch(()=>{});st.pathError=String(error.message||error);}
     finally{if(releaseSurface)releaseSurface();}}
   }
 
@@ -719,7 +709,7 @@ async function enterWalkthroughFromDollhouse(id,info={}){id=+id;if(!(id>=0&&id<S
   finally{dh?.finishEntry?.();dhEntering=false;}}
 let surfaceTravelLoading=null,surfacePose=null;
 function ensureSurfaceTravel(){
-  if(!surfaceTravelLoading)surfaceTravelLoading=import('./surface-travel.js?v=fixed-world1')
+  if(!surfaceTravelLoading)surfaceTravelLoading=import('./surface-travel.js?v=campus-walk5')
     .then(mod=>mod.createSurfaceTravel({host:$('#inside'),assetUrl:A,S,mobile:IS_MOBILE,onPose:(point,view)=>{surfacePose=point?{sweep:cur,mode,position:point,rotation:{x:view.pitch,y:panoYaw(view.yaw,cur)},worldRotation:{x:view.pitch,y:view.yaw},hfov:view.hfov}:null;lastPose='';if(!point){const s=S[cur],pose={sweep:cur,mode,position:{x:s.x,y:s.y,z:s.z},rotation:{x:viewer.getPitch(),y:viewer.getYaw()},worldRotation:{x:viewer.getPitch(),y:worldYaw(viewer.getYaw(),cur)},hfov:viewer.getHfov()};OB['camera.pose'].set(pose);emit('camera.move',pose);}}}))
     .catch(error=>{surfaceTravelLoading=null;throw error;});
   return surfaceTravelLoading;
