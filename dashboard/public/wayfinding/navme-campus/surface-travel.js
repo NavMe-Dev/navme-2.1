@@ -1,7 +1,7 @@
 import * as THREE from './vendor/three.module.min.js';
 
-// Use the scanned corridor as a projection surface for the two instruction panoramas.
-export async function createSurfaceTravel({host,assetUrl,S,mobile,onPose,loadDepth}){
+// Reproject the route photos through a continuous volume fitted to each scan.
+export async function createSurfaceTravel({host,assetUrl,S,mobile,onPose}){
   const response=await fetch(assetUrl('surface-v1/manifest.json'));
   if(!response.ok)throw new Error('Textured surface manifest unavailable');
   const manifest=await response.json(),cache=new Map();
@@ -10,13 +10,15 @@ export async function createSurfaceTravel({host,assetUrl,S,mobile,onPose,loadDep
   renderer.setPixelRatio(Math.min(devicePixelRatio,mobile?1.25:1.5));
   const el=renderer.domElement;el.id='surface-travel';
   el.style.cssText='position:absolute;inset:0;width:100%;height:100%;z-index:4;display:none;pointer-events:none';host.appendChild(el);
-  const scene=new THREE.Scene();scene.background=new THREE.Color('#15171b');
+  const scene=new THREE.Scene(), depthScene=new THREE.Scene();
+  depthScene.background=new THREE.Color(0);
   const camera=new THREE.PerspectiveCamera(60,1,.03,1500);camera.up.set(0,0,1);
   const panoramaBlobs=new Map(),panoramas=new Map(),faceNames=['f','r','b','l','u','d'];
-  const panoUniforms={uNavA:{value:null},uNavB:{value:null},uDepthA:{value:null},uDepthB:{value:null},uEyeA:{value:new THREE.Vector3()},uEyeB:{value:new THREE.Vector3()},uYawA:{value:0},uYawB:{value:0},uBlend:{value:0},uLongFlight:{value:0}};
+  const panoUniforms={uNavA:{value:null},uNavB:{value:null},uEyeA:{value:new THREE.Vector3()},uEyeB:{value:new THREE.Vector3()},uPosA:{value:new THREE.Vector3()},uNegA:{value:new THREE.Vector3()},
+    uPosB:{value:new THREE.Vector3()},uNegB:{value:new THREE.Vector3()},uYawA:{value:0},uYawB:{value:0},uBlend:{value:0}};
   const panoGLSL=`
-    uniform sampler2D uNavA,uNavB,uDepthA,uDepthB;
-    uniform vec3 uEyeA,uEyeB;uniform float uYawA,uYawB,uBlend,uLongFlight;
+    uniform sampler2D uNavA,uNavB;
+    uniform vec3 uEyeA,uEyeB;uniform float uYawA,uYawB,uBlend;
     vec3 navCube(sampler2D atlas,float yaw,vec3 d){
       float c=cos(yaw),s=sin(yaw);d=vec3(c*d.x-s*d.y,s*d.x+c*d.y,d.z);
       vec3 a=abs(d);float face,z;vec2 p;
@@ -26,72 +28,81 @@ export async function createSurfaceTravel({host,assetUrl,S,mobile,onPose,loadDep
       p/=max(z,.00001);vec2 uv=clamp(vec2((p.x+1.)*.5,(1.-p.y)*.5),vec2(.0015),vec2(.9985));
       return texture2D(atlas,(vec2(mod(face,3.),floor(face/3.))+uv)/vec2(3.,2.)).rgb;
     }
-    // Prefer the capture closer to this surface without a seam at triangle edges.
-    float surfaceBlend(vec3 rayA,vec3 rayB){
-      float baseline=max(length(uEyeB-uEyeA),.001);
-      float proximity=clamp((length(rayA)-length(rayB))/baseline,-1.,1.);
-      float t=uBlend+.65*uBlend*(1.-uBlend)*proximity;
-      return smoothstep(.12,.88,t);
-    }
-    float navVisible(sampler2D depth,vec3 ray){
-      float len=length(ray);vec2 uv=vec2((atan(-ray.y,ray.x)+3.14159265)/6.2831853,(1.5707963-asin(clamp(ray.z/max(len,.00001),-1.,1.)))/3.14159265);
-      float distance=texture2D(depth,uv).r;
-      return distance<=0.?1.:1.-smoothstep(.35+distance*.03,.8+distance*.08,abs(len-distance));
-    }
   `;
-  const photoMaterial=new THREE.ShaderMaterial({
+  // Estimate a continuous projection volume at each capture. Small disconnected
+  // triangles (especially tree leaves) must not pull individual pixels around.
+  const probeSize=12,rangeTarget=new THREE.WebGLRenderTarget(6*probeSize,probeSize);
+  rangeTarget.scissorTest=true;
+  const probe=new THREE.PerspectiveCamera(45,1,.05,90);
+  const axes=[[1,0,0],[0,1,0],[0,0,1],[-1,0,0],[0,-1,0],[0,0,-1]];
+  const probePixels=new Uint8Array(6*probeSize*probeSize*4);
+  const rangeMaterial=new THREE.ShaderMaterial({
     side:THREE.DoubleSide,
-    uniforms:panoUniforms,
-    vertexShader:`
-      varying vec3 vWorld;
+    vertexShader:`varying vec3 vEye;
       void main(){
-        vWorld=(modelMatrix*vec4(position,1.)).xyz;
-        gl_Position=projectionMatrix*viewMatrix*vec4(vWorld,1.);
+        vEye=(modelViewMatrix*vec4(position,1.)).xyz;
+        gl_Position=projectionMatrix*vec4(vEye,1.);
       }`,
-    fragmentShader:`varying vec3 vWorld;
-      ${panoGLSL}
+    fragmentShader:`varying vec3 vEye;
+      void main(){gl_FragColor=vec4(1./max(-vEye.z,1.),1.,0.,1.);}`
+  });
+  const bgUniforms={...panoUniforms,
+    uForward:{value:new THREE.Vector3()},uRight:{value:new THREE.Vector3()},uUp:{value:new THREE.Vector3()},uTan:{value:new THREE.Vector2()}};
+  const background=new THREE.Mesh(new THREE.PlaneGeometry(2,2),new THREE.ShaderMaterial({
+    uniforms:bgUniforms,depthWrite:false,depthTest:false,
+    vertexShader:'varying vec2 vScreen;void main(){vScreen=position.xy;gl_Position=vec4(position.xy,1.,1.);}',
+    fragmentShader:`varying vec2 vScreen;uniform vec3 uForward,uRight,uUp;uniform vec2 uTan;
+      uniform vec3 uPosA,uNegA,uPosB,uNegB; ${panoGLSL}
+      vec3 photoDirection(vec3 ray,vec3 offset,vec3 positive,vec3 negative){
+        // Intersect the view ray with the fitted walls, floor or ceiling.
+        // Inverse distance stays continuous where two planes meet.
+        vec3 walls=max(ray/max(positive-offset,vec3(.65)),-ray/max(negative+offset,vec3(.65)));
+        vec3 squared=walls*walls;
+        float inverseRange=sqrt(sqrt(dot(squared,squared)));
+        vec3 delta=offset*inverseRange;
+        float alignment=dot(ray,offset)/max(.001,length(offset));
+        float limit=mix(.45,1.8,smoothstep(-.2,.8,alignment));
+        return ray+delta*inversesqrt(1.+dot(delta,delta)/(limit*limit));
+      }
       void main(){
-        vec3 rayA=vWorld-uEyeA,rayB=vWorld-uEyeB;
-        // Prefer a photo captured on the visible side of this wall. Where depth
-        // is known, also reject pixels hidden behind a nearer captured surface.
-        vec3 n=cross(dFdx(vWorld),dFdy(vWorld));
-        n/=max(length(n),.000001);
-        if(dot(n,cameraPosition-vWorld)<0.) n=-n;
-        float va=mix(.8,1.,smoothstep(-.02,.15,dot(n,-normalize(rayA))))*navVisible(uDepthA,rayA);
-        float vb=mix(.8,1.,smoothstep(-.02,.15,dot(n,-normalize(rayB))))*navVisible(uDepthB,rayB);
-        float t=uLongFlight>.5?surfaceBlend(rayA,rayB):smoothstep(.18,.82,uBlend);
-        float wa=(1.-t)*va,wb=t*vb;
-        float blend=(wb+.001*t)/(wa+wb+.001);
-        // When crossing an open doorway the scan mesh can contain a thin face
-        // almost touching the lens. Limit reprojection there to avoid stretched pixels.
-        vec3 sight=vWorld-cameraPosition;
-        float range=length(sight);
-        sight/=max(range,.00001);
-        vec3 offsetA=cameraPosition-uEyeA,offsetB=cameraPosition-uEyeB;
-        // Bound angular displacement when a photo has no observation behind a
-        // nearby object. Distant, well-covered surfaces keep their true parallax.
-        float guard=uLongFlight>.5?1.3:3.;
-        vec3 dirA=sight*max(range,guard*length(offsetA))+offsetA;
-        vec3 dirB=sight*max(range,guard*length(offsetB))+offsetB;
-        float frontA=smoothstep(.35,.8,dot(sight,normalize(rayA)));
-        float frontB=smoothstep(.35,.8,dot(sight,normalize(rayB)));
-        dirA=mix(dirA,rayA,frontA*va);
-        dirB=mix(dirB,rayB,frontB*vb);
-        gl_FragColor=vec4(mix(navCube(uNavA,uYawA,dirA),navCube(uNavB,uYawB,dirB),blend),1.);
+        vec3 ray=normalize(uForward+uRight*vScreen.x*uTan.x+uUp*vScreen.y*uTan.y);
+        vec3 a=photoDirection(ray,cameraPosition-uEyeA,uPosA,uNegA);
+        vec3 b=photoDirection(ray,cameraPosition-uEyeB,uPosB,uNegB);
+        float blend=smoothstep(.38,.62,uBlend);
+        gl_FragColor=vec4(mix(navCube(uNavA,uYawA,a),navCube(uNavB,uYawB,b),blend),1.);
         #include <colorspace_fragment>
       }`
-  });
-  const bgUniforms={...panoUniforms,uForward:{value:new THREE.Vector3()},uRight:{value:new THREE.Vector3()},uUp:{value:new THREE.Vector3()},uTan:{value:new THREE.Vector2()}};
-  const background=new THREE.Mesh(new THREE.PlaneGeometry(2,2),new THREE.ShaderMaterial({uniforms:bgUniforms,depthWrite:false,depthTest:false,
-    vertexShader:'varying vec2 vScreen;void main(){vScreen=position.xy;gl_Position=vec4(position.xy,1.,1.);}',
-    fragmentShader:`varying vec2 vScreen;uniform vec3 uForward,uRight,uUp;uniform vec2 uTan;${panoGLSL}
-      void main(){vec3 ray=normalize(uForward+uRight*vScreen.x*uTan.x+uUp*vScreen.y*uTan.y);
-        // Use the same distant backdrop wherever a scan has missing geometry.
-        vec3 world=cameraPosition+ray*45.;
-        vec3 dirA=world-uEyeA,dirB=world-uEyeB;
-        gl_FragColor=vec4(mix(navCube(uNavA,uYawA,dirA),navCube(uNavB,uYawB,dirB),smoothstep(.05,.95,uBlend)),1.);
-        #include <colorspace_fragment>
-      }`}));background.frustumCulled=false;background.renderOrder=-1000;scene.add(background);
+  }));
+  background.frustumCulled=false;scene.add(background);
+  function captureBounds(id){
+    const photo=panoramas.get(id);
+    if(photo.bounds&&!photo.estimatedBounds)return;
+    photo.estimatedBounds=false;
+    const scan=S[id],target=new THREE.Vector3();
+    probe.position.set(scan.x,scan.y,panoEyeZ(scan));
+    try{
+      axes.forEach(([x,y,z],face)=>{
+        probe.up.set(0,z?1:0,z?0:1);
+        probe.lookAt(target.set(scan.x+x,scan.y+y,probe.position.z+z));
+        rangeTarget.viewport.set(face*probeSize,0,probeSize,probeSize);
+        rangeTarget.scissor.copy(rangeTarget.viewport);
+        renderer.setRenderTarget(rangeTarget);
+        renderer.render(depthScene,probe);
+      });
+      renderer.readRenderTargetPixels(rangeTarget,0,0,probeSize*6,probeSize,probePixels);
+    }finally{renderer.setRenderTarget(null);}
+    photo.bounds=axes.map((axis,face)=>{
+      const ranges=[];
+      for(let y=0;y<probeSize;y++)for(let x=0;x<probeSize;x++){
+        const pixel=4*((y*6+face)*probeSize+x);
+        ranges.push(probePixels[pixel]?255/probePixels[pixel]:80);
+      }
+      ranges.sort((a,b)=>a-b);
+      const distance=ranges[Math.floor(ranges.length*.6)];
+      // A missing floor sample still has a known human-scale capture height.
+      return face===5?(distance<3.5?Math.max(.8,distance):1.6):Math.max(1.5,distance);
+    });
+  }
   // Show an instruction photo at rest even when its scanner was beside the path.
   const holdUniforms={...bgUniforms,uPhoto:{value:null},uPhotoYaw:{value:0},uOpacity:{value:0}};
   const holdView=new THREE.Mesh(background.geometry,new THREE.ShaderMaterial({
@@ -112,20 +123,18 @@ export async function createSurfaceTravel({host,assetUrl,S,mobile,onPose,loadDep
   }
   async function panorama(id,stats,faceSize=512){const existing=panoramas.get(id);
     if(existing && existing.faceSize>=faceSize)return existing;
-    if(existing){existing.atlas.dispose();existing.depth.dispose();panoramas.delete(id);}
-    const [blobs,depth]=await Promise.all([warmPanorama(id,stats),loadDepth(id,false).catch(()=>null)]);
+    if(existing){existing.atlas.dispose();panoramas.delete(id);}
+    const blobs=await warmPanorama(id,stats);
     const canvas=document.createElement('canvas');canvas.width=3*faceSize;canvas.height=2*faceSize;const ctx=canvas.getContext('2d');
     for(let i=0;i<6;i++){const bitmap=await createImageBitmap(blobs[i]);ctx.drawImage(bitmap,(i%3)*faceSize,Math.floor(i/3)*faceSize,faceSize,faceSize);bitmap.close();}
     const atlas=new THREE.CanvasTexture(canvas);atlas.flipY=false;atlas.colorSpace=THREE.SRGBColorSpace;atlas.generateMipmaps=false;atlas.minFilter=THREE.LinearFilter;
-    const hasDepth=depth&&depth.d.some(value=>value!==0);
-    const values=hasDepth?Float32Array.from(depth.d,value=>value*depth.unit):new Float32Array(1);
-    if(!hasDepth)stats.missingDepthScans=(stats.missingDepthScans||[]).concat(id);
-    const dt=new THREE.DataTexture(values,hasDepth?depth.W:1,hasDepth?depth.H:1,THREE.RedFormat,THREE.FloatType);dt.minFilter=dt.magFilter=THREE.NearestFilter;dt.needsUpdate=true;
-    const result={atlas,depth:dt,faceSize,bytes:canvas.width*canvas.height*4+values.byteLength};panoramas.set(id,result);return result;
+    const result={atlas,faceSize,bytes:canvas.width*canvas.height*4};panoramas.set(id,result);return result;
   }
   function applyPair(a,b,stats){const pa=panoramas.get(a),pb=panoramas.get(b);if(!pa||!pb)return false;
     stats.panoramaPairs=(stats.panoramaPairs||[]).concat([[a,b]]);
-    panoUniforms.uNavA.value=pa.atlas;panoUniforms.uNavB.value=pb.atlas;panoUniforms.uDepthA.value=pa.depth;panoUniforms.uDepthB.value=pb.depth;
+    panoUniforms.uPosA.value.fromArray(pa.bounds);panoUniforms.uNegA.value.fromArray(pa.bounds,3);
+    panoUniforms.uPosB.value.fromArray(pb.bounds);panoUniforms.uNegB.value.fromArray(pb.bounds,3);
+    panoUniforms.uNavA.value=pa.atlas;panoUniforms.uNavB.value=pb.atlas;
     panoUniforms.uEyeA.value.set(S[a].x,S[a].y,panoEyeZ(S[a]));panoUniforms.uEyeB.value.set(S[b].x,S[b].y,panoEyeZ(S[b]));
     panoUniforms.uYawA.value=(S[a].panoYaw||0)*Math.PI/180;panoUniforms.uYawB.value=(S[b].panoYaw||0)*Math.PI/180;
     stats.peakPanoramaGpuBytes=Math.max(stats.peakPanoramaGpuBytes||0,pa.bytes+pb.bytes);return true;
@@ -136,7 +145,7 @@ export async function createSurfaceTravel({host,assetUrl,S,mobile,onPose,loadDep
   const gpu=tile=>tile.batches.reduce((bytes,batch)=>bytes+batch.vertices*3*Float32Array.BYTES_PER_ELEMENT,0);
   function select(p){return sections.filter(tile=>distance(tile,p)<(mobile?8:12));}
   function dispose(record){
-    scene.remove(record.group);
+    depthScene.remove(record.group);
     for(const mesh of record.group.children)mesh.geometry.dispose();
   }
   async function prewarm(points,stats){
@@ -166,7 +175,7 @@ export async function createSurfaceTravel({host,assetUrl,S,mobile,onPose,loadDep
   }
 
   async function load(tile,stats){if(cache.has(tile.id))return cache.get(tile.id);
-    const record={group:new THREE.Group(),gpuBytes:gpu(tile)};record.group.visible=false;scene.add(record.group);
+    const record={group:new THREE.Group(),gpuBytes:gpu(tile)};record.group.visible=false;depthScene.add(record.group);
     try{for(let i=0;i<tile.batches.length;i+=3){await Promise.all(tile.batches.slice(i,i+3).map(async batch=>{
       const response=await fetch(assetUrl('surface-v1/'+batch.geometry),{signal:AbortSignal.timeout(30000)});
       if(!response.ok)throw new Error('Surface geometry unavailable');
@@ -181,11 +190,19 @@ export async function createSurfaceTravel({host,assetUrl,S,mobile,onPose,loadDep
       }
       const geometry=new THREE.BufferGeometry();
       geometry.setAttribute('position',new THREE.BufferAttribute(positions,3));
-      record.group.add(new THREE.Mesh(geometry,photoMaterial));
+      record.group.add(new THREE.Mesh(geometry,rangeMaterial));
     }));}cache.set(tile.id,record);return record;}catch(error){dispose(record);throw error;}
   }
   let viewportKey="";
-  function resize(hfov){const key=[host.clientWidth,host.clientHeight,hfov].join();if(key===viewportKey)return;viewportKey=key;renderer.setSize(host.clientWidth,host.clientHeight,false);camera.aspect=host.clientWidth/Math.max(1,host.clientHeight);camera.fov=2*Math.atan(Math.tan(hfov*Math.PI/360)/camera.aspect)*180/Math.PI;camera.updateProjectionMatrix();}
+  function resize(hfov){
+    const key=[host.clientWidth,host.clientHeight,hfov].join();
+    if(key===viewportKey)return;
+    viewportKey=key;
+    renderer.setSize(host.clientWidth,host.clientHeight,false);
+    camera.aspect=host.clientWidth/Math.max(1,host.clientHeight);
+    camera.fov=2*Math.atan(Math.tan(hfov*Math.PI/360)/camera.aspect)*180/Math.PI;
+    camera.updateProjectionMatrix();
+  }
   // Raise the moving camera by 50 cm. Projection must still originate at
   // the actual capture position, otherwise photographs slide against the mesh.
   const TRAVEL_EYE_OFFSET = 0.5;
@@ -219,24 +236,34 @@ export async function createSurfaceTravel({host,assetUrl,S,mobile,onPose,loadDep
     const startId=ids[0],endId=ids.at(-1);
     const anchors=[{id:startId,d:0}];
     const keep=new Set([startId,endId]);
-    const count=Math.min(mobile?8:12,Math.max(0,Math.ceil(total/8)-1));
-    for(let i=1;i<=count;i++){
-      const d=total*i/(count+1),p=at(d);
-      let best=null,score=10;
-      for(const scan of S){
-        if(!scan||keep.has(scan.id))continue;
-        const dz=eyeZ(scan)-p.z;
-        if(Math.abs(dz)>1.4)continue;
-        const gap=Math.hypot(scan.x-p.x,scan.y-p.y,2*dz);
-        if(gap<score){best=scan;score=gap;}
+    const count=Math.min(mobile?8:12,Math.max(0,Math.ceil(total/4)-1));
+    const spacing=total/(count+1);
+    const candidates=new Map();
+    for(const scan of S){
+      if(!count)break;
+      if(!scan||keep.has(scan.id))continue;
+      for(let k=0;k<points.length-1;k++){
+        const a=points[k],b=points[k+1],length=lengths[k+1]-lengths[k];
+        if(length<.001)continue;
+        const dx=b.x-a.x,dy=b.y-a.y,dz=b.z-a.z;
+        const x=scan.x-a.x,y=scan.y-a.y,z=eyeZ(scan)-a.z;
+        const u=Math.max(0,Math.min(1,(x*dx+y*dy+z*dz)/(length*length)));
+        const offPath=Math.hypot(x-u*dx,y-u*dy,2*(z-u*dz));
+        if(Math.abs(z-u*dz)>1.25||offPath>4.5)continue;
+        const d=lengths[k]+u*length,slot=Math.round(d/spacing);
+        if(slot<1||slot>count)continue;
+        const score=offPath+Math.abs(d-slot*spacing);
+        if(!candidates.has(slot)||score<candidates.get(slot).score)candidates.set(slot,{id:scan.id,d,score});
       }
-      if(best){anchors.push({id:best.id,d});keep.add(best.id);}
+    }
+    for(const anchor of [...candidates.values()].sort((a,b)=>a.d-b.d)){
+      if(!keep.has(anchor.id)){anchors.push(anchor);keep.add(anchor.id);}
     }
     anchors.push({id:endId,d:total});
     const inspectionIds=[...new Set(legs.map(l=>l.photoId).filter(id=>id!=null && S[id]))];
     for(const id of inspectionIds)keep.add(id);
     for(const [id,p] of panoramas)if(!keep.has(id)){
-      p.atlas.dispose();p.depth.dispose();panoramas.delete(id);
+      p.atlas.dispose();panoramas.delete(id);
     }
     async function preparePhotos(){
       await Promise.all([...new Set([startId,endId])].map(id=>panorama(id,stats)));
@@ -248,19 +275,23 @@ export async function createSurfaceTravel({host,assetUrl,S,mobile,onPose,loadDep
       const intermediate=anchors.slice(1,-1);
       for(let i=0;i<intermediate.length;i+=2){
         await Promise.all(intermediate.slice(i,i+2).map(async anchor=>{
-          try{await panorama(anchor.id,stats,mobile?192:256);}
+          try{await panorama(anchor.id,stats,mobile?256:(intermediate.length<=5?512:384));}
           catch{anchor.missing=true;}
         }));
       }
     }
-    await Promise.all([prewarm(points,stats),preparePhotos()]);
+    // A partial mesh or a small GPU budget can still support a continuous dolly.
+    const geometryReady=prewarm(points,stats).then(()=>true,error=>{
+      stats.rangeFallback=String(error.message||error);
+      return false;
+    });
+    const [hasGeometry]=await Promise.all([geometryReady,preparePhotos()]);
     const photos=anchors.filter(a=>!a.missing);
     holdView.visible=false;stats.instructionPhotos=[];
     let pairIndex=-1;
-    panoUniforms.uLongFlight.value=total>8?1:0;
     stats.photoScans=photos.map(a=>a.id);
     stats.pathVertices=points.length;
-    stats.peakTotalGpuBytes=stats.peakGpuBytes+[...panoramas.values()].reduce((sum,p)=>sum+p.bytes,0);
+    stats.peakTotalGpuBytes=(stats.peakGpuBytes||0)+[...panoramas.values()].reduce((sum,p)=>sum+p.bytes,0);
     resize(pose.hfov);
     const flightPose={...pose};stats.headingMode='next-scan';stats.segmentHeadings=[];
     const draw=point=>{
@@ -296,11 +327,14 @@ export async function createSurfaceTravel({host,assetUrl,S,mobile,onPose,loadDep
       if(onPose)onPose({...point,z:cameraZ},flightPose);
     };
     // Compile and upload every route geometry while the stationary panorama still covers us.
-    if(renderer.compileAsync)await renderer.compileAsync(scene,camera);
-    for(const record of cache.values())for(const mesh of record.group.children)mesh.frustumCulled=false;
-    for(const p of panoramas.values()){renderer.initTexture(p.atlas);renderer.initTexture(p.depth);}
+    if(renderer.compileAsync){await renderer.compileAsync(depthScene,camera);await renderer.compileAsync(scene,camera);}
+    for(const p of panoramas.values()){renderer.initTexture(p.atlas);}
+    for(const anchor of photos){
+      const photo=panoramas.get(anchor.id);
+      if(hasGeometry){captureBounds(anchor.id);}
+      else if(!photo.bounds){photo.bounds=[30,30,60,30,30,1.6];photo.estimatedBounds=true;}
+    }
     draw(at(0));
-    for(const record of cache.values())for(const mesh of record.group.children)mesh.frustumCulled=true;
     stats.prepareMs=Math.round(performance.now()-begin);
     el.style.display='block';
     await new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)));
