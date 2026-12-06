@@ -78,28 +78,21 @@ export async function createSurfaceTravel({host,assetUrl,S,mobile,onPose,loadDep
         float guard=uPatchFlight>.5?1.3:3.;
         vec3 dirA=sight*max(range,guard*length(offsetA))+offsetA;
         vec3 dirB=sight*max(range,guard*length(offsetB))+offsetB;
-        // A shared surface point registers the two photographs as the camera
-        // advances. Only clamp parallax for grazing or back-projected surfaces.
-        float road=smoothstep(.65,.9,n.z)*step(vWorld.z,cameraPosition.z-.15);
         float frontA=smoothstep(.35,.8,dot(sight,normalize(rayA)));
         float frontB=smoothstep(.35,.8,dot(sight,normalize(rayB)));
-        dirA=mix(dirA,rayA,max(road,frontA*va));
-        dirB=mix(dirB,rayB,max(road,frontB*vb));
-        blend=mix(blend,smoothstep(.2,.8,uBlend),road);
+        dirA=mix(dirA,rayA,frontA*va);
+        dirB=mix(dirB,rayB,frontB*vb);
         gl_FragColor=vec4(mix(navCube(uNavA,uYawA,dirA),navCube(uNavB,uYawB,dirB),blend),1.);
         #include <colorspace_fragment>
       }`
   });
-  const bgUniforms={...panoUniforms,uForward:{value:new THREE.Vector3()},uRight:{value:new THREE.Vector3()},uUp:{value:new THREE.Vector3()},uTan:{value:new THREE.Vector2()},uEyeHeight:{value:1.6}};
+  const bgUniforms={...panoUniforms,uForward:{value:new THREE.Vector3()},uRight:{value:new THREE.Vector3()},uUp:{value:new THREE.Vector3()},uTan:{value:new THREE.Vector2()}};
   const background=new THREE.Mesh(new THREE.PlaneGeometry(2,2),new THREE.ShaderMaterial({uniforms:bgUniforms,depthWrite:false,depthTest:false,
     vertexShader:'varying vec2 vScreen;void main(){vScreen=position.xy;gl_Position=vec4(position.xy,1.,1.);}',
-    fragmentShader:`varying vec2 vScreen;uniform vec3 uForward,uRight,uUp;uniform vec2 uTan;uniform float uEyeHeight;${panoGLSL}
+    fragmentShader:`varying vec2 vScreen;uniform vec3 uForward,uRight,uUp;uniform vec2 uTan;${panoGLSL}
       void main(){vec3 ray=normalize(uForward+uRight*vScreen.x*uTan.x+uUp*vScreen.y*uTan.y);
-        // In gaps in the scanned road, intersect the view ray with a local
-        // ground plane. Both panoramas then refer to the same piece of pavement.
-        float groundRange=clamp(uEyeHeight/max(-ray.z,.001),.3,45.);
-        float range=mix(45.,groundRange,smoothstep(.04,.2,-ray.z));
-        vec3 world=cameraPosition+ray*range;
+        // Use the same distant backdrop wherever a scan has missing geometry.
+        vec3 world=cameraPosition+ray*45.;
         vec3 dirA=world-uEyeA,dirB=world-uEyeB;
         gl_FragColor=vec4(mix(navCube(uNavA,uYawA,dirA),navCube(uNavB,uYawB,dirB),smoothstep(.05,.95,uBlend)),1.);
         #include <colorspace_fragment>
@@ -283,7 +276,6 @@ export async function createSurfaceTravel({host,assetUrl,S,mobile,onPose,loadDep
       const lift=ramp*ramp*(3-2*ramp);
       const cameraZ=point.z-TRAVEL_EYE_OFFSET*(1-lift);
       camera.position.set(point.x,point.y,cameraZ);
-      bgUniforms.uEyeHeight.value=1.6+TRAVEL_EYE_OFFSET*lift;
       const nextIndex=point.nextIndex||1,next=points[nextIndex],previous=points[nextIndex-1];
       const ahead=at(Math.min(total,total*point.progress+.8));
       direction.set(ahead.x-point.x,ahead.y-point.y,ahead.z-point.z);

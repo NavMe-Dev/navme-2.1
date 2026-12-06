@@ -21,7 +21,7 @@ async function simulateFlight(scans,ids,cameraPath){
     performance:{now:()=>now},panoramaBlobs:new Map(),panoramas:new Map(),cache:new Map(),warm:new Map(),
     prewarm:async()=>{},panorama:async id=>{loaded.push(id);ctx.panoramas.set(id,{atlas:id,bytes:1})},applyPair:(a,b)=>pairs.push([a,b]),resize(){},
     camera:{position:new Vector(),aspect:1,lookAt(){}},scene:{},el:{style:{}},
-    bgUniforms:Object.fromEntries(['uForward','uRight','uUp','uTan','uEyeHeight'].map(k=>[k,{value:new Vector()}])),panoUniforms:{uBlend:{value:0},uPatchFlight:{value:0}},
+    bgUniforms:Object.fromEntries(['uForward','uRight','uUp','uTan'].map(k=>[k,{value:new Vector()}])),panoUniforms:{uBlend:{value:0},uPatchFlight:{value:0}},
     renderer:{initTexture(){},render(){blends.push(ctx.panoUniforms.uBlend.value);if(ctx.holdView.visible)heldFrames.push([now,ctx.camera.position.x,ctx.holdUniforms.uPhoto.value])}},onPose:p=>{if(p){positions.push(p.x);heights.push(p.z);cameraYs.push(p.y)}},
     requestAnimationFrame:f=>queueMicrotask(()=>{now+=50;f(now)})};
   vm.createContext(ctx);vm.runInContext(source.slice(source.indexOf('  const TRAVEL_EYE_OFFSET'),source.indexOf('  return{flyRoute};')),ctx);
