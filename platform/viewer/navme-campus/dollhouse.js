@@ -2,6 +2,7 @@
 // ceiling cut, scan floor texture + architectural plan lines underneath, progressive chunk loading,
 // decluttered room labels, clickable sweep markers and tags. Falls back to legacy dollhouse.bin if dh2.json is missing.
 import * as THREE from './vendor/three.module.min.js';
+import {loadCampusOverview} from './campus-overview.js';
 import {OrbitControls} from './vendor/OrbitControls.js';
 async function inflate(buf){const ds=new DecompressionStream('deflate');return new Uint8Array(await new Response(new Blob([buf]).stream().pipeThrough(ds)).arrayBuffer());}
 const VS=`uniform float uSize,uScale,uCut,uFloor,uMin,uMax;uniform int uTrimN;uniform vec3 uTMin[32];uniform vec3 uTMax[32];attribute vec3 nrm;varying vec3 vC;
@@ -38,7 +39,8 @@ export async function createDollhouse(host,{assetUrl,M,S,ROOMS,PLAN,onSweep,onTa
   const mat=new THREE.ShaderMaterial({uniforms:uni,vertexShader:VS,fragmentShader:FS,vertexColors:true});
   const ptsGroup=new THREE.Group();scene.add(ptsGroup);
   // dh5 spans the whole campus and distributes each progressive chunk across it.
-  let info=null;for(const f of (dhFile?[dhFile]:(mobileDH?['dh5','dh4m','dh4','dh3','dh2']:['dh5','dh4','dh3','dh2']))){try{const r=await fetch(A(f+'.json'));if(r.ok){info=await r.json();stats.file=f;break;}}catch(e){}}
+  const overview=dhFile?null:await loadCampusOverview(scene,S,uni,stats).catch(error=>{console.warn(error);return null;});
+  let info=null;if(!overview)for(const f of (dhFile?[dhFile]:(mobileDH?['dh5','dh4m','dh4','dh3','dh2']:['dh5','dh4','dh3','dh2']))){try{const r=await fetch(A(f+'.json'));if(r.ok){info=await r.json();stats.file=f;break;}}catch(e){}}
   const bb=new THREE.Box3();
   function addChunk(u8,n,origin,scale){const q=new Uint16Array(u8.buffer,u8.byteOffset,n*3),col=new Uint8Array(u8.buffer,u8.byteOffset+n*6,n*3),nr=new Uint8Array(u8.buffer,u8.byteOffset+n*9,n*3);
     const pos=new Float32Array(n*3);for(let i=0;i<n;i++){pos[3*i]=origin[0]+q[3*i]*scale[0];pos[3*i+1]=origin[1]+q[3*i+1]*scale[1];pos[3*i+2]=origin[2]+q[3*i+2]*scale[2];}
@@ -46,7 +48,11 @@ export async function createDollhouse(host,{assetUrl,M,S,ROOMS,PLAN,onSweep,onTa
     g.setAttribute('nrm',new THREE.BufferAttribute(new Uint8Array(nr),3,true));g.computeBoundingBox();bb.union(g.boundingBox);
     const p=new THREE.Points(g,mat);p.frustumCulled=false;ptsGroup.add(p);stats.points+=n;}
   let rest=Promise.resolve();
-  if(info){
+  if(overview){
+    stats.file='campus-overview';stats.firstChunkMs=Math.round(performance.now()-t0);
+    bb.copy(overview.bounds);rest=overview.ready;
+    scene.background.set('#172622');cam.fov=64;cam.updateProjectionMatrix();
+  }else if(info){
     // Slightly larger splats close small gaps between sampled cloud points on
     // touch devices while retaining the source colour and normal detail.
     uni.uSize.value=(info.splatSize||info.voxel*1.9)*(mobileDH?1.2:1);
@@ -110,7 +116,9 @@ export async function createDollhouse(host,{assetUrl,M,S,ROOMS,PLAN,onSweep,onTa
     return{el,r,pri:(r.scanned?1e6:0)+(r.sf||0),p:new THREE.Vector3(r.label[0],r.label[1],floorZ+0.2),w:0,h:0};}).sort((a,b)=>b.pri-a.pri);
   let labelsOn=true,visible=false,hovered=-1,current=-1,lastKey='',flying=false;
   // default camera: oblique view from the south fitted to the model
-  function home(){const asp=Math.max(0.5,host.clientWidth/Math.max(1,host.clientHeight));const tilt=38*Math.PI/180;
+  function home(){
+    if(overview && allFloors){overview.home(cam,ctl);return;}
+    const asp=Math.max(0.5,host.clientWidth/Math.max(1,host.clientHeight));const tilt=38*Math.PI/180;
     const local=allFloors?S:S.filter(s=>Math.abs(s.floor-floorZ)<0.75);
     const xs=local.map(s=>s.x),ys=local.map(s=>s.y);
     const minX=xs.length?Math.min(...xs):c.x-sz.x/2,maxX=xs.length?Math.max(...xs):c.x+sz.x/2;
@@ -138,13 +146,33 @@ export async function createDollhouse(host,{assetUrl,M,S,ROOMS,PLAN,onSweep,onTa
       const sx=(proj.x+1)/2*r.width+r.left,sy=(1-proj.y)/2*r.height+r.top;const d=(sx-e.clientX)*(sx-e.clientX)+(sy-e.clientY)*(sy-e.clientY);if(d<bd){bd=d;best=i;}}
     return best>=0?{id:best,dist:Math.sqrt(bd)}:null;}
   function eventRect(e){const r=renderer.domElement.getBoundingClientRect();return{r,nx:(e.clientX-r.left)/Math.max(1,r.width),ny:(e.clientY-r.top)/Math.max(1,r.height)};}
-  function pick(e){const {r,nx,ny}=eventRect(e);v2.set(nx*2-1,-(ny*2-1));ray.setFromCamera(v2,cam);
+  function pick(e,hover=false){const {r,nx,ny}=eventRect(e);v2.set(nx*2-1,-(ny*2-1));ray.setFromCamera(v2,cam);
     const screen={x:e.clientX,y:e.clientY,nx,ny};
     const mh=(ray.intersectObject(hits)[0]||ray.intersectObject(marks)[0]);
     if(mh&&mh.instanceId!=null){const s=S[mh.instanceId];return{type:'sweep',hitType:'marker',id:mh.instanceId,point:{x:s.x,y:s.y,z:s.floor},screen};}
     const th=ray.intersectObjects(tagGroup.children)[0];
     if(th)return{type:'tag',hitType:'tag',id:th.object.userData.id,point:{x:th.point.x,y:th.point.y,z:th.point.z},screen};
     if(hitOpts.clickToWalkthrough){
+      if(overview && !hover){
+        const hit=ray.intersectObjects(overview.group.children,false).find(h=>{
+          const p=h.point;
+          if(p.z<uni.uMin.value || p.z>uni.uMax.value)return false;
+          for(let i=0;i<uni.uTrimN.value;i++){
+            const lo=uni.uTMin.value[i],hi=uni.uTMax.value[i];
+            if(p.x>=lo.x&&p.x<=hi.x&&p.y>=lo.y&&p.y<=hi.y&&p.z>=lo.z&&p.z<=hi.z)return false;
+          }
+          return true;
+        });
+        if(hit){
+          const p=hit.point;let id=-1,distance=Infinity;
+          for(const s of S){
+            if(!allFloors && Math.abs(s.floor-floorZ)>=.75)continue;
+            const d=(s.x-p.x)**2+(s.y-p.y)**2+(s.z-p.z)**2;
+            if(d<distance){distance=d;id=s.id;}
+          }
+          if(id>=0)return{type:'sweep',hitType:'model',id,point:{x:p.x,y:p.y,z:p.z},screen};
+        }
+      }
       const ph=ray.intersectObject(proxy,true)[0];
       if(ph){const ns=nearestSweep(ph.point.x,ph.point.y);return{type:'sweep',hitType:'model',id:ns.id,point:{x:ph.point.x,y:ph.point.y,z:ph.point.z},screen,dist:ns.dist};}
       if(ray.ray.intersectPlane(fplane,hitP)&&onModel(hitP.x,hitP.y)){const ns=nearestSweep(hitP.x,hitP.y);return{type:'sweep',hitType:'floor',id:ns.id,point:{x:hitP.x,y:hitP.y,z:hitP.z},screen,dist:ns.dist};}
@@ -183,7 +211,7 @@ export async function createDollhouse(host,{assetUrl,M,S,ROOMS,PLAN,onSweep,onTa
     const hit=pick({clientX:d.x,clientY:d.y});if(!hit)return;
     if(hit.type==='sweep')onSweep(hit.id,hit);else onTag(hit.id);};
   renderer.domElement.addEventListener('pointerdown',startTap);
-  renderer.domElement.addEventListener('pointermove',e=>{if(trimMode||trimDrag||flying)return;const p=pick(e);const id=p&&p.type==='sweep'?p.id:-1;
+  renderer.domElement.addEventListener('pointermove',e=>{if(trimMode||trimDrag||flying)return;const p=pick(e,true);const id=p&&p.type==='sweep'?p.id:-1;
     renderer.domElement.style.cursor=p?'pointer':'grab';showHover(id);});
   renderer.domElement.addEventListener('pointerup',endTap);
   renderer.domElement.addEventListener('pointercancel',()=>{down=null;});
@@ -333,9 +361,10 @@ export async function createDollhouse(host,{assetUrl,M,S,ROOMS,PLAN,onSweep,onTa
   function setHitOptions(o={}){if(o.screenRadius!=null)hitOpts.screenRadius=+o.screenRadius;if(o.touchScreenRadius!=null)hitOpts.touchScreenRadius=+o.touchScreenRadius;
     if(o.clickToWalkthrough!=null)hitOpts.clickToWalkthrough=!!o.clickToWalkthrough;return getHitOptions();}
   function getHitOptions(){return{screenRadius:hitOpts.screenRadius,touchScreenRadius:hitOpts.touchScreenRadius,clickToWalkthrough:!!hitOpts.clickToWalkthrough};}
+  let firstShow=true;
   window.__dh={cam,ctl,marks,hits,S,home,stats,pick,pickAt,flyToSweep,viewRotation,setMarkerSize,getMarkerSize,setHitOptions,getHitOptions,renderer};
   return{
-    show(){if(visible)return;visible=true;resize();lastKey='';frame();},
+    show(){if(visible)return;visible=true;resize();if(firstShow && overview)home();firstShow=false;lastKey='';frame();},
     hide(){visible=false;cancelAnimationFrame(frameId);},
     setCurrent(id){if(current>=0)marks.setColorAt(current,new THREE.Color(0xffffff));current=id;if(id>=0){marks.setColorAt(id,new THREE.Color(0xe53935));const s=S[id];curMark.position.set(s.x,s.y,s.floor+0.6);
       const nearest=floorLevels.reduce((best,z)=>Math.abs(z-s.floor)<Math.abs(best-s.floor)?z:best,floorLevels[0]);

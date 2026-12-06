@@ -13,3 +13,9 @@ The input directory contains `meta.json`, the six WebP faces under `tiles/<scan>
 The builder checks visibility from nearby capture positions to triangle centers across the full campus mesh. It records a fixed capture for each supported triangle. The viewer calculates photograph coordinates from the surface position in the original model. Unsupported triangles use vertex colors sampled from the exported surface texture.
 
 The overview uses a reduced mesh. Zoom near a building or enter a scan to load the corresponding full-detail tiles. Photograph loading is bounded by proximity. Buildings and interiors are limited to the surfaces present in the input scan.
+
+The wayfinding dollhouse uses the same colored overview triangles and camera framing. Rebuild its portable, progressively loaded packages after changing the campus model.
+
+```sh
+python3 platform/tools/campus_model/pack_overview.py dashboard/public/campus-model/model.local dashboard/public/campus-model/overview
+```

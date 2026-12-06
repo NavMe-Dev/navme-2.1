@@ -1,6 +1,8 @@
 import * as THREE from '../wayfinding/navme-campus/vendor/three.module.min.js';
 import {OrbitControls} from '../wayfinding/navme-campus/vendor/OrbitControls.js';
 
+import {campusGeometry,frameCampusOverview} from '../wayfinding/navme-campus/campus-geometry.js';
+
 const $=id=>document.getElementById(id);
 const base='./model.local/';
 async function read(name,binary=false){
@@ -29,7 +31,6 @@ async function openCampus(){
     const box=new THREE.Box3(new THREE.Vector3(...info.min),new THREE.Vector3(...info.max));bounds.union(box);
     return {info,box,low:null,high:null,pending:false,retry:0};
   });
-  const target=bounds.getCenter(new THREE.Vector3()),diagonal=bounds.getSize(new THREE.Vector3()).length();
   const active={useScan:{value:false},first:{value:null},second:{value:null},mixScans:{value:0},
     originA:{value:new THREE.Vector3()},originB:{value:new THREE.Vector3()},rotA:{value:new THREE.Vector2()},rotB:{value:new THREE.Vector2()}};
   const sampling=`uniform sampler2D first,second;uniform vec3 originA,originB;uniform vec2 rotA,rotB;uniform float mixScans;uniform bool useScan;
@@ -61,19 +62,7 @@ async function openCampus(){
   }));
   sky.frustumCulled=false;sky.renderOrder=-1;sky.visible=false;scene.add(sky);
   function mesh(tile,buffer,low){
-    const t=tile.info,n=low?t.lod:t.n,indices=low?t.indices:0;
-    if(buffer.byteLength!==9*n+4*indices)throw new Error('Invalid tile '+t.id);
-    const packed=new Uint16Array(buffer,0,n*3),xyz=new Float32Array(n*3);
-    for(let j=0;j<3;j++){
-      const scale=(t.max[j]-t.min[j])/65535;
-      for(let i=j;i<xyz.length;i+=3)xyz[i]=t.min[j]+scale*packed[i];
-    }
-    const g=new THREE.BufferGeometry();
-    g.setAttribute('position',new THREE.BufferAttribute(xyz,3));
-    g.setAttribute('color',new THREE.BufferAttribute(new Uint8Array(buffer,6*n,3*n),3,true));
-    if(low)g.setIndex(new THREE.BufferAttribute(new Uint32Array(buffer.slice(9*n)),1));
-    else{let offset=0;t.groups.forEach(([,count],i)=>{g.addGroup(offset,count,i);offset+=count;});}
-    g.boundingBox=tile.box;g.computeBoundingSphere();
+    const t=tile.info,g=campusGeometry(t,tile.box,buffer,low);
     const object=new THREE.Mesh(g,low?colorMaterial:t.groups.map(()=>colorMaterial));scene.add(object);return object;
   }
   let current=null,walk=null,yaw=0,pitch=0;
@@ -82,20 +71,8 @@ async function openCampus(){
   }
   resize();addEventListener('resize',resize);
   function home(){
-    walk=null;current=null;orbit.enabled=true;orbit.target.copy(target);
-    camera.position.copy(target).addScaledVector(new THREE.Vector3(.55,-.83,.7).normalize(),diagonal*.94/Math.min(1,camera.aspect));
-    for(let pass=0;pass<4;pass++){
-      orbit.update();camera.updateMatrixWorld();
-      const rect=new THREE.Box2();
-      for(const t of tiles)for(const x of [t.box.min.x,t.box.max.x])for(const y of [t.box.min.y,t.box.max.y])for(const z of [t.box.min.z,t.box.max.z]){
-        const p=new THREE.Vector3(x,y,z).project(camera);rect.expandByPoint(new THREE.Vector2(p.x,p.y));
-      }
-      const offset=camera.position.clone().sub(orbit.target),halfHeight=offset.length()*Math.tan(THREE.MathUtils.degToRad(camera.fov*.5));
-      const center=rect.getCenter(new THREE.Vector2()),size=rect.getSize(new THREE.Vector2());
-      orbit.target.addScaledVector(new THREE.Vector3().setFromMatrixColumn(camera.matrixWorld,0),center.x*halfHeight*camera.aspect);
-      orbit.target.addScaledVector(new THREE.Vector3().setFromMatrixColumn(camera.matrixWorld,1),center.y*halfHeight);
-      camera.position.copy(orbit.target).addScaledVector(offset,THREE.MathUtils.clamp(Math.max(size.x/1.78,size.y/1.48),.78,1.35));
-    }
+    walk=null;current=null;orbit.enabled=true;
+    frameCampusOverview(camera,orbit,bounds,tiles.map(t=>t.box));
     orbit.update();$('place').value='';$('steps').hidden=true;
     $('hint').textContent='Drag to orbit · Scroll or pinch to zoom · Double-click to enter';
   }
