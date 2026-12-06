@@ -711,22 +711,22 @@ async function enterWalkthroughFromDollhouse(id,info={}){id=+id;if(!(id>=0&&id<S
   try{await ensureDollhouse();const s=S[id];const point=info.point||{x:s.x,y:s.y,z:s.floor};
     emit('dollhouse.pick',{sweep:id,point,source:info.source||'click',hitType:info.hitType||info.type||'sweep',screen:info.screen||null});
     const ms=reduceMotion.matches?0:(info.flyMs!=null?+info.flyMs:800);
-    if(dh.flyToSweep)await dh.flyToSweep(id,{ms,point:info.point});
+    if(dh.flyToSweep)await dh.flyToSweep(id,{ms,handoff:true,hfov:viewer.getHfov()});
     const dhRot=dh.viewRotation?dh.viewRotation():undefined;
     const rot=dhRot?{...dhRot,y:panoYaw(dhRot.y,id)}:undefined;
     const snap=snapshotDh();
     return await goTo(id,{transition:'fade',rotation:rot,fromDollhouse:true,dhSnap:snap,transitionTime:info.fadeMs!=null?+info.fadeMs:500});}
-  finally{dhEntering=false;}}
+  finally{dh?.finishEntry?.();dhEntering=false;}}
 let surfaceTravelLoading=null,surfacePose=null;
 function ensureSurfaceTravel(){
-  if(!surfaceTravelLoading)surfaceTravelLoading=import('./surface-travel.js?v=dolly-unified1')
+  if(!surfaceTravelLoading)surfaceTravelLoading=import('./surface-travel.js?v=smooth-interior1')
     .then(mod=>mod.createSurfaceTravel({host:$('#inside'),assetUrl:A,S,loadDepth,mobile:IS_MOBILE,onPose:(point,view)=>{surfacePose=point?{sweep:cur,mode,position:point,rotation:{x:view.pitch,y:panoYaw(view.yaw,cur)},worldRotation:{x:view.pitch,y:view.yaw},hfov:view.hfov}:null;lastPose='';if(!point){const s=S[cur],pose={sweep:cur,mode,position:{x:s.x,y:s.y,z:s.z},rotation:{x:viewer.getPitch(),y:viewer.getYaw()},worldRotation:{x:viewer.getPitch(),y:worldYaw(viewer.getYaw(),cur)},hfov:viewer.getHfov()};OB['camera.pose'].set(pose);emit('camera.move',pose);}}}))
     .catch(error=>{surfaceTravelLoading=null;throw error;});
   return surfaceTravelLoading;
 }
 function ensureDollhouse(){if(dh)return Promise.resolve(dh);if(dhLoading)return dhLoading;
   const dhFile=/^dh[2345]$/.test(Q.get('dh')||'')?Q.get('dh'):undefined;
-  dhLoading=import('./dollhouse.js?v=20261205cloudflight8').then(mod=>mod.createDollhouse($('#dh'),{assetUrl:A,M,S,ROOMS,PLAN,dhFile,mobile:IS_MOBILE,touch:IS_TOUCH,onSweep:(id,info)=>enterWalkthroughFromDollhouse(id,Object.assign({source:'click'},info||{})),
+  dhLoading=import('./dollhouse.js?v=smooth-interior1').then(mod=>mod.createDollhouse($('#dh'),{assetUrl:A,M,S,ROOMS,PLAN,dhFile,mobile:IS_MOBILE,touch:IS_TOUCH,onSweep:(id,info)=>enterWalkthroughFromDollhouse(id,Object.assign({source:'click'},info||{})),
     onTag:id=>String(id).startsWith('category:')?emit('category.select',{id:String(id).slice(9)}):navigateTag(id),onTrimDrawn:b=>{trimAdd([Object.assign(b,{label:'Trim '+(OB['trim.data'].get().length+1)})]);}})).then(d=>{dh=d;d.setCurrent(cur);d.setTags(OB['tag.data'].get());d.setLabelsVisible(labelsVisible);
     d.setTrims(OB['trim.data'].get(),trimUI);$('#loading').style.display='none';return d;});
   return dhLoading;}

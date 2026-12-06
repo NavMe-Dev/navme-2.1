@@ -16,17 +16,17 @@ class Vector{
   crossVectors(a,b){return this.set(a.y*b.z-a.z*b.y,a.z*b.x-a.x*b.z,a.x*b.y-a.y*b.x)}
 }
 async function simulateFlight(scans,ids,cameraPath){
-  let now=0,startCount=0;const loaded=[],pairs=[],blends=[],positions=[],heights=[],cameraYs=[],heldFrames=[];
+  let now=0,startCount=0;const loaded=[],pairs=[],blends=[],positions=[],heights=[],cameraYs=[],headings=[],heldFrames=[];
   const ctx={lost:false,mobile:false,holdView:{visible:false},holdUniforms:{uPhoto:{},uPhotoYaw:{},uOpacity:{}},THREE:{Vector3:Vector},S:scans,
     performance:{now:()=>now},panoramaBlobs:new Map(),panoramas:new Map(),cache:new Map(),warm:new Map(),
     prewarm:async()=>{},panorama:async id=>{loaded.push(id);ctx.panoramas.set(id,{atlas:id,bytes:1})},applyPair:(a,b)=>pairs.push([a,b]),resize(){},
     camera:{position:new Vector(),aspect:1,lookAt(){}},scene:{},el:{style:{}},
-    bgUniforms:Object.fromEntries(['uForward','uRight','uUp','uTan'].map(k=>[k,{value:new Vector()}])),panoUniforms:{uBlend:{value:0},uPatchFlight:{value:0}},
-    renderer:{initTexture(){},render(){blends.push(ctx.panoUniforms.uBlend.value);if(ctx.holdView.visible)heldFrames.push([now,ctx.camera.position.x,ctx.holdUniforms.uPhoto.value])}},onPose:p=>{if(p){positions.push(p.x);heights.push(p.z);cameraYs.push(p.y)}},
+    bgUniforms:Object.fromEntries(['uForward','uRight','uUp','uTan'].map(k=>[k,{value:new Vector()}])),panoUniforms:{uBlend:{value:0},uLongFlight:{value:0}},
+    renderer:{initTexture(){},render(){blends.push(ctx.panoUniforms.uBlend.value);if(ctx.holdView.visible)heldFrames.push([now,ctx.camera.position.x,ctx.holdUniforms.uPhoto.value])}},onPose:(p,pose)=>{if(p){headings.push(pose.yaw);positions.push(p.x);heights.push(p.z);cameraYs.push(p.y)}},
     requestAnimationFrame:f=>queueMicrotask(()=>{now+=50;f(now)})};
   vm.createContext(ctx);vm.runInContext(source.slice(source.indexOf('  const TRAVEL_EYE_OFFSET'),source.indexOf('  return{flyRoute};')),ctx);
   const stats={},release=await ctx.flyRoute(ids,{cameraPath,yaw:0,pitch:0,hfov:90},900,stats,()=>startCount++);
-  return {ctx,stats,release,loaded,pairs,blends,positions,heights,cameraYs,startCount,heldFrames};
+  return {ctx,stats,release,loaded,pairs,blends,positions,heights,cameraYs,headings,startCount,heldFrames};
 }
 test('long flights use intermediate photos while the camera stays on its route',async()=>{
   const scans=[0,8,16,24].map((x,id)=>({id,x,y:id===1||id===2?1:0,z:1.6}));
@@ -34,13 +34,13 @@ test('long flights use intermediate photos while the camera stays on its route',
   assert.deepEqual(Array.from(f.stats.photoScans),[0,1,2,3]);
   assert.deepEqual(f.pairs,[[0,1],[1,2],[2,3]]);
   assert(f.cameraYs.every(y=>y===0));
-  assert.equal(f.ctx.panoUniforms.uPatchFlight.value,1);
+  assert.equal(f.ctx.panoUniforms.uLongFlight.value,1);
   f.release();
 });
 test('short mesh flights cross intermediate scans with only their endpoint photos',async()=>{
   const {ctx,stats,release,loaded,pairs,blends,positions,heights,startCount}=await simulateFlight(
     [0,1,2,3].map(x=>({id:x,x,y:0,z:1.6})),[0,1,2,3]);
-  assert.equal(ctx.panoUniforms.uPatchFlight.value,0);
+  assert.equal(ctx.panoUniforms.uLongFlight.value,0);
   assert.equal(stats.eyeHeightOffset,.5);assert.equal(heights[0],1.6);assert.equal(heights.at(-1),1.6);assert.equal(Math.max(...heights),2.1);
   assert.equal(vm.runInContext('panoEyeZ(S[0])',ctx),1.6);
   assert.deepEqual(loaded,[0,3]);assert.deepEqual(pairs,[[0,3]]);assert.equal(startCount,1);
@@ -100,5 +100,15 @@ test('the instruction panorama is displayed at rest and the dolly resumes from t
   assert(f.heldFrames.every(([,x,photo])=>x===3 && photo===2));
   assert(f.heldFrames.at(-1)[0]-f.heldFrames[0][0]>=1300);
   assert.equal(f.positions.at(-1),6);
+  f.release();
+});
+
+test('the camera eases its heading through a corner and lands facing the final corridor',async()=>{
+  const scans=[{id:0,x:0,y:0,z:1.6},{id:1,x:4,y:4,z:1.6}];
+  const f=await simulateFlight(scans,[0,1],[scans[0],{x:4,y:0,z:1.6},scans[1]]);
+  assert.equal(Math.abs(f.headings[0]),0);
+  assert(f.headings.some(yaw=>yaw < -50 && yaw > -80));
+  assert.equal(f.headings.at(-1),-90);
+  assert(f.headings.slice(1).every((v,i)=>Math.abs(v-f.headings[i])<35));
   f.release();
 });

@@ -207,24 +207,52 @@ export async function createDollhouse(host,{assetUrl,M,S,ROOMS,PLAN,onSweep,onTa
       const x=(tmp.x+1)/2*w,y=(1-tmp.y)/2*h;if(!L.w){el.style.display='block';L.w=el.offsetWidth+6;L.h=el.offsetHeight+4;}
       const R=[x-L.w/2,y-L.h/2,x+L.w/2,y+L.h/2];if(placed.some(q=>R[0]<q[2]&&R[2]>q[0]&&R[1]<q[3]&&R[3]>q[1])){el.style.display='none';continue;}
       placed.push(R);el.style.display='block';el.style.left=x+'px';el.style.top=y+'px';}}
-  function frame(){if(!visible)return;requestAnimationFrame(frame);if(!flying)ctl.update();renderer.render(scene,cam);
+  let frameId=0;
+  function frame(){if(!visible)return;frameId=requestAnimationFrame(frame);if(!flying)ctl.update();renderer.render(scene,cam);
     const key=cam.position.toArray().map(v=>v.toFixed(2)).join()+labelsOn;if(key!==lastKey){lastKey=key;layoutLabels();}}
   function easeInOut(t){return t<0.5?2*t*t:1-Math.pow(-2*t+2,2)/2;}
   function viewRotation(){const d=ctl.target.clone().sub(cam.position);const L=Math.hypot(d.x,d.y,d.z)||1;
     return{x:Math.asin(Math.max(-1,Math.min(1,d.z/L)))*180/Math.PI,y:Math.atan2(-d.y,d.x)*180/Math.PI};}
-  function flyToSweep(id,opts={}){id=+id;if(!(id>=0&&id<S.length))return Promise.reject(new Error('unknown sweep '+id));
-    const s=S[id],ms=Math.max(0,Math.min(2000,opts.ms!=null?+opts.ms:800));
-    const startPos=cam.position.clone(),startTarget=ctl.target.clone();
-    const eye=new THREE.Vector3(s.x,s.y,s.z);
-    const horiz=new THREE.Vector3(eye.x-startPos.x,eye.y-startPos.y,0);if(horiz.lengthSq()<1e-6)horiz.set(0,1,0);horiz.normalize();
-    const endPos=eye.clone().addScaledVector(horiz,-0.2);endPos.z=s.z;
-    const endTarget=eye.clone().add(horiz);endTarget.z=s.z;
-    hoverDisc.visible=false;flying=true;ctl.enabled=false;const damp=ctl.enableDamping;ctl.enableDamping=false;
-    const finish=()=>{cam.position.copy(endPos);ctl.target.copy(endTarget);ctl.update();ctl.enableDamping=damp;ctl.enabled=true;flying=false;};
-    if(ms<=16){finish();return Promise.resolve(id);}
-    return new Promise(res=>{const t0=performance.now();(function step(){const t=Math.min(1,(performance.now()-t0)/ms),k=easeInOut(t);
-      cam.position.lerpVectors(startPos,endPos,k);ctl.target.lerpVectors(startTarget,endTarget,k);ctl.update();
-      if(t<1)requestAnimationFrame(step);else{finish();res(id);}})();});}
+  let restoreEntry=null;
+  function finishEntry(){
+    if(restoreEntry){restoreEntry();restoreEntry=null;}
+  }
+  async function flyToSweep(id,opts={}){
+    id=+id;if(!(id>=0&&id<S.length))throw new Error('unknown sweep '+id);
+    finishEntry();
+    const scan=S[id],eye=new THREE.Vector3(scan.x,scan.y,scan.z);
+    const start=cam.position.clone(),startTarget=ctl.target.clone();
+    const startQ=cam.quaternion.clone(),startFov=cam.fov;
+    const horizontal=eye.clone().sub(start);horizontal.z=0;
+    if(horizontal.lengthSq()<1e-6){cam.getWorldDirection(horizontal);horizontal.z=0;}
+    if(horizontal.lengthSq()<1e-6)horizontal.set(0,1,0);
+    horizontal.normalize();
+    const endTarget=eye.clone().add(horizontal);
+    const endQ=new THREE.Quaternion().setFromRotationMatrix(new THREE.Matrix4().lookAt(eye,endTarget,cam.up));
+    const endFov=Number.isFinite(opts.hfov)?2*Math.atan(Math.tan(opts.hfov*Math.PI/360)/cam.aspect)*180/Math.PI:startFov;
+    const ms=Math.max(0,Math.min(2000,opts.ms??800));
+    const enabled=ctl.enabled;
+    restoreEntry=()=>{
+      cam.position.copy(start);cam.quaternion.copy(startQ);ctl.target.copy(startTarget);
+      cam.fov=startFov;cam.updateProjectionMatrix();ctl.enabled=enabled;flying=false;
+    };
+    hoverDisc.visible=false;flying=true;ctl.enabled=false;
+    const started=performance.now();
+    await new Promise(resolve=>{
+      function step(now){
+        const t=ms?Math.min(1,(now-started)/ms):1;
+        const u=t*t*t*(t*(6*t-15)+10);
+        cam.position.lerpVectors(start,eye,u);
+        cam.quaternion.slerpQuaternions(startQ,endQ,u);
+        cam.fov=startFov+(endFov-startFov)*u;cam.updateProjectionMatrix();
+        if(t<1)requestAnimationFrame(step);
+        else{ctl.target.copy(endTarget);renderer.render(scene,cam);resolve();}
+      }
+      step(started);
+    });
+    if(!opts.handoff){restoreEntry=null;ctl.enabled=enabled;flying=false;ctl.update();}
+    return id;
+  }
   // Eye-level route flight uses the same world cloud as the overview, without orbit controls.
   async function flyRoute(ids,pose,T,stat){
     if(ids.length<2||ids.some(id=>!S[id]))throw new Error('Invalid cloud route');
@@ -307,7 +335,8 @@ export async function createDollhouse(host,{assetUrl,M,S,ROOMS,PLAN,onSweep,onTa
   function getHitOptions(){return{screenRadius:hitOpts.screenRadius,touchScreenRadius:hitOpts.touchScreenRadius,clickToWalkthrough:!!hitOpts.clickToWalkthrough};}
   window.__dh={cam,ctl,marks,hits,S,home,stats,pick,pickAt,flyToSweep,viewRotation,setMarkerSize,getMarkerSize,setHitOptions,getHitOptions,renderer};
   return{
-    show(){visible=true;resize();lastKey='';frame();},hide(){visible=false;},
+    show(){if(visible)return;visible=true;resize();lastKey='';frame();},
+    hide(){visible=false;cancelAnimationFrame(frameId);},
     setCurrent(id){if(current>=0)marks.setColorAt(current,new THREE.Color(0xffffff));current=id;if(id>=0){marks.setColorAt(id,new THREE.Color(0xe53935));const s=S[id];curMark.position.set(s.x,s.y,s.floor+0.6);
       const nearest=floorLevels.reduce((best,z)=>Math.abs(z-s.floor)<Math.abs(best-s.floor)?z:best,floorLevels[0]);
       if(!allFloors&&nearest!==floorZ)setFloor(nearest);}curMark.visible=id>=0&&(allFloors||Math.abs(S[id].floor-floorZ)<0.75);marks.instanceColor.needsUpdate=true;},
@@ -327,5 +356,5 @@ export async function createDollhouse(host,{assetUrl,M,S,ROOMS,PLAN,onSweep,onTa
       trimGroup.clear();if(showBoxes)for(const t of L){const m=new THREE.Mesh(new THREE.BoxGeometry(1,1,1),new THREE.MeshBasicMaterial({color:0xffb300,transparent:true,opacity:0.12,depthWrite:false}));
         showBox(m,t);trimGroup.add(m);const e=new THREE.LineSegments(new THREE.EdgesGeometry(new THREE.BoxGeometry(1,1,1)),new THREE.LineBasicMaterial({color:0xffb300}));showBox(e,t);trimGroup.add(e);}},
     setTrimMode(on){trimMode=!!on;renderer.domElement.style.cursor=on?'crosshair':'grab';},
-    flyRoute,home,camera:cam,controls:ctl,renderer,pick,pickAt,flyToSweep,viewRotation,setMarkerSize,getMarkerSize,setHitOptions,getHitOptions};
+    flyRoute,finishEntry,home,camera:cam,controls:ctl,renderer,pick,pickAt,flyToSweep,viewRotation,setMarkerSize,getMarkerSize,setHitOptions,getHitOptions};
 }

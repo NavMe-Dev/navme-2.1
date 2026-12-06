@@ -13,10 +13,10 @@ export async function createSurfaceTravel({host,assetUrl,S,mobile,onPose,loadDep
   const scene=new THREE.Scene();scene.background=new THREE.Color('#15171b');
   const camera=new THREE.PerspectiveCamera(60,1,.03,1500);camera.up.set(0,0,1);
   const panoramaBlobs=new Map(),panoramas=new Map(),faceNames=['f','r','b','l','u','d'];
-  const panoUniforms={uNavA:{value:null},uNavB:{value:null},uDepthA:{value:null},uDepthB:{value:null},uEyeA:{value:new THREE.Vector3()},uEyeB:{value:new THREE.Vector3()},uYawA:{value:0},uYawB:{value:0},uBlend:{value:0},uPatchFlight:{value:0}};
+  const panoUniforms={uNavA:{value:null},uNavB:{value:null},uDepthA:{value:null},uDepthB:{value:null},uEyeA:{value:new THREE.Vector3()},uEyeB:{value:new THREE.Vector3()},uYawA:{value:0},uYawB:{value:0},uBlend:{value:0},uLongFlight:{value:0}};
   const panoGLSL=`
     uniform sampler2D uNavA,uNavB,uDepthA,uDepthB;
-    uniform vec3 uEyeA,uEyeB;uniform float uYawA,uYawB,uBlend,uPatchFlight;
+    uniform vec3 uEyeA,uEyeB;uniform float uYawA,uYawB,uBlend,uLongFlight;
     vec3 navCube(sampler2D atlas,float yaw,vec3 d){
       float c=cos(yaw),s=sin(yaw);d=vec3(c*d.x-s*d.y,s*d.x+c*d.y,d.z);
       vec3 a=abs(d);float face,z;vec2 p;
@@ -26,17 +26,12 @@ export async function createSurfaceTravel({host,assetUrl,S,mobile,onPose,loadDep
       p/=max(z,.00001);vec2 uv=clamp(vec2((p.x+1.)*.5,(1.-p.y)*.5),vec2(.0015),vec2(.9985));
       return texture2D(atlas,(vec2(mod(face,3.),floor(face/3.))+uv)/vec2(3.,2.)).rgb;
     }
-    // Each half-metre surface cell contains two triangles. Its world-space
-    // coordinates keep the handoff attached to the wall as the camera turns.
-    float patchBlend(vec3 world,vec3 normal,float progress){
-      vec3 n=abs(normal);
-      vec2 plane=n.z>=max(n.x,n.y)?world.xy:(n.x>=n.y?world.yz:world.xz);
-      vec2 grid=plane*2.,cell=floor(grid),local=fract(grid);
-      float triangle=step(1.,local.x+local.y);
-      vec3 seed=fract(vec3(cell,triangle)*vec3(.1031,.1030,.0973));
-      seed+=dot(seed,seed.yzx+33.33);
-      float center=.22+.56*fract((seed.x+seed.y)*seed.z);
-      return smoothstep(center-.16,center+.16,progress);
+    // Prefer the capture closer to this surface without a seam at triangle edges.
+    float surfaceBlend(vec3 rayA,vec3 rayB){
+      float baseline=max(length(uEyeB-uEyeA),.001);
+      float proximity=clamp((length(rayA)-length(rayB))/baseline,-1.,1.);
+      float t=uBlend+.65*uBlend*(1.-uBlend)*proximity;
+      return smoothstep(.12,.88,t);
     }
     float navVisible(sampler2D depth,vec3 ray){
       float len=length(ray);vec2 uv=vec2((atan(-ray.y,ray.x)+3.14159265)/6.2831853,(1.5707963-asin(clamp(ray.z/max(len,.00001),-1.,1.)))/3.14159265);
@@ -64,7 +59,7 @@ export async function createSurfaceTravel({host,assetUrl,S,mobile,onPose,loadDep
         if(dot(n,cameraPosition-vWorld)<0.) n=-n;
         float va=mix(.8,1.,smoothstep(-.02,.15,dot(n,-normalize(rayA))))*navVisible(uDepthA,rayA);
         float vb=mix(.8,1.,smoothstep(-.02,.15,dot(n,-normalize(rayB))))*navVisible(uDepthB,rayB);
-        float t=uPatchFlight>.5?patchBlend(vWorld,n,uBlend):smoothstep(.18,.82,uBlend);
+        float t=uLongFlight>.5?surfaceBlend(rayA,rayB):smoothstep(.18,.82,uBlend);
         float wa=(1.-t)*va,wb=t*vb;
         float blend=(wb+.001*t)/(wa+wb+.001);
         // When crossing an open doorway the scan mesh can contain a thin face
@@ -75,7 +70,7 @@ export async function createSurfaceTravel({host,assetUrl,S,mobile,onPose,loadDep
         vec3 offsetA=cameraPosition-uEyeA,offsetB=cameraPosition-uEyeB;
         // Bound angular displacement when a photo has no observation behind a
         // nearby object. Distant, well-covered surfaces keep their true parallax.
-        float guard=uPatchFlight>.5?1.3:3.;
+        float guard=uLongFlight>.5?1.3:3.;
         vec3 dirA=sight*max(range,guard*length(offsetA))+offsetA;
         vec3 dirB=sight*max(range,guard*length(offsetB))+offsetB;
         float frontA=smoothstep(.35,.8,dot(sight,normalize(rayA)));
@@ -262,23 +257,25 @@ export async function createSurfaceTravel({host,assetUrl,S,mobile,onPose,loadDep
     const photos=anchors.filter(a=>!a.missing);
     holdView.visible=false;stats.instructionPhotos=[];
     let pairIndex=-1;
-    panoUniforms.uPatchFlight.value=total>8?1:0;
+    panoUniforms.uLongFlight.value=total>8?1:0;
     stats.photoScans=photos.map(a=>a.id);
     stats.pathVertices=points.length;
     stats.peakTotalGpuBytes=stats.peakGpuBytes+[...panoramas.values()].reduce((sum,p)=>sum+p.bytes,0);
     resize(pose.hfov);
     const flightPose={...pose};stats.headingMode='next-scan';stats.segmentHeadings=[];
-    let activeSegment=-1;
     const draw=point=>{
-      if(point.segment!==activeSegment)activeSegment=point.segment;
       resize(pose.hfov);
       const ramp=Math.min(1,Math.max(0,Math.min(point.progress,1-point.progress)*total/.75));
       const lift=ramp*ramp*(3-2*ramp);
       const cameraZ=point.z-TRAVEL_EYE_OFFSET*(1-lift);
       camera.position.set(point.x,point.y,cameraZ);
       const nextIndex=point.nextIndex||1,next=points[nextIndex],previous=points[nextIndex-1];
-      const ahead=at(Math.min(total,total*point.progress+.8));
-      direction.set(ahead.x-point.x,ahead.y-point.y,ahead.z-point.z);
+      // A centered tangent starts a turn before the corner and finishes it
+      // after the corner. Keep the camera itself on the walkable polyline.
+      const d=point.progress*total;
+      const window=Math.min(1.2,d,total-d);
+      const ahead=at(d+window),behind=at(d-window);
+      direction.set(ahead.x-behind.x,ahead.y-behind.y,ahead.z-behind.z);
       if(direction.lengthSq()<1e-8)direction.set(next.x-previous.x,next.y-previous.y,next.z-previous.z);
       if(direction.lengthSq()<1e-8)direction.set(Math.cos(y),-Math.sin(y),0);
       direction.normalize();
@@ -287,7 +284,6 @@ export async function createSurfaceTravel({host,assetUrl,S,mobile,onPose,loadDep
       camera.lookAt(target.copy(camera.position).add(direction));
       bgUniforms.uForward.value.copy(direction);bgUniforms.uRight.value.set(-Math.sin(yaw),-Math.cos(yaw),0);bgUniforms.uUp.value.crossVectors(bgUniforms.uRight.value,direction).normalize();
       bgUniforms.uTan.value.set(Math.tan(pose.hfov*Math.PI/360),Math.tan(pose.hfov*Math.PI/360)/camera.aspect);
-      const d=point.progress*total;
       let index=Math.max(0,pairIndex);
       while(index<photos.length-2 && d>=photos[index+1].d)index++;
       if(index!==pairIndex){
