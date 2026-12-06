@@ -1311,7 +1311,7 @@ function wfDbg(level, source, message, meta) {
 
   // Build stops in distance order along the actual walking path. A nearby scan
   // in another corridor is ineligible when reaching it would require a detour.
-  function navmeRouteStops(points, sweeps, canReach) {
+  function navmeRouteStops(points, sweeps, canReach, instructions=[]) {
     const maxLeg = 18, corridorWidth = 2;
     const path = [points[0]], distances = [0], bends = [];
     for (const p of points.slice(1)) {
@@ -1345,10 +1345,11 @@ function wfDbg(level, source, message, meta) {
         candidates.push({sw,foot,offset,at:distances[i-1]+t*(distances[i]-distances[i-1])});
       }
     }
-    function pick(target,min,max,exclude=[],endpoint=false) {
+    function pick(target,min,max,exclude=[],endpoint=false,preferred=null) {
       const score=c=>Math.hypot(c.at-target,c.offset*1.5);
       const eligible=candidates.filter(c=>c.at>=min && c.at<=max && (endpoint || c.offset<=corridorWidth) && !exclude.includes(c.sw.sid));
-      eligible.sort((a,b)=>score(a)-score(b));
+      const matches=c=>preferred!=null && [c.sw.sid,c.sw.matterport_id,...(c.sw.aliases||[])].some(id=>id!=null && String(id)===String(preferred));
+      eligible.sort((a,b)=>Number(matches(b))-Number(matches(a)) || score(a)-score(b));
       for(const c of eligible) {
         if(c.reachable==null)c.reachable=canReach(c);
         if(c.reachable)return c;
@@ -1362,18 +1363,36 @@ function wfDbg(level, source, message, meta) {
       const a=path[i-1],b=path[i];
       return {at,foot:{x:a.x+t*(b.x-a.x),y:a.y+t*(b.y-a.y),z:a.z+t*(b.z-a.z)}};
     }
-    const length=distances.at(-1), targets=[0,...bends,length], stops=[];
+    // Guidance carries the original Recast vertex, including stair and entrance
+    // instructions that have no horizontal bend. Keep distinct visits on loops.
+    const instructionAt=new Map();
+    for(const step of instructions){
+      if(!step || step.type==="walk")continue;
+      const ctx=step.image_context;
+      const point=points[ctx?.path_index ?? step.i] || step.pt ||
+        (step.point && {x:step.point.x,y:-step.point.z,z:step.point.y});
+      if(!point)continue;
+      const sourceIndex=ctx?.path_index ?? step.i;
+      let index=Number.isInteger(sourceIndex)?path.indexOf(points[sourceIndex]):-1;
+      if(index<0)index=path.findIndex(p=>Math.hypot(p.x-point.x,p.y-point.y,p.z-point.z)<.02);
+      if(index>=0)instructionAt.set(distances[index],step);
+    }
+    const length=distances.at(-1),stops=[];
+    const guided=[...instructionAt.keys()];
+    const targets=[...new Set([0,...bends.filter(d=>guided.every(g=>Math.abs(g-d)>.8)),...guided,length])].sort((a,b)=>a-b);
     for(let i=0;i<targets.length;i++) {
       const t=targets[i], endpoint=i===0 || i===targets.length-1;
       const lo=i?Math.max((targets[i-1]+t)/2,t-4):0;
       const hi=i+1<targets.length?Math.min((targets[i+1]+t)/2,t+4):length;
-      const c=pick(t,lo,hi,[],endpoint);
-      if(c && c.sw.sid!==stops.at(-1)?.sw?.sid)stops.push(c);
-      else if(!endpoint && (!c || Math.abs(stops.at(-1).at-t)>1))stops.push(onPath(t));
+      const step=instructionAt.get(t);
+      const c=pick(t,lo,hi,[],endpoint,step?.sweep ?? step?.image_context?.sweep_candidate);
+      if(step && c && c.sw.sid===stops.at(-1)?.sw?.sid){stops.at(-1).instruction=true;continue;}
+      if(c && c.sw.sid!==stops.at(-1)?.sw?.sid)stops.push({...c,instruction:!!step});
+      else if(!endpoint && (!c || Math.abs(stops.at(-1).at-t)>1))stops.push({...onPath(t),instruction:!!step});
       else if(!c && endpoint){
         // The tour must enter and finish at a real photograph.
         const sw=rtNearestSweep(sweeps,rtToMp(path[i===0?0:path.length-1]));
-        if(sw)stops.push({...onPath(t),sw});
+        if(sw)stops.push({...onPath(t),sw,instruction:!!step});
       }
     }
     function split(a,b) {
@@ -1387,6 +1406,13 @@ function wfDbg(level, source, message, meta) {
       if(ordered.length)ordered.push(...split(ordered.at(-1),stop));
       ordered.push(stop);
     }
+    function inspectionScan(stop){
+      const p=stop.foot;
+      const nearby=sweeps.map(sw=>({sw,foot:p,offset:Math.hypot(sw.position.x-p.x,-sw.position.z-p.y)}))
+        .filter(c=>c.offset<=18 && c.sw.position.y-p.z>=-1.2 && c.sw.position.y-p.z<=2.8)
+        .sort((a,b)=>a.offset-b.offset);
+      return nearby.find(canReach)?.sw.sid;
+    }
     const ground=[], nodes=[];
     let vertex=0;
     for(const c of ordered){
@@ -1394,9 +1420,10 @@ function wfDbg(level, source, message, meta) {
       if(vertex<path.length && Math.abs(distances[vertex]-c.at)<=.001)vertex++;
       if(c.sw){
         const {x,y,z}=c.sw.position;
-        nodes.push({id:c.sw.sid,x,y:-z,z:y,routeIndex:ground.length});
+        nodes.push({id:c.sw.sid,x,y:-z,z:y,routeIndex:ground.length,instruction:!!c.instruction});
       }
-      ground.push({...c.foot,pause:!c.sw});
+      const photoId=!c.sw && c.instruction?inspectionScan(c):undefined;
+      ground.push({...c.foot,pause:!c.sw,holdMs:c.instruction?1400:300,photoId});
     }
     return {nodes,ground};
   }
@@ -1422,7 +1449,7 @@ function wfDbg(level, source, message, meta) {
         const link=window.WFNavmeshRoute.route(foot,scan);
         return link.ok && !link.partial && link.start_gap_m<=.5 && link.end_gap_m<=.5 &&
           link.length_m<=c.offset+.75;
-      });
+      },tourNavSteps.length?tourNavSteps:(route.instructions || route.steps || []));
       nodes=plan.nodes; tourGroundPath=plan.ground;
     } else {
       const keyPts = rtSampleKeyPoints(pts, 22, 5, 40);
@@ -1846,6 +1873,7 @@ function wfDbg(level, source, message, meta) {
     return duration;
   }
   function scheduledDwellMs(i) {
+    if (sweepNodes[i]?.instruction) return 1400;
     return Math.round((i < 2 ? 400 : 220) * Math.max(0.5,Math.min(1.6,tourPaceScale)));
   }
   function remainingPlaybackSchedule(from) {
@@ -2711,7 +2739,7 @@ function wfDbg(level, source, message, meta) {
     const a = sweepNodes[from]?.routeIndex, b = sweepNodes[i]?.routeIndex;
     if (!tourGroundPath.length || a == null || b == null) return {...options, path};
     const groundPath = tourGroundPath.slice(Math.min(a,b),Math.max(a,b)+1)
-      .map(({x,y,z,pause}) => ({x,y,z,pause:!!pause}));
+      .map(({x,y,z,pause,holdMs,photoId}) => ({x,y,z,pause:!!pause,holdMs,photoId}));
     if (a > b) groundPath.reverse();
     return {...options, path, groundPath};
   }
@@ -2868,6 +2896,7 @@ function wfDbg(level, source, message, meta) {
   }
 
   async function startRoutePlayback(entryMs, leadMs = 0, tailMs = 0) {
+    if(sweepNodes[0]?.instruction)tailMs=Math.max(tailMs,scheduledDwellMs(0));
     const run = beginPlayback(1, leadMs + entryMs + tailMs + 180);
     introductionActive = true;
     updateDistHud(0);

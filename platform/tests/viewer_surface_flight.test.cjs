@@ -15,18 +15,18 @@ class Vector{
   normalize(){const n=Math.sqrt(this.lengthSq())||1;return this.set(this.x/n,this.y/n,this.z/n)}
   crossVectors(a,b){return this.set(a.y*b.z-a.z*b.y,a.z*b.x-a.x*b.z,a.x*b.y-a.y*b.x)}
 }
-async function simulateFlight(scans,ids){
-  let now=0,startCount=0;const loaded=[],pairs=[],blends=[],positions=[],heights=[],cameraYs=[];
-  const ctx={lost:false,mobile:false,THREE:{Vector3:Vector},S:scans,
+async function simulateFlight(scans,ids,cameraPath){
+  let now=0,startCount=0;const loaded=[],pairs=[],blends=[],positions=[],heights=[],cameraYs=[],heldFrames=[];
+  const ctx={lost:false,mobile:false,holdView:{visible:false},holdUniforms:{uPhoto:{},uPhotoYaw:{},uOpacity:{}},THREE:{Vector3:Vector},S:scans,
     performance:{now:()=>now},panoramaBlobs:new Map(),panoramas:new Map(),cache:new Map(),warm:new Map(),
-    prewarm:async()=>{},panorama:async id=>{loaded.push(id)},applyPair:(a,b)=>pairs.push([a,b]),resize(){},
+    prewarm:async()=>{},panorama:async id=>{loaded.push(id);ctx.panoramas.set(id,{atlas:id,bytes:1})},applyPair:(a,b)=>pairs.push([a,b]),resize(){},
     camera:{position:new Vector(),aspect:1,lookAt(){}},scene:{},el:{style:{}},
-    bgUniforms:Object.fromEntries(['uForward','uRight','uUp','uTan'].map(k=>[k,{value:new Vector()}])),panoUniforms:{uBlend:{value:0},uPatchFlight:{value:0}},
-    renderer:{render(){blends.push(ctx.panoUniforms.uBlend.value)}},onPose:p=>{if(p){positions.push(p.x);heights.push(p.z);cameraYs.push(p.y)}},
+    bgUniforms:Object.fromEntries(['uForward','uRight','uUp','uTan','uEyeHeight'].map(k=>[k,{value:new Vector()}])),panoUniforms:{uBlend:{value:0},uPatchFlight:{value:0}},
+    renderer:{initTexture(){},render(){blends.push(ctx.panoUniforms.uBlend.value);if(ctx.holdView.visible)heldFrames.push([now,ctx.camera.position.x,ctx.holdUniforms.uPhoto.value])}},onPose:p=>{if(p){positions.push(p.x);heights.push(p.z);cameraYs.push(p.y)}},
     requestAnimationFrame:f=>queueMicrotask(()=>{now+=50;f(now)})};
   vm.createContext(ctx);vm.runInContext(source.slice(source.indexOf('  const TRAVEL_EYE_OFFSET'),source.indexOf('  return{flyRoute};')),ctx);
-  const stats={},release=await ctx.flyRoute(ids,{yaw:0,pitch:0,hfov:90},900,stats,()=>startCount++);
-  return {ctx,stats,release,loaded,pairs,blends,positions,heights,cameraYs,startCount};
+  const stats={},release=await ctx.flyRoute(ids,{cameraPath,yaw:0,pitch:0,hfov:90},900,stats,()=>startCount++);
+  return {ctx,stats,release,loaded,pairs,blends,positions,heights,cameraYs,startCount,heldFrames};
 }
 test('long flights use intermediate photos while the camera stays on its route',async()=>{
   const scans=[0,8,16,24].map((x,id)=>({id,x,y:id===1||id===2?1:0,z:1.6}));
@@ -60,13 +60,13 @@ test('a routed leg follows the intermediate navmesh bends at eye height',()=>{
 });
 
 const preview=fs.readFileSync(path.join(__dirname,'../viewer/mp_preview.js'),'utf8');
-function plan(points,scans,reachable=()=>true){
+function plan(points,scans,reachable=()=>true,instructions=[]){
   const ctx={};
   vm.createContext(ctx);
   vm.runInContext(preview.slice(preview.indexOf('  function navmeRouteStops('),preview.indexOf('  // When route.sweep_ids is empty')),ctx);
   const model=points.map(([x,y])=>({x,y,z:0}));
   const sweeps=scans.map(([x,y],i)=>({sid:String(i),position:{x,y:1.5,z:-y}}));
-  return JSON.parse(JSON.stringify(ctx.navmeRouteStops(model,sweeps,reachable)));
+  return JSON.parse(JSON.stringify(ctx.navmeRouteStops(model,sweeps,reachable,instructions)));
 }
 test('NavMe stops at 20 degrees inclusive and drives through gentler bends',()=>{
   for(const degrees of [19,20,21]){
@@ -84,4 +84,21 @@ test('an unscanned corner gets a camera pause at the bend with no adjacent-room 
   const p=plan([[0,0],[12,0],[12,12]],[[0,0],[12,1],[12,12]],c=>c.sw.sid!=='1');
   assert.deepEqual(p.nodes.map(n=>n.id),['0','2']);
   assert.deepEqual(p.ground.filter(n=>n.pause).map(p=>[p.x,p.y]),[[12,0]]);
+});
+
+test('an instruction on a straight road lands at its reachable scan',()=>{
+  const p=plan([[0,0],[5,0],[12,0]],[[0,0],[5,0],[5,1],[12,0]],()=>true,
+    [{type:'door',pt:{x:5,y:0,z:0},sweep:'2'}]);
+  assert.deepEqual(p.nodes.map(n=>[n.id,n.instruction]),[['0',false],['2',true],['3',false]]);
+});
+
+test('the instruction panorama is displayed at rest and the dolly resumes from that point',async()=>{
+  const scans=[{id:0,x:0,y:0,z:1.6},{id:1,x:6,y:0,z:1.6},{id:2,x:3,y:1,z:1.6}];
+  const path=[scans[0],{x:3,y:0,z:1.6,pause:true,holdMs:1400,photoId:'2'},scans[1]];
+  const f=await simulateFlight(scans,[0,1],path);
+  assert.deepEqual(Array.from(f.stats.instructionPhotos),[2]);
+  assert(f.heldFrames.every(([,x,photo])=>x===3 && photo===2));
+  assert(f.heldFrames.at(-1)[0]-f.heldFrames[0][0]>=1300);
+  assert.equal(f.positions.at(-1),6);
+  f.release();
 });

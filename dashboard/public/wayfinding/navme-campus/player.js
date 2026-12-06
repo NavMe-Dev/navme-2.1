@@ -366,7 +366,7 @@ function flightCameraPath(ids,ground){
   for(let i=1;i<ground.length-1;i++){
     const p=ground[i],height=riseA+(riseB-riseA)*distances[i]/length;
     const prev=path.at(-1);
-    if(Math.hypot(p.x-prev.x,p.y-prev.y,p.z+height-prev.z)>.05)path.push({x:p.x,y:p.y,z:p.z+height,pause:!!p.pause});
+    if(Math.hypot(p.x-prev.x,p.y-prev.y,p.z+height-prev.z)>.05)path.push({x:p.x,y:p.y,z:p.z+height,pause:!!p.pause,holdMs:p.holdMs,photoId:p.photoId});
   }
   if(path.length>1&&Math.hypot(end.x-path.at(-1).x,end.y-path.at(-1).y,end.z-path.at(-1).z)<.05)path.pop();
   return [...path,end];
@@ -719,7 +719,7 @@ async function enterWalkthroughFromDollhouse(id,info={}){id=+id;if(!(id>=0&&id<S
   finally{dhEntering=false;}}
 let surfaceTravelLoading=null,surfacePose=null;
 function ensureSurfaceTravel(){
-  if(!surfaceTravelLoading)surfaceTravelLoading=import('./surface-travel.js?v=worldpatch1')
+  if(!surfaceTravelLoading)surfaceTravelLoading=import('./surface-travel.js?v=dolly-road1')
     .then(mod=>mod.createSurfaceTravel({host:$('#inside'),assetUrl:A,S,loadDepth,mobile:IS_MOBILE,onPose:(point,view)=>{surfacePose=point?{sweep:cur,mode,position:point,rotation:{x:view.pitch,y:panoYaw(view.yaw,cur)},worldRotation:{x:view.pitch,y:view.yaw},hfov:view.hfov}:null;lastPose='';if(!point){const s=S[cur],pose={sweep:cur,mode,position:{x:s.x,y:s.y,z:s.z},rotation:{x:viewer.getPitch(),y:viewer.getYaw()},worldRotation:{x:viewer.getPitch(),y:worldYaw(viewer.getYaw(),cur)},hfov:viewer.getHfov()};OB['camera.pose'].set(pose);emit('camera.move',pose);}}}))
     .catch(error=>{surfaceTravelLoading=null;throw error;});
   return surfaceTravelLoading;

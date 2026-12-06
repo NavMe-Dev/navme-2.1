@@ -78,24 +78,46 @@ export async function createSurfaceTravel({host,assetUrl,S,mobile,onPose,loadDep
         float guard=uPatchFlight>.5?1.3:3.;
         vec3 dirA=sight*max(range,guard*length(offsetA))+offsetA;
         vec3 dirB=sight*max(range,guard*length(offsetB))+offsetB;
+        // A shared surface point registers the two photographs as the camera
+        // advances. Only clamp parallax for grazing or back-projected surfaces.
+        float road=smoothstep(.65,.9,n.z)*step(vWorld.z,cameraPosition.z-.15);
+        float frontA=smoothstep(.35,.8,dot(sight,normalize(rayA)));
+        float frontB=smoothstep(.35,.8,dot(sight,normalize(rayB)));
+        dirA=mix(dirA,rayA,max(road,frontA*va));
+        dirB=mix(dirB,rayB,max(road,frontB*vb));
+        blend=mix(blend,smoothstep(.2,.8,uBlend),road);
         gl_FragColor=vec4(mix(navCube(uNavA,uYawA,dirA),navCube(uNavB,uYawB,dirB),blend),1.);
         #include <colorspace_fragment>
       }`
   });
-  const bgUniforms={...panoUniforms,uForward:{value:new THREE.Vector3()},uRight:{value:new THREE.Vector3()},uUp:{value:new THREE.Vector3()},uTan:{value:new THREE.Vector2()}};
+  const bgUniforms={...panoUniforms,uForward:{value:new THREE.Vector3()},uRight:{value:new THREE.Vector3()},uUp:{value:new THREE.Vector3()},uTan:{value:new THREE.Vector2()},uEyeHeight:{value:1.6}};
   const background=new THREE.Mesh(new THREE.PlaneGeometry(2,2),new THREE.ShaderMaterial({uniforms:bgUniforms,depthWrite:false,depthTest:false,
     vertexShader:'varying vec2 vScreen;void main(){vScreen=position.xy;gl_Position=vec4(position.xy,1.,1.);}',
-    fragmentShader:`varying vec2 vScreen;uniform vec3 uForward,uRight,uUp;uniform vec2 uTan;${panoGLSL}
+    fragmentShader:`varying vec2 vScreen;uniform vec3 uForward,uRight,uUp;uniform vec2 uTan;uniform float uEyeHeight;${panoGLSL}
       void main(){vec3 ray=normalize(uForward+uRight*vScreen.x*uTan.x+uUp*vScreen.y*uTan.y);
-        vec3 dirA=ray,dirB=ray;
-        if(uPatchFlight>.5){
-          // Missing scan geometry gets a distant photographic backdrop.
-          dirA=ray*45.+cameraPosition-uEyeA;
-          dirB=ray*45.+cameraPosition-uEyeB;
-        }
+        // In gaps in the scanned road, intersect the view ray with a local
+        // ground plane. Both panoramas then refer to the same piece of pavement.
+        float groundRange=clamp(uEyeHeight/max(-ray.z,.001),.3,45.);
+        float range=mix(45.,groundRange,smoothstep(.04,.2,-ray.z));
+        vec3 world=cameraPosition+ray*range;
+        vec3 dirA=world-uEyeA,dirB=world-uEyeB;
         gl_FragColor=vec4(mix(navCube(uNavA,uYawA,dirA),navCube(uNavB,uYawB,dirB),smoothstep(.05,.95,uBlend)),1.);
         #include <colorspace_fragment>
       }`}));background.frustumCulled=false;background.renderOrder=-1000;scene.add(background);
+  // Show an instruction photo at rest even when its scanner was beside the path.
+  const holdUniforms={...bgUniforms,uPhoto:{value:null},uPhotoYaw:{value:0},uOpacity:{value:0}};
+  const holdView=new THREE.Mesh(background.geometry,new THREE.ShaderMaterial({
+    uniforms:holdUniforms,transparent:true,depthTest:false,depthWrite:false,
+    vertexShader:background.material.vertexShader,
+    fragmentShader:`varying vec2 vScreen;uniform sampler2D uPhoto;uniform float uPhotoYaw,uOpacity;
+      uniform vec3 uForward,uRight,uUp;uniform vec2 uTan;${panoGLSL}
+      void main(){
+        vec3 ray=uForward+uRight*vScreen.x*uTan.x+uUp*vScreen.y*uTan.y;
+        gl_FragColor=vec4(navCube(uPhoto,uPhotoYaw,ray),uOpacity);
+        #include <colorspace_fragment>
+      }`
+  }));
+  holdView.frustumCulled=false;holdView.renderOrder=1000;holdView.visible=false;scene.add(holdView);
   async function warmPanorama(id,stats){if(panoramaBlobs.has(id))return panoramaBlobs.get(id);
     const faces=await Promise.all(faceNames.map(async f=>{const r=await fetch(assetUrl('tiles/'+String(id).padStart(3,'0')+'/1/'+f+'0_0.webp'),{signal:AbortSignal.timeout(30000)});if(!r.ok)throw new Error('Panorama face unavailable');return r.blob();}));
     stats.panoramaDownloadBytes=(stats.panoramaDownloadBytes||0)+faces.reduce((n,b)=>n+b.size,0);panoramaBlobs.set(id,faces);return faces;
@@ -187,13 +209,16 @@ export async function createSurfaceTravel({host,assetUrl,S,mobile,onPose,loadDep
     const lengths=[0];for(let i=1;i<points.length;i++){const a=points[i-1],b=points[i];lengths.push(lengths.at(-1)+Math.hypot(b.x-a.x,b.y-a.y,b.z-a.z));}
     const total=lengths.at(-1);
     // A bend without a safe capture is a camera stop on the same mesh.
-    const stops=[0,...centers.flatMap((p,i)=>p.pause && i>0 && i<centers.length-1?[lengths[i]]:[]),total];
+    const stops=[0,...centers.flatMap((p,i)=>p.pause && i>0 && i<centers.length-1?[i]:[]),centers.length-1];
     const legs=[];
     let duration=0;
     for(let i=1;i<stops.length;i++){
-      const moveMs=stops[i]-stops[i-1]<=8?900:2000;
-      legs.push({start:duration,moveMs,from:stops[i-1],to:stops[i]});
-      duration+=moveMs+(i<stops.length-1?300:0);
+      const from=lengths[stops[i-1]],to=lengths[stops[i]];
+      const moveMs=Math.max(900,Math.min(8000,Math.round((to-from)*200)));
+      const stop=centers[stops[i]],holdMs=i<stops.length-1?(stop.holdMs||300):0;
+      const photoId=stop.photoId==null?null:Number(stop.photoId);
+      legs.push({start:duration,moveMs,from,to,holdMs,photoId});
+      duration+=moveMs+holdMs;
     }
     stats.onPathPauses=stops.length-2;
     const y=pose.yaw*Math.PI/180,p=pose.pitch*Math.PI/180;
@@ -220,11 +245,18 @@ export async function createSurfaceTravel({host,assetUrl,S,mobile,onPose,loadDep
       if(best){anchors.push({id:best.id,d});keep.add(best.id);}
     }
     anchors.push({id:endId,d:total});
+    const inspectionIds=[...new Set(legs.map(l=>l.photoId).filter(id=>id!=null && S[id]))];
+    for(const id of inspectionIds)keep.add(id);
     for(const [id,p] of panoramas)if(!keep.has(id)){
       p.atlas.dispose();p.depth.dispose();panoramas.delete(id);
     }
     async function preparePhotos(){
       await Promise.all([...new Set([startId,endId])].map(id=>panorama(id,stats)));
+      for(const id of inspectionIds){
+        if(id!==startId && id!==endId){
+          try{await panorama(id,stats,mobile?256:384);}catch{/* Keep the on-route view if the photo is unavailable. */}
+        }
+      }
       const intermediate=anchors.slice(1,-1);
       for(let i=0;i<intermediate.length;i+=2){
         await Promise.all(intermediate.slice(i,i+2).map(async anchor=>{
@@ -235,6 +267,7 @@ export async function createSurfaceTravel({host,assetUrl,S,mobile,onPose,loadDep
     }
     await Promise.all([prewarm(points,stats),preparePhotos()]);
     const photos=anchors.filter(a=>!a.missing);
+    holdView.visible=false;stats.instructionPhotos=[];
     let pairIndex=-1;
     panoUniforms.uPatchFlight.value=total>8?1:0;
     stats.photoScans=photos.map(a=>a.id);
@@ -250,6 +283,7 @@ export async function createSurfaceTravel({host,assetUrl,S,mobile,onPose,loadDep
       const lift=ramp*ramp*(3-2*ramp);
       const cameraZ=point.z-TRAVEL_EYE_OFFSET*(1-lift);
       camera.position.set(point.x,point.y,cameraZ);
+      bgUniforms.uEyeHeight.value=1.6+TRAVEL_EYE_OFFSET*lift;
       const nextIndex=point.nextIndex||1,next=points[nextIndex],previous=points[nextIndex-1];
       const ahead=at(Math.min(total,total*point.progress+.8));
       direction.set(ahead.x-point.x,ahead.y-point.y,ahead.z-point.z);
@@ -288,8 +322,19 @@ export async function createSurfaceTravel({host,assetUrl,S,mobile,onPose,loadDep
         const t=Math.min(1,elapsed/duration);
         const leg=legs.findLast(leg=>leg.start<=elapsed)||legs[0];
         const u=Math.min(1,Math.max(0,(elapsed-leg.start)/leg.moveMs));
-        const point=at(leg.from+(leg.to-leg.from)*u*u*(3-2*u));
+        // Ease into a constant-speed dolly, then brake before the scan.
+        const ramp=.2;
+        const travel=u<ramp?u*u/(2*ramp):u>1-ramp?1-ramp-(1-u)*(1-u)/(2*ramp):u-ramp/2;
+        const point=at(u===1?leg.to:leg.from+(leg.to-leg.from)*(travel/(1-ramp)));
 
+        const held=elapsed-leg.start-leg.moveMs;
+        holdView.visible=leg.holdMs>0 && held>=0 && leg.photoId!=null && panoramas.has(leg.photoId);
+        if(holdView.visible){
+          holdUniforms.uPhoto.value=panoramas.get(leg.photoId).atlas;
+          holdUniforms.uPhotoYaw.value=(S[leg.photoId].panoYaw||0)*Math.PI/180;
+          holdUniforms.uOpacity.value=Math.min(1,held/180,(leg.holdMs-held)/180);
+          if(stats.instructionPhotos.at(-1)!==leg.photoId)stats.instructionPhotos.push(leg.photoId);
+        }
         draw(point);frames++;if(t<1)requestAnimationFrame(tick);else{stats.frames=frames;stats.flightMs=Math.round(elapsed);resolve();}
       }catch(error){reject(error);}};requestAnimationFrame(tick);});
       return ()=>{el.style.display='none';panoramaBlobs.clear();if(onPose)onPose(null);};
