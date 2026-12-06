@@ -54,15 +54,31 @@ export async function createSurfaceTravel({host,assetUrl,S,mobile,onPose}){
     fragmentShader:`varying vec2 vScreen;uniform vec3 uForward,uRight,uUp;uniform vec2 uTan;
       uniform vec3 uPosA,uNegA,uPosB,uNegB; ${panoGLSL}
       vec3 photoDirection(vec3 ray,vec3 offset,vec3 positive,vec3 negative){
-        // Intersect the view ray with the fitted walls, floor or ceiling.
-        // Inverse distance stays continuous where two planes meet.
-        vec3 walls=max(ray/max(positive-offset,vec3(.65)),-ray/max(negative+offset,vec3(.65)));
-        vec3 squared=walls*walls;
+        // Keep a single eye for the whole photograph. A direction-dependent
+        // displacement bends a facade as it moves across the field of view.
+        // The panorama may have been captured several metres beside the route.
+        // Preserve longitudinal travel while limiting that lateral baseline.
+        vec3 along=uForward*dot(offset,uForward);
+        vec3 across=offset-along;
+        offset=along+across*inversesqrt(1.+dot(across,across)/(2.5*2.5));
+        vec3 extent=mix(negative,positive,step(vec3(0.),offset));
+        vec3 travel=abs(offset)/extent;
+        float fraction=max(travel.x,max(travel.y,travel.z));
+        // Preserve the physical baseline until the eye approaches a probe
+        // boundary. Ease toward that boundary without ever crossing it.
+        float excess=max(0.,fraction-.65);
+        float bounded=fraction-excess+excess/(1.+excess/.30);
+        vec3 eye=offset*(fraction>0.?bounded/max(fraction,.000001):1.);
+
+        // Round the junction between fitted planes and limit near-field
+        // disparity where a panorama lacks imagery behind an object.
+        vec3 planes=max(ray/(positive-eye),-ray/(negative+eye));
+        vec3 squared=planes*planes;
         float inverseRange=sqrt(sqrt(dot(squared,squared)));
-        vec3 delta=offset*inverseRange;
-        float alignment=dot(ray,offset)/max(.001,length(offset));
-        float limit=mix(.45,1.8,smoothstep(-.2,.8,alignment));
-        return ray+delta*inversesqrt(1.+dot(delta,delta)/(limit*limit));
+        vec3 shift=eye*inverseRange;
+        float forward=dot(ray,eye)/max(.001,length(eye));
+        float limit=mix(.42,2.2,smoothstep(-.15,.85,forward));
+        return ray+shift*inversesqrt(1.+dot(shift,shift)/(limit*limit));
       }
       void main(){
         vec3 ray=normalize(uForward+uRight*vScreen.x*uTan.x+uUp*vScreen.y*uTan.y);
