@@ -118,8 +118,9 @@ export async function createSurfaceTravel({host,assetUrl,S,mobile,onPose}){
     panoUniforms.uYawA.value=captureYaw(a);panoUniforms.uYawB.value=captureYaw(b);
     stats.peakPanoramaGpuBytes=Math.max(stats.peakPanoramaGpuBytes||0,pa.bytes+pb.bytes);return true;
   }
+  let compiled=false;
   let lost=false;el.addEventListener('webglcontextlost',e=>{e.preventDefault();lost=true;});
-  el.addEventListener('webglcontextrestored',()=>{lost=false;});
+  el.addEventListener('webglcontextrestored',()=>{lost=false;compiled=false;});
   const distance=(t,p)=>Math.hypot(Math.max(t.min[0]-p.x,0,p.x-t.max[0]),Math.max(t.min[1]-p.y,0,p.y-t.max[1]),Math.max(t.min[2]-p.z,0,p.z-t.max[2]));
   const gpu=tile=>(tile.n??tile.batches[0].vertices)*12;
   async function loadGeometry(tile,stats){
@@ -151,15 +152,17 @@ export async function createSurfaceTravel({host,assetUrl,S,mobile,onPose}){
     geometry.boundingBox=new THREE.Box3(new THREE.Vector3(...tile.min),new THREE.Vector3(...tile.max));
     geometry.boundingSphere=geometry.boundingBox.getBoundingSphere(new THREE.Sphere());
     const mesh=new THREE.Mesh(geometry,flightMaterial);
+    mesh.userData.gpuBytes=gpu(tile);
     world.add(mesh);cache.set(tile.id,mesh);
   }
   async function prewarm(points,stats){
-    const ranks=new Map();
+    const ranks=new Map();let samples=0;
     for(let i=0;i<points.length;i++){
       const a=points[i],b=points[Math.min(i+1,points.length-1)];
       const steps=Math.max(1,Math.ceil(Math.hypot(b.x-a.x,b.y-a.y,b.z-a.z)/3));
       for(let j=0;j<=steps;j++){
         const u=j/steps,p={x:a.x+(b.x-a.x)*u,y:a.y+(b.y-a.y)*u,z:a.z+(b.z-a.z)*u};
+        if(++samples%32===0)await new Promise(resolve=>setTimeout(resolve,0));
         for(const tile of sections){
           const gap=distance(tile,p);
           if(gap<(mobile?18:30)&&gap<(ranks.get(tile)??Infinity))ranks.set(tile,gap);
@@ -174,14 +177,23 @@ export async function createSurfaceTravel({host,assetUrl,S,mobile,onPose}){
     });
     if(!queue.length)throw new Error('No campus geometry along this leg');
     const keep=new Set(queue.map(tile=>tile.id));
-    for(const [id,mesh] of cache)if(!keep.has(id)){
-      world.remove(mesh);mesh.geometry.dispose();cache.delete(id);
+    // Retain recently used tiles when the existing budget permits it. A turn
+    // should not dispose and redownload the corridor we just came through.
+    let residentBytes=bytes;
+    for(const [id,mesh] of cache)if(!keep.has(id))residentBytes+=mesh.userData.gpuBytes;
+    for(const [id,mesh] of cache){
+      mesh.visible=keep.has(id);
+      if(!keep.has(id)&&residentBytes>budget){
+        residentBytes-=mesh.userData.gpuBytes;
+        world.remove(mesh);mesh.geometry.dispose();cache.delete(id);
+      }
     }
+    for(const id of keep)if(cache.has(id)){const mesh=cache.get(id);cache.delete(id);cache.set(id,mesh);}
     let next=0;
     async function worker(){while(next<queue.length){const tile=queue[next++];if(!cache.has(tile.id)){await loadGeometry(tile,stats);await new Promise(resolve=>setTimeout(resolve,0));}}}
     const results=await Promise.allSettled(Array.from({length:Math.min(mobile?2:4,queue.length)},worker));
     const failure=results.find(result=>result.status==='rejected');if(failure)throw failure.reason;
-    stats.loadedTiles=[...cache.keys()];stats.routeMeshReady=true;stats.peakGpuBytes=bytes;
+    stats.loadedTiles=[...keep];stats.cachedTiles=cache.size;stats.routeMeshReady=true;stats.peakGpuBytes=residentBytes;
     stats.geometrySource=campus?'standalone-campus':'exported-campus';
   }
   let viewportKey="";
@@ -294,7 +306,7 @@ export async function createSurfaceTravel({host,assetUrl,S,mobile,onPose}){
       if(reportPose && onPose)onPose({...point,z:cameraZ},flightPose);
     };
     // Compile and upload every route geometry while the stationary panorama still covers us.
-    if(renderer.compileAsync)await renderer.compileAsync(scene,camera);
+    if(!compiled && renderer.compileAsync){await renderer.compileAsync(scene,camera);compiled=true;}
     draw(at(0),false);
     stats.prepareMs=Math.round(performance.now()-begin);
     if(pose.turn)await pose.turn;

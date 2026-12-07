@@ -64,6 +64,7 @@ function wfDbg(level, source, message, meta) {
   let playbackClock = null, playbackGeneration = 0, playbackTask = null;
   let introductionActive = false, previewFinished = false;
   let previewBudget = null;
+  let previewPreparing=false;
   let lastConfirmedSweep = null, lastConfirmedRotation = null, playbackPoseSub = null;
   let latestPlaybackPose = null;
   let activeCameraMove = null, playbackDelayState = null;
@@ -2023,7 +2024,7 @@ function wfDbg(level, source, message, meta) {
   }
   function scheduledDwellMs(i) {
     if(previewBudget?.legs[i])return previewBudget.legs[i].dwellMs;
-    if(navmeTourUrl)return sweepNodes[i]?.instruction ? 1000 : 700;
+    if(navmeTourUrl)return sweepNodes[i]?.instruction ? 450 : 300;
     if (sweepNodes[i]?.instruction) return 1400;
     return Math.round((i < 2 ? 400 : 220) * Math.max(0.5,Math.min(1.6,tourPaceScale)));
   }
@@ -3137,8 +3138,9 @@ function wfDbg(level, source, message, meta) {
 
   async function startRoutePlayback(entryMs, leadMs = 0, tailMs = 0) {
     const planningGeneration=openGen,planningSdk=mpSdk;
-    previewBudget=null;
-    if(navmeTourUrl)entryMs=2000;
+    previewBudget=null;previewPreparing=true;
+    setStatus('Preparing preview…');
+    if(navmeTourUrl)entryMs=1200;
     if(sweepNodes[0]?.instruction)tailMs=Math.max(tailMs,scheduledDwellMs(0));
     if(navmeTourUrl){
       const legs={};
@@ -3147,17 +3149,17 @@ function wfDbg(level, source, message, meta) {
         try{measured=await mpSdk.Sweep.measureRoute(sweepIds.slice(1).map((_,j)=>{
           const options=navmeLegOptions(j+1,{fromIndex:j});
           return {path:options.path||sweepIds.slice(j,j+2),scanStops:options.scanStops};
-        }));}catch(error){console.warn('Preview timing unavailable',error);setStatus('Preview timing could not load. Please retry.',true);return;}
+        }));}catch(error){console.warn('Preview timing unavailable',error);previewPreparing=false;setStatus('Preview timing could not load. Please retry.',true);return;}
       }
       for(let i=1;i<sweepIds.length;i++){
         const elevator=navmeLegOptions(i,{fromIndex:i-1}).elevatorRide;
         const moveMs=Number.isFinite(measured[i-1]?.durationMs)?measured[i-1].durationMs:scheduledMoveMs(i),dwellMs=scheduledDwellMs(i);
-        legs[i]={moveMs,dwellMs,turnMs:650,elevator};
+        legs[i]={moveMs,dwellMs,turnMs:350,elevator};
       }
       // Measured times use the same acceleration/braking profile as the renderer.
       // 90 seconds is a target; never squeeze stops or alter acceleration to force it.
       const startView=savedPoiViews.get(String(routeStartPoiId));
-      const reservedMs=leadMs+entryMs+tailMs+650+(startView?0:180)+450;
+      const reservedMs=leadMs+entryMs+tailMs+350+(startView?0:180)+450;
       for(const [index,leg] of Object.entries(legs)){
         leg.overheadMs=leg.turnMs+(leg.elevator?1450:0);
         if(leg.elevator && Number(index)<sweepIds.length-1)leg.overheadMs+=leg.turnMs;
@@ -3165,9 +3167,10 @@ function wfDbg(level, source, message, meta) {
       previewBudget={legs,scale:1,targetMs:90000,totalMs:reservedMs+Object.values(legs)
         .reduce((sum,leg)=>sum+leg.moveMs+leg.dwellMs+leg.overheadMs,0)};
     }
+    previewPreparing=false;
     if(planningGeneration!==openGen || planningSdk!==mpSdk)return;
     const startView = savedPoiViews.get(String(routeStartPoiId));
-    const entryTurnMs=navmeTourUrl?650:0;
+    const entryTurnMs=navmeTourUrl?350:0;
     const run = beginPlayback(1, leadMs + entryMs + tailMs + entryTurnMs + (startView && navmeTourUrl?0:180));
     introductionActive = true;
     updateDistHud(0);
@@ -4536,7 +4539,7 @@ function wfDbg(level, source, message, meta) {
     if(poiCameraImages.has(key))return Promise.resolve(poiCameraImages.get(key));
     if(pendingCardPhotos.has(key))return pendingCardPhotos.get(key);
     const task=cardPhotoQueue.then(async()=>{
-      if(sdk!==mpSdk||model!==modelId||playing)return null;
+      if(sdk!==mpSdk||model!==modelId||playing||previewPreparing)return null;
       let saved=capturedViewpoint(poi.camera_viewpoint);
       const cfg=window.WF?.cfg||{},slug=window.WF?.building?.slug||cfg.slug;
       if(slug){try{
@@ -4550,7 +4553,7 @@ function wfDbg(level, source, message, meta) {
       const sweeps=await rtReadSweeps(sdk);
       const preferred=saved?.camera_position;
       const scan=preferred?rtNearestSweep(sweeps,{x:preferred.x,y:target.y,z:preferred.z}):rtFramedSweep(sweeps,target,face);
-      if(!scan||sdk!==mpSdk||playing)return null;
+      if(!scan||sdk!==mpSdk||playing||previewPreparing)return null;
       const rotation=saved?{x:saved.camera_rotation.pitch,y:saved.camera_rotation.yaw}:facingRotationNavme(scan.position,face);
       if(!rotation)return null;
       const pose=await sdk.Camera.getPose({thumbnail:{scan:Number(scan.sid),yaw:-90-rotation.y,pitch:rotation.x}});

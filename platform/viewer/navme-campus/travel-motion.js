@@ -1,6 +1,6 @@
 // One physical acceleration profile for all preview legs (model units are metres).
-export const ACCELERATION = 18; // metres / second squared
-export const CRUISE_SPEED = 15; // metres / second; short legs never reach this
+export const ACCELERATION = 32; // metres / second squared
+export const CRUISE_SPEED = 20; // metres / second; short legs never reach this
 
 export function motionProfile(distance) {
   distance = Math.max(0, Number(distance) || 0);
