@@ -409,11 +409,11 @@ async function goTo1(id,opts={}){
       const endYaw=opts.elevatorRide?flightYaw:Math.atan2(-(endB.y-endA.y),endB.x-endA.x)*180/Math.PI;
       const endPitch=opts.elevatorRide?flightPitch:Math.atan2(scanEye(endB)-scanEye(endA),Math.hypot(endB.x-endA.x,endB.y-endA.y))*180/Math.PI;
       // Turn in the panorama while stationary, then translate through the panorama-projected surfaces.
-      turn=API.Camera.rotateTo(panoYaw(flightYaw,prev),flightPitch,{speed:450});
+      turn=API.Camera.rotateTo(panoYaw(flightYaw,prev),flightPitch,{speed:opts.previewTurnMs ?? 450});
       turn.catch(()=>{}); // Surface preparation and the stationary turn run concurrently.
       st.mode='textured-flight';st.travelWorldYaw=flightYaw;
       const localYaw=panoYaw(endYaw,id);let destinationReady;
-      releaseSurface=await surface.flyRoute(path,{yaw:flightYaw,pitch:flightPitch,hfov:h0,cameraPath,turn,lockHeading:!!opts.elevatorRide},T,st,()=>{
+      releaseSurface=await surface.flyRoute(path,{yaw:flightYaw,pitch:flightPitch,hfov:h0,cameraPath,turn,durationMs:opts.previewFlightMs,lockHeading:!!opts.elevatorRide},T,st,()=>{
         // Prepare the destination behind the opaque mesh while the flight is moving.
         destinationReady=new Promise(res=>{moving={id,res};setTimeout(()=>{if(moving&&moving.id===id){moving=null;res(id);}},15000);viewer.loadScene('s'+id,endPitch,localYaw,h0);})
           .then(()=>waitDrawn(0,10000)).then(()=>raf2());
@@ -790,7 +790,11 @@ const API={
   Model:{getData:()=>({sid:'kQBN52JqFE9',name:'UNCC Main Campus',
       sweeps:S.map(s=>sweepInfo(s.id)),rooms:ROOMS.map(roomInfo),floors:OB['floor.data'].get(),bounds:M.bounds,
       plan:{alignment:{m_per_pt:PLAN.m_per_pt,rot_deg:PLAN.rot_deg,median_residual_m:PLAN.median_resid_m},source:PLAN.source},units:'metres, z-up'})},
-  Sweep:{moveTo:(id,o)=>goTo(id,o||{}),current:()=>OB['sweep.current'].get(),getData:()=>S.map(s=>sweepInfo(s.id))},
+  Sweep:{moveTo:(id,o)=>goTo(id,o||{}),current:()=>OB['sweep.current'].get(),getData:()=>S.map(s=>sweepInfo(s.id)),
+    measureRoute:async legs=>{
+      const surface=await ensureSurfaceTravel();
+      return legs.map(leg=>surface.measureRoute(flightCameraPath(leg.path,leg.scanStops).map(surface.capturePose)));
+    }},
   Camera:{getPose:()=>OB['camera.pose'].get(),
     rotateTo:(yaw,pitch,o={})=>new Promise(r=>{let done=false;const finish=()=>{if(!done){done=true;r(OB['camera.pose'].get());}};const ms=o.speed===0?0:(o.speed||800);viewer.lookAt(pitch!=null?pitch:viewer.getPitch(),yaw,undefined,ms||false,finish);if(!ms)finish();else setTimeout(finish,ms+150);}),
     rotateToWorld:(yaw,pitch,o={})=>API.Camera.rotateTo(panoYaw(yaw),pitch,o),

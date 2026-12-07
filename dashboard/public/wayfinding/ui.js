@@ -2203,7 +2203,8 @@ function wfDbg(level, source, message, meta) {
   let navLegBaselineRemM = null;
   function updateMpRemaining(info) {
     if (!info || info.remainingM == null || S.mode !== "nav") return;
-    const remT = info.remainingM / 1.2 + (S.route.stairs_rise_m || 0) * 2 * (info.remainingM / Math.max(1, S.route.total_m));
+    const remT = Number.isFinite(S.route.time_s) && S.route.total_m>0
+      ? S.route.time_s*Math.min(1,Math.max(0,info.remainingM/S.route.total_m)) : info.remainingM/1.35;
     const eta = new Date(Date.now() + remT * 1000);
     $("navEta").textContent = fmtMin(remT);
     $("navRem").textContent = `${fmtDist(info.remainingM) || (usesFeet() ? "0 ft" : "0 m")} · ${t("viewer.arriveAt", { time: eta.toLocaleTimeString([], { hour: "numeric", minute: "2-digit" }) })}`;
@@ -2236,7 +2237,8 @@ function wfDbg(level, source, message, meta) {
     $("navThumb").hidden = !th; if (th) { $("navThumb").src = th; $("navThumb").alt = t("viewer.viewFromScan"); }
     // remaining distance/time after the user reaches the previous action point
     let rem = 0; for (let k = i; k < n; k++) rem += S.navSteps[k].dist || 0;
-    const remT = rem / 1.2 + (S.route.stairs_rise_m || 0) * 2 * (rem / Math.max(1, S.route.total_m));
+    const remT = Number.isFinite(S.route.time_s) && S.route.total_m>0
+      ? S.route.time_s*Math.min(1,Math.max(0,rem/S.route.total_m)) : rem/1.35;
     const eta = new Date(Date.now() + remT * 1000);
     $("navEta").textContent = fmtMin(remT);
     $("navRem").textContent = `${fmtDist(rem) || (usesFeet() ? "0 ft" : "0 m")} · ${t("viewer.arriveAt", { time: eta.toLocaleTimeString([], { hour: "numeric", minute: "2-digit" }) })}`;
@@ -2799,7 +2801,7 @@ function wfDbg(level, source, message, meta) {
   }
 
   // ---------------- sheet (mobile bottom sheet / desktop panel) ----------------
-  const SHEET = { peek: 168, half: 0.5, full: 0.88, placeMp: 0.4 };
+  const SHEET = { collapsed: 32, peek: 168, half: 0.5, full: 0.88, placeMp: 0.4 };
   function sheetPx(state) { const v = SHEET[state]; return v > 1 ? v : Math.round(window.innerHeight * v); }
   function setSheet(html, state) {
     $("sheet").classList.remove("category-list");
@@ -2809,25 +2811,37 @@ function wfDbg(level, source, message, meta) {
     setSheetState(state || $("sheet").dataset.state || "peek");
   }
   function setSheetState(state) {
-    const sh = $("sheet"); sh.dataset.state = state;
+    const sh = $("sheet");
+    if(state==="collapsed" && sh.dataset.state!=="collapsed")sh.dataset.restoreState=sh.dataset.state||"half";
+    sh.dataset.state = state;
+    $("sheetBody").inert=state==="collapsed";
+    $("sheetHandle").setAttribute("aria-expanded",String(state!=="collapsed"));
     if (!isDesk()) { sh.style.height = sheetPx(state) + "px"; document.documentElement.style.setProperty("--sheetH", sheetPx(state) + "px"); }
     else { sh.style.height = ""; document.documentElement.style.removeProperty("--sheetH"); }
     applyPadding();
   }
   function bindSheet() {
     const h = $("sheetHandle"), sh = $("sheet"); let y0 = null, h0 = 0;
-    const order = ["peek", "half", "full"];
+    const order = ["collapsed", "peek", "half", "full"];
+    const expandOrCycle=()=>sh.dataset.state==="collapsed"
+      ?setSheetState(sh.dataset.restoreState||"half")
+      :setSheetState(order[(order.indexOf(sh.dataset.state)+1)%order.length]);
     h.addEventListener("pointerdown", (e) => { if (isDesk()) return; y0 = e.clientY; h0 = sh.getBoundingClientRect().height; sh.classList.add("dragging"); h.setPointerCapture(e.pointerId); });
-    h.addEventListener("pointermove", (e) => { if (y0 === null) return; const nh = Math.max(90, Math.min(window.innerHeight * 0.92, h0 + (y0 - e.clientY))); sh.style.height = nh + "px"; document.documentElement.style.setProperty("--sheetH", nh + "px"); });
+    h.addEventListener("pointermove", (e) => { if (y0 === null) return; const nh = Math.max(32, Math.min(window.innerHeight * 0.92, h0 + (y0 - e.clientY))); sh.style.height = nh + "px"; document.documentElement.style.setProperty("--sheetH", nh + "px"); });
     h.addEventListener("pointerup", (e) => {
       if (y0 === null) return; sh.classList.remove("dragging");
       const dy = y0 - e.clientY; y0 = null;
       const cur = order.indexOf(sh.dataset.state);
-      if (Math.abs(dy) < 8) setSheetState(order[(cur + 1) % 3]);
+      if (Math.abs(dy) < 8) expandOrCycle();
       else { const nh = sh.getBoundingClientRect().height; let best = "peek", bd = 1e9; order.forEach(s => { const d = Math.abs(sheetPx(s) - nh); if (d < bd) { bd = d; best = s; } }); setSheetState(best); }
     });
-    h.addEventListener("keydown", (e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); const cur = order.indexOf(sh.dataset.state); setSheetState(order[(cur + 1) % 3]); } });
+    h.addEventListener("keydown", (e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); expandOrCycle(); } });
+    h.addEventListener("click",()=>{if(isDesk())expandOrCycle();});
+    h.addEventListener("pointercancel",()=>{y0=null;sh.classList.remove("dragging");setSheetState(sh.dataset.state||"half");});
     $("sheetClose").onclick = () => {
+      if(S.mode==="dir" && S.route){
+        setSheetState("collapsed");h.focus({preventScroll:true});return;
+      }
       if (S.filter) {
         S.filter = null;
         S.categoryPoiIds = null;

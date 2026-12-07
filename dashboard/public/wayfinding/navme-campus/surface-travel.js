@@ -216,6 +216,15 @@ export async function createSurfaceTravel({host,assetUrl,S,mobile,onPose}){
     }
     return pendingPhotos.get(id);
   }
+  const TRAVEL_METRES_PER_SECOND=1.5;
+  function measureRoute(points){
+    let metres=0,holdMs=0;
+    for(let i=1;i<points.length;i++){
+      const a=points[i-1],b=points[i];metres+=Math.hypot(b.x-a.x,b.y-a.y,b.z-a.z);
+      if(b.pause && i<points.length-1)holdMs+=b.holdMs||300;
+    }
+    return {metres,durationMs:Math.max(1,metres/TRAVEL_METRES_PER_SECOND*1000+holdMs)};
+  }
   async function flyRoute(ids,pose,T,stats,onStart){if(lost)throw new Error('Surface renderer context lost');
     const centers=pose.cameraPath||ids.map(id=>capturePose(S[id]));
     const points=centers;
@@ -227,11 +236,17 @@ export async function createSurfaceTravel({host,assetUrl,S,mobile,onPose}){
     let duration=0;
     for(let i=1;i<stops.length;i++){
       const from=lengths[stops[i-1]],to=lengths[stops[i]];
-      const moveMs=Math.min(2400,Math.max(900,(to-from)*300));
+      const moveMs=Math.max(1,(to-from)/TRAVEL_METRES_PER_SECOND*1000);
       const stop=centers[stops[i]],holdMs=i<stops.length-1?(stop.holdMs||300):0;
       const photoId=stop.photoId==null?null:Number(stop.photoId);
       legs.push({start:duration,moveMs,from,to,holdMs,photoId});
       duration+=moveMs+holdMs;
+    }
+    // Honor the whole-preview budget, including any internal photo holds.
+    if(Number.isFinite(pose.durationMs) && pose.durationMs>0 && duration>0){
+      const scale=pose.durationMs/duration;
+      for(const leg of legs){leg.start*=scale;leg.moveMs*=scale;leg.holdMs*=scale;}
+      duration=pose.durationMs;
     }
     stats.onPathPauses=stops.length-2;
     const y=pose.yaw*Math.PI/180,p=pose.pitch*Math.PI/180;
@@ -311,8 +326,8 @@ export async function createSurfaceTravel({host,assetUrl,S,mobile,onPose}){
         const t=Math.min(1,elapsed/duration);
         const leg=legs.findLast(leg=>leg.start<=elapsed)||legs[0];
         const u=Math.min(1,Math.max(0,(elapsed-leg.start)/leg.moveMs));
-        // Match the campus-model walk: the same smoothstep drives position and photo blend.
-        const travel=u*u*(3-2*u);
+        // Distance and photo blending advance at the shared route speed.
+        const travel=u; // same metres/second throughout each leg, no repeated surge
         const point=at(leg.from+(leg.to-leg.from)*travel);
 
         const held=elapsed-leg.start-leg.moveMs;
@@ -328,5 +343,5 @@ export async function createSurfaceTravel({host,assetUrl,S,mobile,onPose}){
       return ()=>{el.style.display='none';panoramaBlobs.clear();if(onPose)onPose(null);};
     }catch(error){el.style.display='none';if(onPose)onPose(null);throw error;}
   }
-  return{flyRoute,capturePose};
+  return{flyRoute,capturePose,measureRoute};
 }
