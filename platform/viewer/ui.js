@@ -1016,6 +1016,9 @@ function wfDbg(level, source, message, meta) {
     return out.slice(0, limit);
   }
   function poiGalleryUrls(p, shop, limit) {
+    const cameraPhoto=window.MpPreview?.poiCameraImage?.(p?.id);
+    if(cameraPhoto?.enabled)return cameraPhoto.url?[cameraPhoto.url]:[];
+
     const urls = [], seen = new Set();
     const add = value => {
       if (value && typeof value === "object") value = value.url || value.image_url || value.src;
@@ -1164,6 +1167,21 @@ function wfDbg(level, source, message, meta) {
     if (!ref) return null;
     return `https://share.navme.space/${slugifyPoiShareName(poi.name)}?p=${encodeURIComponent(poi.id)}&x=${encodeURIComponent(ref)}`;
   }
+  let cardPhotoObserver=null;
+  window.addEventListener('wf-poi-camera-image',event=>{
+    document.querySelectorAll('[data-explore-poi]').forEach(card=>{
+      if(card.dataset.explorePoi!==event.detail?.id)return;
+      const photo=window.MpPreview?.poiCameraImage?.(event.detail.id),host=card.querySelector('.explore-photo');
+      if(!photo?.url||!host)return;
+      let img=host.querySelector('img');if(!img){img=document.createElement('img');img.alt=byId[event.detail.id]?.name||'';img.decoding='async';host.appendChild(img);}img.hidden=false;img.src=photo.url;
+    });
+    if(S.mode!=='place'||String(S.place?.id)!==event.detail?.id)return;
+    const photo=window.MpPreview?.poiCameraImage?.(event.detail.id);
+    const host=$('sheetBody')?.querySelector('[data-poi-camera-photo]');
+    if(!photo?.url||!host||host.dataset.poiCameraPhoto!==event.detail.id)return;
+    const img=document.createElement('img');img.className='photo';img.alt=S.place.name;
+    img.decoding='async';img.src=photo.url;host.replaceChildren(img);
+  });
   function selectPlace(p, o = {}) {
     if (window.WFViewerLifecycle) window.WFViewerLifecycle.record("navigation", {action:o.fly === false ? "poi-details" : "poi-select"});
     if (typeof window !== "undefined" && window.WFPlanViewer) window.dispatchEvent(new CustomEvent("wf-place-selected", {detail: {id: String(p.id)}}));
@@ -1182,8 +1200,8 @@ function wfDbg(level, source, message, meta) {
         <button class="pill pill-sm pill-icon" id="pSave" aria-label="Save place" title="Save place"><span class="ms">bookmark_border</span></button>
         <button class="pill pill-sm pill-icon" id="pShare" aria-label="${esc(t("viewer.share"))}" title="${esc(t("viewer.share"))}"><span class="ms">share</span></button>
       </div>
-      ${galleryUrls.length > 1 ? `<div class="photo-gallery" aria-label="${esc(t("viewer.photoOf", { name: p.name }))}">${galleryUrls.map((u, i) => `<img class="photo gallery-img" src="${esc(u)}" alt="${esc(i === 0 ? t("viewer.photoOf", { name: p.name }) : t("viewer.photoNear", { name: p.name }))}" loading="lazy" decoding="async">`).join("")}</div>`
-        : galleryUrls.length === 1 ? `<img class="photo" src="${esc(galleryUrls[0])}" alt="${esc(t("viewer.photoOf", { name: p.name }))}" loading="lazy" decoding="async">` : ""}
+      <div data-poi-camera-photo="${esc(p.id)}">${galleryUrls.length > 1 ? `<div class="photo-gallery" aria-label="${esc(t("viewer.photoOf", { name: p.name }))}">${galleryUrls.map((u, i) => `<img class="photo gallery-img" src="${esc(u)}" alt="${esc(i === 0 ? t("viewer.photoOf", { name: p.name }) : t("viewer.photoNear", { name: p.name }))}" loading="lazy" decoding="async">`).join("")}</div>`
+        : galleryUrls.length === 1 ? `<img class="photo" src="${esc(galleryUrls[0])}" alt="${esc(t("viewer.photoOf", { name: p.name }))}" loading="lazy" decoding="async">` : ""}</div>
       ${shop ? shopSectionHtml(shop) : ""}
       <ul class="facts">
         <li><span class="ms">location_on</span><div>${p.code && p.code !== p.name ? esc(p.code) : ""}<div class="muted">${esc(WF.cfg.name || "")}${WF.cfg.address ? ", " + esc(WF.cfg.address) : ""}</div></div></li>
@@ -1509,7 +1527,7 @@ function wfDbg(level, source, message, meta) {
         renderGrid();
       } else {
         const cards = WFExplore.cards(POIS, state.data, {venue: slug, venueName: info.name,
-          thumbnail: thumbFor, shops: WF.shopsByPoiId || {}, localize: localized});
+          thumbnail: thumbFor, cameraImage:id=>window.MpPreview?.poiCameraImage?.(id), shops: WF.shopsByPoiId || {}, localize: localized});
         const categoryOrder = (wf.categories || []).map(category => ({
           key: String(category.name || "").trim().toLowerCase(),
           label: localized(category.names, category.name)
@@ -1517,6 +1535,14 @@ function wfDbg(level, source, message, meta) {
         const featured = WFExplore.featured(cards, categoryOrder);
         panel.innerHTML = featured.length ? WFExplore.gridHtml(featured)
           : venueMessage(exploreText("viewer.noPlacesTitle", "No places available"), exploreText("viewer.noPlacesBody", "There are no places to explore here yet."));
+        cardPhotoObserver?.disconnect();
+        if(window.MpPreview?.poiCameraImage?.('')?.enabled && 'IntersectionObserver' in window){
+          cardPhotoObserver=new IntersectionObserver(entries=>{for(const entry of entries){
+            if(!entry.isIntersecting)continue;cardPhotoObserver.unobserve(entry.target);
+            const poi=byId[entry.target.dataset.explorePoi];if(poi)window.MpPreview.preparePoiCameraImage(poi);
+          }},{root:panel.closest('#sheetBody'),rootMargin:'80px'});
+          panel.querySelectorAll('[data-explore-poi]').forEach(card=>cardPhotoObserver.observe(card));
+        }
         panel.querySelectorAll("[data-explore-poi]").forEach(button => { button.onclick = () => {
           const poi = byId[button.dataset.explorePoi]; if (poi) selectPlace(poi, {fly: true});
         }; });
@@ -1916,7 +1942,7 @@ function wfDbg(level, source, message, meta) {
         const ic = s.type === "elevator" ? "elevator" : "stairs";
         const alt = s.type === "elevator" ? t("viewer.viewAtElevator") : t("viewer.viewAtStairs");
         const title = s.type === "elevator" ? t("viewer.catElevator") : (/\bup\b/.test(s.text) ? t("viewer.up") : t("viewer.down"));
-        extra = `<div class="fcard">${th ? `<img src="${th}" alt="${esc(alt)}">` : `<span class="ms">${ic}</span>`}<div><b>${esc(title)}</b><div class="muted">${esc(s.text.replace(/^Take (the )?/, ""))}</div></div></div>`;
+        extra = `<div class="fcard">${th ? `<img src="${th}" alt="${esc(alt)}" loading="lazy" decoding="async">` : `<span class="ms">${ic}</span>`}<div><b>${esc(title)}</b><div class="muted">${esc(s.text.replace(/^Take (the )?/, ""))}</div></div></div>`;
       } else {
         // Plain turn/straight/arrive steps: same nearestSweep + thumbFor lookup as
         // above, just without the stairs/elevator title card — a photo only when one
@@ -1926,7 +1952,7 @@ function wfDbg(level, source, message, meta) {
         // the stairs/elevator case already did.
         const sw = s.pt ? nearestSweep(s.pt) : null, th = sw && thumbFor(sw.id);
         if (th) {
-          extra = `<div class="fcard plain"><img src="${th}" alt="${esc(t("viewer.viewAtTurn") || "View at this turn")}" loading="lazy"></div>`;
+          extra = `<div class="fcard plain"><img src="${th}" alt="${esc(t("viewer.viewAtTurn") || "View at this turn")}" loading="lazy" decoding="async"></div>`;
         }
       }
       return `<li class="${s.type}" data-i="${i}" tabindex="0" role="button" aria-label="${esc(t("viewer.stepN", { n: i + 1, text: s.text }))}${s.dist > 0.5 ? esc(t(usesFeet() ? "viewer.afterFeet" : "viewer.afterMetres", { m: Math.round(usesFeet() ? s.dist / 0.3048 : s.dist) })) : ""}"><span class="si"><span class="ms ${s.type === "arrive" ? "fill" : ""}">${s.icon}</span></span>

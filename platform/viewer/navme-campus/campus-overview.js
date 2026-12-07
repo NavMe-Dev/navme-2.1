@@ -41,6 +41,8 @@ export async function loadCampusOverview(scene,scans,filters,stats){
       const box=new THREE.Box3(new THREE.Vector3(...t.min),new THREE.Vector3(...t.max));
       const geometry=campusGeometry(t,box,buf.slice(offset,offset+size),true);
       meshes.push(new THREE.Mesh(geometry,material));offset+=size;
+      // Release the main thread between tiles so gestures and UI stay responsive.
+      await new Promise(resolve=>setTimeout(resolve,0));
     }
     group.add(...meshes);stats.tiles+=meshes.length;
     stats.triangles+=pack.tiles.reduce((n,t)=>n+t.indices/3,0);

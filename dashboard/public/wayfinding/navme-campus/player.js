@@ -362,6 +362,8 @@ function flightCameraPath(ids,scanStops){
 }
 async function goTo1(id,opts={}){
   id=+id;if(!(id>=0&&id<S.length))throw new Error('unknown sweep '+id);
+  if(mode===MODES.DOLLHOUSE&&!opts.fromDollhouse)
+    return enterWalkthroughFromDollhouse(id,{...opts,queued:true});
   let kind=String(opts.transition||'fly').replace(/^transition\./,'');
   kind=kind==='instant'||reduceMotion.matches?'instant':kind==='fade'?'fade':'fly';
   const fromOther=mode!==MODES.INSIDE;
@@ -454,7 +456,7 @@ function onSceneLoaded(){
   loadDepth(id,false).then(()=>{dirty=true;layoutTags();}).catch(()=>{});
   if(measureMode)loadDepth(id,true).catch(()=>{});
   if(moving&&moving.id===id){moving.res(id);moving=null;}
-  idle(()=>prefetchNeighbors(id));mapUpdate();fpUpdateCur();dh&&dh.setCurrent(id);dirty=true;}
+  idle(()=>{if(cur===id&&!transitioning&&!document.hidden)prefetchNeighbors(id);});mapUpdate();fpUpdateCur();dh&&dh.setCurrent(id);dirty=true;}
 const idle=window.requestIdleCallback?f=>requestIdleCallback(f,{timeout:800}):f=>setTimeout(f,200);
 function moveDirectional(sign){const B=basis();const F=[B.F[0],B.F[1],0];const c=S[cur];let best=null,ba=50;
   for(const n of NB[cur]){const s=S[n],v=norm([s.x-c.x,s.y-c.y,0]);const ang=Math.acos(Math.max(-1,Math.min(1,dot(v,norm(F))*sign)))*R2D;if(ang<ba){ba=ang;best=n;}}
@@ -462,15 +464,19 @@ function moveDirectional(sign){const B=basis();const F=[B.F[0],B.F[1],0];const c
 
 /* ---------- prefetch (v2 behaviour: base tile levels of neighbours, max 4 in flight, LRU 14) ---------- */
 const pcache=new Map(),pq=[];let inflight=0;const PREFETCH_LEVELS=Array.from({length:Math.min(TILE.maxLevel,(IS_MOBILE||LOW_MEM)?1:2)},(_,i)=>i+1),CACHE_CAP=(IS_MOBILE||LOW_MEM)?8:14,FACES='frbldu';
-function pump(){while(inflight<4&&pq.length){const job=pq.shift();if(job.dead)continue;inflight++;
+function pump(){while(inflight<((IS_MOBILE||LOW_MEM)?2:4)&&pq.length){const job=pq.shift();if(job.dead)continue;inflight++;
   const done=()=>{inflight--;setTimeout(pump,25)};
   if(job.depth!=null){loadDepth(job.depth,false).then(done,done);}else{const im=job.img;im.onload=im.onerror=done;im.src=job.u;}}}
 function prefetchNeighbors(id){
-  const keep=new Set([id,...NB[id]]);const c=S[id];
-  [...NB[id]].sort((a,b)=>Math.hypot(S[a].x-c.x,S[a].y-c.y)-Math.hypot(S[b].x-c.x,S[b].y-c.y)).forEach(n=>{
+  const c=S[id];
+  const neighbors=[...NB[id]].sort((a,b)=>Math.hypot(S[a].x-c.x,S[a].y-c.y)-Math.hypot(S[b].x-c.x,S[b].y-c.y)).slice(0,(IS_MOBILE||LOW_MEM)?2:4);
+  const keep=new Set([id,...neighbors]);
+  for(const [k,jobs] of pcache)if(!keep.has(k)){jobs.forEach(j=>{j.dead=1;});pcache.delete(k);}
+  for(let i=pq.length-1;i>=0;i--)if(pq[i].dead)pq.splice(i,1);
+  neighbors.forEach(n=>{
     if(pcache.has(n)){const e=pcache.get(n);pcache.delete(n);pcache.set(n,e);return;}
     const jobs=[];const base=A('tiles/'+pad(n));
-    jobs.push({depth:n});
+    // Depth is fetched on entry; background work only warms nearby photos.
     for(const l of PREFETCH_LEVELS){const k=1<<(l-1);for(const f of FACES)for(let y=0;y<k;y++)for(let x=0;x<k;x++){const im=new Image();im.crossOrigin='anonymous';im.decoding='async';jobs.push({img:im,u:`${base}/${l}/${f}${y}_${x}.webp`});}}
     jobs.forEach(j=>pq.push(j));pcache.set(n,jobs);});
   for(const [k,jobs] of pcache){if(pcache.size<=CACHE_CAP)break;if(keep.has(k))continue;jobs.forEach(j=>{j.dead=1;if(j.img&&j.img.src)j.img.src='';});pcache.delete(k);}
@@ -701,11 +707,12 @@ async function enterWalkthroughFromDollhouse(id,info={}){id=+id;if(!(id>=0&&id<S
   try{await ensureDollhouse();const s=S[id];const point=info.point||{x:s.x,y:s.y,z:s.floor};
     emit('dollhouse.pick',{sweep:id,point,source:info.source||'click',hitType:info.hitType||info.type||'sweep',screen:info.screen||null});
     const ms=reduceMotion.matches?0:(info.flyMs!=null?+info.flyMs:800);
-    if(dh.flyToSweep)await dh.flyToSweep(id,{ms,handoff:true,hfov:viewer.getHfov()});
+    const desired=info.worldRotation || (info.rotation?{...info.rotation,y:worldYaw(info.rotation.y??viewer.getYaw(),id)}:null);
+    if(dh.flyToSweep)await dh.flyToSweep(id,{ms,handoff:true,hfov:viewer.getHfov(),worldRotation:desired});
     const dhRot=dh.viewRotation?dh.viewRotation():undefined;
     const rot=dhRot?{...dhRot,y:panoYaw(dhRot.y,id)}:undefined;
     const snap=snapshotDh();
-    return await goTo(id,{transition:'fade',rotation:rot,fromDollhouse:true,dhSnap:snap,transitionTime:info.fadeMs!=null?+info.fadeMs:500});}
+    return await (info.queued?goTo1:goTo)(id,{...info,transition:'fade',rotation:info.rotation||rot,fromDollhouse:true,dhSnap:snap,transitionTime:info.fadeMs!=null?+info.fadeMs:500});}
   finally{dh?.finishEntry?.();dhEntering=false;}}
 let surfaceTravelLoading=null,surfacePose=null;
 function ensureSurfaceTravel(){
@@ -786,6 +793,18 @@ function roomInfo(r){return r?{id:r.id,name:r.name,number:r.number,sf:r.sf,scann
 async function navigateTag(id){const t=OB['tag.data'].get().find(x=>x.id===id);if(!t)throw new Error('no tag '+id);const A=xyz(t.anchorPosition);
   const sid=t.sweep!=null?t.sweep:await bestViewSweep(A);const s=S[sid],v=sub(A,[s.x,s.y,s.z]);
   await goTo(sid,{rotation:{x:pitchOf(v),y:panoYaw(yawOf(v),sid)}});emit('tag.navigate',{id});return sid;}
+function renderCardPhoto(request){
+  const scan=S[Number(request.scan)];
+  if(!scan || !Number.isFinite(request.yaw) || !Number.isFinite(request.pitch))return Promise.resolve(null);
+  return new Promise(resolve=>{
+    const worker=new Worker(new URL('card-photo-worker.js',document.querySelector('script[src*="player.js"]').src));
+    const finish=value=>{clearTimeout(timer);worker.terminate();resolve(value);};
+    const timer=setTimeout(()=>finish(null),15000);
+    worker.onmessage=e=>finish(e.data.image||null);worker.onerror=()=>finish(null);
+    worker.postMessage({urls:['f','r','b','l','u','d'].map(f=>A('tiles/'+pad(scan.id)+'/1/'+f+'0_0.webp')),
+      yaw:panoYaw(request.yaw,scan.id),pitch:Math.max(-89,Math.min(89,request.pitch))});
+  });
+}
 const API={
   Model:{getData:()=>({sid:'kQBN52JqFE9',name:'UNCC Main Campus',
       sweeps:S.map(s=>sweepInfo(s.id)),rooms:ROOMS.map(roomInfo),floors:OB['floor.data'].get(),bounds:M.bounds,
@@ -795,7 +814,21 @@ const API={
       const surface=await ensureSurfaceTravel();
       return legs.map(leg=>surface.measureRoute(flightCameraPath(leg.path,leg.scanStops).map(surface.capturePose)));
     }},
-  Camera:{getPose:()=>OB['camera.pose'].get(),
+  Camera:{getPose:async(options={})=>{
+    if(options.thumbnail)return {image:await renderCardPhoto(options.thumbnail)};
+    const pose=OB['camera.pose'].get();
+    if(!options.capture || mode!==MODES.INSIDE || transitioning || surfacePose || !viewer.isLoaded())return pose;
+    const renderer=viewer.getRenderer(),source=renderer?.getCanvas();
+    if(!source?.width || !source.height)return pose;
+    try{
+      // Copy only the existing panorama, at its current angle; no second renderer.
+      renderer.render(viewer.getPitch()*D2R,viewer.getYaw()*D2R,viewer.getHfov()*D2R);
+      const canvas=document.createElement('canvas');canvas.width=Math.min(480,source.width);
+      canvas.height=Math.max(1,Math.round(canvas.width*source.height/source.width));
+      canvas.getContext('2d').drawImage(source,0,0,canvas.width,canvas.height);
+      return {...pose,image:canvas.toDataURL('image/jpeg',.8)};
+    }catch(_){return pose;}
+  },
     rotateTo:(yaw,pitch,o={})=>new Promise(r=>{let done=false;const finish=()=>{if(!done){done=true;r(OB['camera.pose'].get());}};const ms=o.speed===0?0:(o.speed||800);viewer.lookAt(pitch!=null?pitch:viewer.getPitch(),yaw,undefined,ms||false,finish);if(!ms)finish();else setTimeout(finish,ms+150);}),
     rotateToWorld:(yaw,pitch,o={})=>API.Camera.rotateTo(panoYaw(yaw),pitch,o),
     rotate:(dyaw,dpitch,o={})=>API.Camera.rotateTo(viewer.getYaw()+(dyaw||0),viewer.getPitch()+(dpitch||0),o),
@@ -807,7 +840,7 @@ const API={
   Room:{getData:()=>ROOMS.map(roomInfo),current:()=>OB['room.current'].get()},
   Tag:{getData:()=>OB['tag.data'].get(),
     add:(...tags)=>{const list=OB['tag.data'].get().slice();const ids=[];for(const t of tags.flat()){if(!t||!t.anchorPosition)throw new Error('anchorPosition required');
-        const nt={id:t.id||uid(),label:t.label||'Tag',description:t.description||'',media:t.media||'',color:t.color||'#1e88e5',anchorPosition:obj(xyz(t.anchorPosition)),
+        const nt={id:t.id||uid(),label:t.label||'Tag',description:t.description||'',media:t.media||'',icon:t.icon||'map-pin',color:t.color||'#1e88e5',anchorPosition:obj(xyz(t.anchorPosition)),
           stemVector:t.stemVector?obj(xyz(t.stemVector)):{x:0,y:0,z:0.3},sweep:t.sweep!=null?t.sweep:null,createdAt:new Date().toISOString()};list.push(nt);ids.push(nt.id);}
       setTags(list);emit('tag.add',{ids});return ids;},
     edit:(id,props)=>{const list=OB['tag.data'].get().map(t=>t.id===id?Object.assign({},t,props,{id}):t);if(!list.some(t=>t.id===id))throw new Error('no tag '+id);setTags(list);emit('tag.edit',{id});return id;},

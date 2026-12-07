@@ -128,3 +128,17 @@ def test_missing_split_part_does_not_publish_an_incomplete_file(monkeypatch, tmp
     with pytest.raises(FileNotFoundError):
         bundle_storage.cache_bundle_file(tmp_path, 'uncc', 1, 'walkgrid.json')
     assert not list(tmp_path.iterdir())
+
+
+def test_public_storage_override_preserves_database_and_private_writes(monkeypatch):
+    settings = SimpleNamespace(supabase_url="https://database.supabase.co",
+        supabase_public_storage_url="https://shared.supabase.co/",
+        supabase_storage_bucket="wayfinding-bundles", supabase_service_role_key="")
+    requested=[]
+    monkeypatch.setattr(bundle_storage,"get_settings",lambda:settings)
+    monkeypatch.setattr(bundle_storage,"_get_chunked",lambda url:requested.append(url) or b"image")
+    assert bundle_storage.fetch_bytes("uncc-main-campus",2,"thumbs/scan.jpg")==b"image"
+    assert requested==["https://shared.supabase.co/storage/v1/object/public/wayfinding-bundles/published/uncc-main-campus/v2/thumbs/scan.jpg"]
+    assert settings.supabase_url=="https://database.supabase.co"
+    assert bundle_storage._private_object_url("file").startswith("https://database.supabase.co/")
+    assert not bundle_storage.is_enabled()

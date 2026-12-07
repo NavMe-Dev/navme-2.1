@@ -7,7 +7,7 @@
     return /^(https?:\/\/|\/(?!\/)|\.\.?\/)/i.test(value) ? value : null;
   }
   function cards(pois, data, options) {
-    const {venue, venueName, thumbnail = () => null, shops = {}, localize = (names, fallback) => fallback} = options;
+    const {venue, venueName, thumbnail = () => null, cameraImage = () => null, shops = {}, localize = (names, fallback) => fallback} = options;
     if (!data || data.building_slug !== venue) return [];
     const metadata = new Map((data.pois || []).map(p => [String(p.id), p]));
     const seen = new Set();
@@ -16,11 +16,11 @@
       if ((p.building_slug && p.building_slug !== venue) || (p.venue && p.venue !== venue)) return false;
       seen.add(String(p.id)); return true;
     }).map(p => {
-      const meta = metadata.get(String(p.id)), shop = shops[String(p.id)] || {};
+      const meta = metadata.get(String(p.id)), shop = shops[String(p.id)] || {}, camera=cameraImage(p.id);
       return {id: String(p.id), name: localize(meta.names, meta.name || p.name), building: venueName,
         category: String(p.category || 'room').trim().toLowerCase(),
         floor: localize(meta.floor_names, meta.floor_name) || null,
-        image: imageUrl(meta.image_url) || imageUrl(p.photo_url) || imageUrl(shop.cover_image_url) || imageUrl(thumbnail(p.nearest_node))};
+        image: camera?.enabled ? (/^data:image\/jpeg;base64,/.test(camera.url||'')?camera.url:null) : imageUrl(meta.image_url) || imageUrl(p.photo_url) || imageUrl(shop.cover_image_url) || imageUrl(thumbnail(p.nearest_node))};
     });
   }
   function featured(items, categories) {

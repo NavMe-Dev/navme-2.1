@@ -1,4 +1,5 @@
 import * as THREE from './vendor/three.module.min.js';
+import {planMotion,distanceAt} from './travel-motion.js';
 
 // Render the captured surfaces at their original world positions during travel.
 export async function createSurfaceTravel({host,assetUrl,S,mobile,onPose}){
@@ -17,7 +18,7 @@ export async function createSurfaceTravel({host,assetUrl,S,mobile,onPose}){
       id:tile.id+'-'+i,min:batch.min||tile.min,max:batch.max||tile.max,batches:[batch]
     })));
   }
-  const renderer=new THREE.WebGLRenderer({antialias:true,powerPreference:'high-performance'});
+  const renderer=new THREE.WebGLRenderer({antialias:!mobile,powerPreference:mobile?'low-power':'high-performance'});
   renderer.setPixelRatio(Math.min(devicePixelRatio,mobile?1.25:1.6));
   const el=renderer.domElement;el.id='surface-travel';
   el.style.cssText='position:absolute;inset:0;width:100%;height:100%;z-index:4;display:none;pointer-events:none';host.appendChild(el);
@@ -177,8 +178,8 @@ export async function createSurfaceTravel({host,assetUrl,S,mobile,onPose}){
       world.remove(mesh);mesh.geometry.dispose();cache.delete(id);
     }
     let next=0;
-    async function worker(){while(next<queue.length){const tile=queue[next++];if(!cache.has(tile.id))await loadGeometry(tile,stats);}}
-    const results=await Promise.allSettled(Array.from({length:Math.min(4,queue.length)},worker));
+    async function worker(){while(next<queue.length){const tile=queue[next++];if(!cache.has(tile.id)){await loadGeometry(tile,stats);await new Promise(resolve=>setTimeout(resolve,0));}}}
+    const results=await Promise.allSettled(Array.from({length:Math.min(mobile?2:4,queue.length)},worker));
     const failure=results.find(result=>result.status==='rejected');if(failure)throw failure.reason;
     stats.loadedTiles=[...cache.keys()];stats.routeMeshReady=true;stats.peakGpuBytes=bytes;
     stats.geometrySource=campus?'standalone-campus':'exported-campus';
@@ -216,39 +217,18 @@ export async function createSurfaceTravel({host,assetUrl,S,mobile,onPose}){
     }
     return pendingPhotos.get(id);
   }
-  const TRAVEL_METRES_PER_SECOND=1.5;
   function measureRoute(points){
-    let metres=0,holdMs=0;
-    for(let i=1;i<points.length;i++){
-      const a=points[i-1],b=points[i];metres+=Math.hypot(b.x-a.x,b.y-a.y,b.z-a.z);
-      if(b.pause && i<points.length-1)holdMs+=b.holdMs||300;
-    }
-    return {metres,durationMs:Math.max(1,metres/TRAVEL_METRES_PER_SECOND*1000+holdMs)};
+    const plan=planMotion(points);
+    return {metres:plan.metres,durationMs:plan.durationMs};
   }
   async function flyRoute(ids,pose,T,stats,onStart){if(lost)throw new Error('Surface renderer context lost');
     const centers=pose.cameraPath||ids.map(id=>capturePose(S[id]));
     const points=centers;
-    const lengths=[0];for(let i=1;i<points.length;i++){const a=points[i-1],b=points[i];lengths.push(lengths.at(-1)+Math.hypot(b.x-a.x,b.y-a.y,b.z-a.z));}
-    const total=lengths.at(-1);
-    // Only photographed instruction stops can interrupt a leg.
-    const stops=[0,...centers.flatMap((p,i)=>p.pause && i>0 && i<centers.length-1?[i]:[]),centers.length-1];
-    const legs=[];
-    let duration=0;
-    for(let i=1;i<stops.length;i++){
-      const from=lengths[stops[i-1]],to=lengths[stops[i]];
-      const moveMs=Math.max(1,(to-from)/TRAVEL_METRES_PER_SECOND*1000);
-      const stop=centers[stops[i]],holdMs=i<stops.length-1?(stop.holdMs||300):0;
-      const photoId=stop.photoId==null?null:Number(stop.photoId);
-      legs.push({start:duration,moveMs,from,to,holdMs,photoId});
-      duration+=moveMs+holdMs;
-    }
-    // Honor the whole-preview budget, including any internal photo holds.
-    if(Number.isFinite(pose.durationMs) && pose.durationMs>0 && duration>0){
-      const scale=pose.durationMs/duration;
-      for(const leg of legs){leg.start*=scale;leg.moveMs*=scale;leg.holdMs*=scale;}
-      duration=pose.durationMs;
-    }
-    stats.onPathPauses=stops.length-2;
+    const plan=planMotion(points),{legs,lengths}=plan;
+    const total=plan.metres,duration=plan.durationMs;
+    if(!legs.length)return ()=>{};
+    // Never rescale individual legs: that changes acceleration from stop to stop.
+    stats.onPathPauses=legs.length-1;
     const y=pose.yaw*Math.PI/180,p=pose.pitch*Math.PI/180;
     const direction=new THREE.Vector3(Math.cos(y)*Math.cos(p),-Math.sin(y)*Math.cos(p),Math.sin(p)),target=new THREE.Vector3();
     const at=d=>{let k=0;while(k<points.length-2&&d>=lengths[k+1])k++;const u=Math.min(1,(d-lengths[k])/(lengths[k+1]-lengths[k]||1)),a=points[k],b=points[k+1];return{x:a.x+(b.x-a.x)*u,y:a.y+(b.y-a.y)*u,z:a.z+(b.z-a.z)*u,progress:total>0?d/total:1,segmentProgress:u,nextIndex:k+1,segment:k};};
@@ -325,10 +305,7 @@ export async function createSurfaceTravel({host,assetUrl,S,mobile,onPose}){
       const tick=now=>{try{if(lost)throw new Error('Surface renderer context lost');const elapsed=now-started;
         const t=Math.min(1,elapsed/duration);
         const leg=legs.findLast(leg=>leg.start<=elapsed)||legs[0];
-        const u=Math.min(1,Math.max(0,(elapsed-leg.start)/leg.moveMs));
-        // Distance and photo blending advance at the shared route speed.
-        const travel=u; // same metres/second throughout each leg, no repeated surge
-        const point=at(leg.from+(leg.to-leg.from)*travel);
+        const point=at(leg.from+distanceAt(leg.profile,elapsed-leg.start));
 
         const held=elapsed-leg.start-leg.moveMs;
         holdView.visible=leg.holdMs>0 && held>=0 && leg.photoId!=null && panoramas.has(leg.photoId);

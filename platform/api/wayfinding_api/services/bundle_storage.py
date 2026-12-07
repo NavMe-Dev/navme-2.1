@@ -44,9 +44,14 @@ def is_enabled() -> bool:
     return bool(s.supabase_url and s.supabase_service_role_key and s.supabase_storage_bucket)
 
 
+def public_storage_url() -> str:
+    s = get_settings()
+    return (getattr(s, "supabase_public_storage_url", "") or s.supabase_url).rstrip("/")
+
+
 def is_read_enabled() -> bool:
     s = get_settings()
-    return bool(s.supabase_url and s.supabase_storage_bucket)
+    return bool(public_storage_url() and s.supabase_storage_bucket)
 
 
 def is_source_enabled() -> bool:
@@ -223,7 +228,7 @@ def fetch_bytes(slug: str, version: int, relpath: str) -> bytes | None:
     if not is_read_enabled():
         return None
     s = get_settings()
-    base = f"{s.supabase_url}/storage/v1/object/public/{s.supabase_storage_bucket}/{_object_path(slug, version, relpath)}"
+    base = f"{public_storage_url()}/storage/v1/object/public/{s.supabase_storage_bucket}/{_object_path(slug, version, relpath)}"
     return _get_chunked(base)
 
 
@@ -259,7 +264,7 @@ def fetch_vps_bytes(model_id: str, relpath: str) -> bytes | None:
     if not is_read_enabled():
         return None
     s = get_settings()
-    base = f"{s.supabase_url}/storage/v1/object/public/{s.supabase_storage_bucket}/vps/{model_id}/{relpath}"
+    base = f"{public_storage_url()}/storage/v1/object/public/{s.supabase_storage_bucket}/vps/{model_id}/{relpath}"
     return _get_chunked(base)
 
 
@@ -286,7 +291,7 @@ def fetch_navmesh_bytes(slug: str) -> bytes | None:
     if not is_read_enabled():
         return None
     s = get_settings()
-    url = f"{s.supabase_url}/storage/v1/object/public/{s.supabase_storage_bucket}/navmesh/{slug}.navmesh"
+    url = f"{public_storage_url()}/storage/v1/object/public/{s.supabase_storage_bucket}/navmesh/{slug}.navmesh"
     try:
         r = httpx.get(url, timeout=30)
         if r.status_code < 300:
@@ -308,7 +313,7 @@ def cache_bundle_file(local_version_dir: Path, slug: str, version: int, relpath:
     if not is_read_enabled():
         raise FileNotFoundError(relpath)
     s = get_settings()
-    url = f"{s.supabase_url}/storage/v1/object/public/{s.supabase_storage_bucket}/{_object_path(slug, version, relpath)}"
+    url = f"{public_storage_url()}/storage/v1/object/public/{s.supabase_storage_bucket}/{_object_path(slug, version, relpath)}"
     temporary = None
     try:
         target.parent.mkdir(parents=True, exist_ok=True)

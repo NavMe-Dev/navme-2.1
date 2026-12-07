@@ -71,6 +71,8 @@ class Settings(BaseSettings):
     # (see services/bundle_storage.py). Empty disables that fallback entirely (local disk
     # only), which is what local dev always uses.
     supabase_service_role_key: str = ""
+    # Public bundle reads can share legacy storage without changing database/auth.
+    supabase_public_storage_url: str = ""
     supabase_storage_bucket: str = "wayfinding-bundles"
     # Private, durable source uploads (MatterPak/E57). Published viewer bundles use
     # the separate, public supabase_storage_bucket above.

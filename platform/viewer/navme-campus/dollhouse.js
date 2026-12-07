@@ -18,6 +18,26 @@ void main(){
  vec3 c=pow(color,vec3(0.92))*l*ao*1.06;
  vC=c;}`;
 const FS=`varying vec3 vC;void main(){vec2 d=gl_PointCoord-0.5;float r=dot(d,d);if(r>0.25)discard;gl_FragColor=vec4(vC*(1.0-r*0.6),1.0);}`;
+function categoryIcon(key){
+  const pin='M20 10c0 6-8 12-8 12S4 16 4 10a8 8 0 1 1 16 0Z M15 10a3 3 0 1 1-6 0 3 3 0 0 1 6 0';
+  const paths={
+    building2:'M4 22V2h12v20 M16 8h4v14 M8 6h4 M8 10h4 M8 14h4 M9 22v-4h3v4',
+    'book-open':'M12 5v16 M12 5C8 2 4 3 2 4v16c4-2 7-1 10 1 3-2 6-3 10-1V4c-2-1-6-2-10 1',
+    coffee:'M3 8h14v7a6 6 0 0 1-6 6H9a6 6 0 0 1-6-6V8Z M17 8h2a3 3 0 0 1 0 6h-2 M6 2v3 M10 2v3 M14 2v3',
+    utensils:'M4 2v7c0 3 6 3 6 0V2 M7 2v20 M20 22V2c-5 3-5 10 0 10',
+    users:'M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2 M13 7a4 4 0 1 1-8 0 4 4 0 0 1 8 0 M17 3a4 4 0 0 1 0 8 M22 21v-2a4 4 0 0 0-3-4',
+    store:'M3 10v12h18V10 M2 10l2-8h16l2 8 M2 10h20 M9 22v-8h6v8',
+    accessibility:'M14 3a2 2 0 1 1-4 0 2 2 0 0 1 4 0 M4 7l8 2 8-2 M12 9v6 M8 22l4-7 4 7',
+    'move-vertical':'M8 6l4-4 4 4 M12 2v20 M8 18l4 4 4-4',
+    'graduation-cap':'M2 8l10-5 10 5-10 5-10-5 M6 10v7c4 3 8 3 12 0v-7 M22 8v8',
+    info:'M22 12a10 10 0 1 1-20 0 10 10 0 0 1 20 0 M12 11v6 M12 7v1'
+  };
+  const aliases={apartment:'building2',building:'building2',menu_book:'book-open',local_cafe:'coffee',restaurant:'utensils',groups:'users',storefront:'store',accessible:'accessibility',elevator:'move-vertical',school:'graduation-cap',school2:'graduation-cap'};
+  const svg=document.createElementNS('http://www.w3.org/2000/svg','svg');
+  for(const [k,v]of Object.entries({viewBox:'0 0 24 24',width:18,height:18,fill:'none',stroke:'currentColor','stroke-width':1.8,'stroke-linecap':'round','stroke-linejoin':'round','aria-hidden':'true'}))svg.setAttribute(k,v);
+  const path=document.createElementNS(svg.namespaceURI,'path');path.setAttribute('d',paths[aliases[key]||key]||pin);svg.appendChild(path);svg.style.flexShrink='0';return svg;
+}
+
 export async function createDollhouse(host,{assetUrl,M,S,ROOMS,PLAN,onSweep,onTag,dhFile,onTrimDrawn,mobile,touch}){
   const A=assetUrl||(p=>'assets/'+p);const t0=performance.now();const stats={points:0,bytes:0};window.__dhStats=stats;
   const mobileDH=!!mobile;
@@ -255,6 +275,10 @@ export async function createDollhouse(host,{assetUrl,M,S,ROOMS,PLAN,onSweep,onTa
     if(horizontal.lengthSq()<1e-6){cam.getWorldDirection(horizontal);horizontal.z=0;}
     if(horizontal.lengthSq()<1e-6)horizontal.set(0,1,0);
     horizontal.normalize();
+    if(Number.isFinite(opts.worldRotation?.y)){
+      const yaw=opts.worldRotation.y*Math.PI/180,pitch=(opts.worldRotation.x||0)*Math.PI/180;
+      horizontal.set(Math.cos(yaw)*Math.cos(pitch),-Math.sin(yaw)*Math.cos(pitch),Math.sin(pitch));
+    }
     const endTarget=eye.clone().add(horizontal);
     const endQ=new THREE.Quaternion().setFromRotationMatrix(new THREE.Matrix4().lookAt(eye,endTarget,cam.up));
     const endFov=Number.isFinite(opts.hfov)?2*Math.atan(Math.tan(opts.hfov*Math.PI/360)/cam.aspect)*180/Math.PI:startFov;
@@ -372,8 +396,10 @@ export async function createDollhouse(host,{assetUrl,M,S,ROOMS,PLAN,onSweep,onTa
     setTags(tags){
       for(let i=labels.length-1;i>=0;i--)if(labels[i].category){labels[i].el.remove();labels.splice(i,1);}
       for(const t of tags.filter(t=>String(t.id).startsWith('category:'))){
-        const a=t.anchorPosition,el=document.createElement('button');el.className='dhl';el.type='button';el.textContent=t.label;
-        el.style.cssText='pointer-events:auto;border:1px solid #ffffff66;border-radius:18px;background:#18222deb;color:white;padding:8px 12px;font:600 12px system-ui;cursor:pointer;';
+        const a=t.anchorPosition,el=document.createElement('button');el.className='dhl';el.type='button';el.setAttribute('aria-label',t.label);
+        const icon=categoryIcon(t.icon);icon.style.color=t.color||'#8ab4f8';el.appendChild(icon);
+        const name=document.createElement('span');name.textContent=t.label;el.appendChild(name);
+        el.style.cssText='display:flex;align-items:center;gap:7px;pointer-events:auto;border:1px solid #ffffff66;border-radius:18px;background:#18222deb;color:white;padding:8px 12px;font:600 12px system-ui;cursor:pointer;';
         el.onclick=e=>{e.stopPropagation();onTag(t.id);};lh.appendChild(el);
         labels.unshift({el,r:{scanned:true},category:true,p:new THREE.Vector3(a.x,a.y,a.z),w:0,h:0});
       }
