@@ -845,10 +845,8 @@ export function insertMediaRow(body) {
 }
 
 export function updateMediaRow(id, data) {
-  return mutate('PATCH', `navme_media?id=eq.${id}`, {
-    ...data,
-    updated_at: new Date().toISOString(),
-  });
+  // navme_media has no updated_at column in the dashboard database.
+  return mutate('PATCH', `navme_media?id=eq.${encodeURIComponent(id)}`, data);
 }
 
 /** Space links use the columns shared by the localhost and published media schemas. */

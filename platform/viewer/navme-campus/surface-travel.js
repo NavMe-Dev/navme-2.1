@@ -227,7 +227,7 @@ export async function createSurfaceTravel({host,assetUrl,S,mobile,onPose}){
     let duration=0;
     for(let i=1;i<stops.length;i++){
       const from=lengths[stops[i-1]],to=lengths[stops[i]];
-      const moveMs=Math.min(1800,Math.max(650,(to-from)*230));
+      const moveMs=Math.min(2400,Math.max(900,(to-from)*300));
       const stop=centers[stops[i]],holdMs=i<stops.length-1?(stop.holdMs||300):0;
       const photoId=stop.photoId==null?null:Number(stop.photoId);
       legs.push({start:duration,moveMs,from,to,holdMs,photoId});

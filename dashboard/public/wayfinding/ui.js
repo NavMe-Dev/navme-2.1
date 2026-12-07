@@ -294,6 +294,26 @@ function wfDbg(level, source, message, meta) {
     if (q.get("floor")) wf.setFloor(q.get("floor"));
     if (q.get("me")) { const [lon, lat, F] = q.get("me").split(","); if (F) wf.setFloor(F); wf.localizeAt(+lon, +lat); onLocalized(wf.lastLoc, true); }
     if (q.get("mode") === "stepfree") S.stepFree = true;
+    const meetingParams = new URLSearchParams(location.hash.slice(1));
+    const shared = meetingParams.get('meeting'), compactMeeting = meetingParams.get('m');
+    if (shared || compactMeeting) {
+      try {
+        if ((shared || compactMeeting).length > 3000) throw new Error('Invalid meeting point');
+        const point = compactMeeting ? decodeMeetingPoint(compactMeeting) : JSON.parse(shared);
+        if (point.building !== meetingBuilding()) throw new Error('This meeting point belongs to a different building');
+        if (point.poiId) {
+          if (!byId[point.poiId]) throw new Error('This meeting location is unavailable');
+          selectPlace(byId[point.poiId], {fly:true});
+        } else {
+          if (![point.x,point.y,point.z].every(v=>typeof v==='number' && Number.isFinite(v) && Math.abs(v)<100000)) throw new Error('Invalid scan position');
+          const rotation = point.rotation && [point.rotation.x,point.rotation.y].every(Number.isFinite) ? point.rotation : null;
+          const place = savedScanPointPlace({...point,rotation,id:'meeting:shared',name:String(point.name||'Meeting point').slice(0,100),is_scan_point:true});
+          byId[place.id]=place;
+          selectPlace(place,{fly:true});
+        }
+        return;
+      } catch(error) { toast(error.message || 'Invalid meeting link'); }
+    }
     const to = byId[q.get("to")], fromK = q.get("from");
     if (to && fromK) { S.to = to; S.from = fromK === "me" ? "me" : byId[fromK] || null; openDirections(); }
     else if (to) selectPlace(to, { fly: true });
@@ -1195,7 +1215,8 @@ function wfDbg(level, source, message, meta) {
       // Fly the live, draggable Matterport background to this POI, facing its curated
       // "look here" direction — this IS the 360° view, no separate static photo needed.
       const face = (p.expected_x != null) ? { x: p.expected_x, y: p.expected_y, z: p.expected_z } : { x: p.x, y: p.y, z: p.z };
-      if (window.MpPreview.focusPoi) window.MpPreview.focusPoi(p, { legacyFace: face });
+      if (p.is_scan_point && window.MpPreview.restoreScanPoint) window.MpPreview.restoreScanPoint(p,p.rotation);
+      else if (window.MpPreview.focusPoi) window.MpPreview.focusPoi(p, { legacyFace: face });
       else window.MpPreview.focusAt({ x: p.x, y: p.y, z: p.z }, face);
     }
   }
@@ -1573,6 +1594,7 @@ function wfDbg(level, source, message, meta) {
     const noLocationOption = () => [];
     acKeys($("fromQ"), noLocationOption); acKeys($("toQ"), noLocationOption);
     $("btnDirBack").onclick = closeDirections;
+    $("btnAddDestination").onclick = () => { closeAc(); openJourneyPlanner(); };
     if ($("btnDirX")) $("btnDirX").onclick = closeDirections;
     $("btnSwap").onclick = () => { const tmp = S.from; S.from = S.to; S.to = tmp; if (S.from !== "me") S.locMeta = null; syncDirFields(); computeRoute(); };
     document.querySelectorAll(".mode").forEach(b => b.onclick = () => { S.stepFree = b.dataset.mode === "stepfree"; syncDirFields(); computeRoute(); });
@@ -1917,16 +1939,16 @@ function wfDbg(level, source, message, meta) {
         : `<button class="pill" id="dBundle" disabled title="${esc(t("viewer.bundleUnavailable") || "Bundle not configured")}"><span class="ms">apartment</span>${esc(t("viewer.bundleScene") || "Bundle scene")}</button>`)
       : "";
     setSheet(`
+      <div class="route-mode-tabs" role="group" aria-label="Compare route options">
+        <button class="route-profile" data-step-free="false" aria-pressed="${!S.stepFree}" aria-label="Stairs allowed" title="Stairs allowed"><span class="ms" aria-hidden="true">stairs</span><span class="route-mode-time" data-profile-time="default">${S.stepFree?'…':fmtMin(r.time_s)}</span></button>
+        <button class="route-profile" data-step-free="true" aria-pressed="${S.stepFree}" aria-label="Without stairs" title="Without stairs"><span class="ms" aria-hidden="true">accessible</span><span class="route-mode-time" data-profile-time="step_free">${S.stepFree?fmtMin(r.time_s):'…'}</span></button>
+      </div>
       <div class="route-head">
         <div class="sum"><span class="big ${r.stairs_rise_m > 0 ? "st" : ""}">${fmtMin(r.time_s)}</span><span class="muted">(${fmtDist(r.total_m)})</span>
           ${r.stairs_rise_m > 0 ? `<span class="badge st"><span class="ms">stairs</span>${esc(t(usesFeet() ? "viewer.stairsRiseFeet" : "viewer.stairsRise", { m: (usesFeet() ? r.stairs_rise_m / 0.3048 : r.stairs_rise_m).toFixed(1) }))}</span>` : `<span class="badge sf"><span class="ms">accessible</span>${esc(t("viewer.stepFreeBadge"))}</span>`}
         </div>
       </div>
       <div class="muted">${esc(nameOf(S.from))} → ${esc(nameOf(S.to))}${r.warn ? " · " + esc(r.warn) : ""}</div>
-        <div class="route-accessibility-cards" role="group" aria-label="Route accessibility">
-          <button class="pill route-profile ${S.stepFree ? '' : 'primary'}" data-step-free="false" aria-pressed="${!S.stepFree}" style="flex:1"><span class="ms">stairs</span>Stairs allowed</button>
-          <button class="pill route-profile ${S.stepFree ? 'primary' : ''}" data-step-free="true" aria-pressed="${S.stepFree}" style="flex:1"><span class="ms">accessible</span>Without stairs</button>
-        </div>
       <div class="actions actions-row1 route-actions-primary">
         ${tm.embed_showcase ? `<button class="pill primary pill-sm" id="dTourMp"><span class="ms">play_circle</span>${esc(t("viewer.tourInterior") || "Preview")}</button>` : ""}
         <button class="pill ${tm.embed_showcase ? "" : "primary"} pill-sm" id="dStart">${isMpMode() ? `<svg class="walkthrough-footsteps" width="24" height="24" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true" focusable="false"><g transform="rotate(-18 6 12)"><ellipse cx="6" cy="9" rx="3" ry="5"/><rect x="3.8" y="15" width="4.4" height="4" rx="2"/></g><g transform="rotate(18 17 8)"><ellipse cx="17" cy="5" rx="3" ry="5"/><rect x="14.8" y="11" width="4.4" height="4" rx="2"/></g></svg>` : `<span class="ms fill">navigation</span>`}${esc(isMpMode() ? (t("viewer.startPreview") || "Walkthrough") : t("viewer.start"))}</button>
@@ -1942,11 +1964,25 @@ function wfDbg(level, source, message, meta) {
       </div>
       <ol class="steps" aria-label="${esc(t("viewer.steps"))}">${steps}</ol>`, "half");
     $("dStart").onclick = () => startNav();
+    const alternative = S.stepFree ? 'default' : 'step_free';
+    const timeLabel = $('sheetBody').querySelector(`[data-profile-time="${alternative}"]`);
+    const sdkPoint = p => p && p !== 'me' ? (p.sdk || {x:p.x,y:p.z,z:-p.y}) : null;
+    const fromPoint = S.from === 'me' && wf.lastLoc ? {x:wf.lastLoc.x,y:wf.lastLoc.z??0,z:-wf.lastLoc.y} : sdkPoint(S.from);
+    const toPoint = sdkPoint(S.to);
+    if (fromPoint && toPoint && window.WFNav?.estimateProfile) {
+      WFNav.estimateProfile(meetingBuilding(), fromPoint, toPoint, alternative).then(result=>{
+        if(S.route!==r || !timeLabel?.isConnected)return;
+        timeLabel.textContent=result?fmtMin(result.time_s):'No route';
+        const button=timeLabel.closest('button');
+        button.setAttribute('aria-label', `${alternative==='step_free'?'Without stairs':'Stairs allowed'}: ${result?fmtMin(result.time_s):'No route available'}`);
+      }).catch(()=>{if(S.route===r && timeLabel?.isConnected)timeLabel.textContent='Unavailable';});
+    } else if(timeLabel)timeLabel.textContent='—';
     $("sheetBody").querySelectorAll('.route-profile').forEach(button => {
       button.onclick = () => {
         const selected = button.dataset.stepFree === 'true';
         if (selected === S.stepFree) return;
         S.stepFree = selected;
+        if (journey) journey.stepFree = selected;
         S.route = null;
         syncDirFields();
         setSheet('<div role="status">Preparing your route…</div>', 'half');
@@ -2932,7 +2968,124 @@ function wfDbg(level, source, message, meta) {
       error.textContent = String(err?.message || "Could not sign in."); error.hidden = false;
     } finally { submit.disabled = false; }
   }
+  let journey = null;
+  let journeyDraft = [];
+  function meetingBuilding() { return WF.building?.slug || WF.cfg?.slug || pageQuery().get('b') || ''; }
+  function encodeMeetingPoint(point) {
+    // Versioned, URL-safe binary: scan coordinates + view angle, followed by
+    // UTF-8 metadata. No server storage or expiring redirect is required.
+    const metadata = new TextEncoder().encode(JSON.stringify([point.building,point.scanId??null,point.name,point.poiId??null]));
+    const bytes = new Uint8Array(21+metadata.length), view = new DataView(bytes.buffer);
+    bytes[0]=1;
+    [point.x??0,point.y??0,point.z??0,point.rotation?.x??0,point.rotation?.y??0]
+      .forEach((value,i)=>view.setFloat32(1+i*4,value,true));
+    bytes.set(metadata,21);
+    return btoa(String.fromCharCode(...bytes)).replace(/\+/g,'-').replace(/\//g,'_').replace(/=+$/,'');
+  }
+  function decodeMeetingPoint(token) {
+    if(!/^[A-Za-z0-9_-]+$/.test(token) || token.length>3000)throw new Error('Invalid meeting link');
+    const text=token.replace(/-/g,'+').replace(/_/g,'/');
+    const bytes=Uint8Array.from(atob(text+'='.repeat((4-text.length%4)%4)),c=>c.charCodeAt(0));
+    if(bytes.length<23 || bytes[0]!==1)throw new Error('Unsupported meeting link');
+    const view=new DataView(bytes.buffer), values=Array.from({length:5},(_,i)=>view.getFloat32(1+i*4,true));
+    if(!values.every(Number.isFinite))throw new Error('Invalid meeting position');
+    const meta=JSON.parse(new TextDecoder('utf-8',{fatal:true}).decode(bytes.slice(21)));
+    if(!Array.isArray(meta)||meta.length!==4||typeof meta[0]!=='string'||typeof meta[2]!=='string')throw new Error('Invalid meeting link');
+    return {building:meta[0],scanId:meta[1],name:meta[2],poiId:meta[3],
+      x:values[0],y:values[1],z:values[2],rotation:{x:values[3],y:values[4]}};
+  }
+  function journeyPlaces() {
+    const places=new Map(Object.values(byId).filter(p=>p && p.id && p.name).map(p=>[String(p.id),p]));
+    for(const item of savedPlaces()) {
+      if(item.is_scan_point) { const p=savedScanPointPlace(item); places.set(String(p.id),p); }
+    }
+    return [...places.values()].sort((a,b)=>a.name.localeCompare(b.name));
+  }
+  function placeOptions(places) { return places.map(p=>`<option value="${esc(p.id)}">${esc(p.name)}</option>`).join(''); }
+  async function captureMeetingScan() {
+    const point=await window.MpPreview?.currentScanPoint?.();
+    if(!point || point.scanId==null)throw new Error('Open a walkthrough scanpoint first, then try again.');
+    return savedScanPointPlace({...point,id:'scan:'+point.scanId,name:'Current scanpoint',is_scan_point:true});
+  }
+  function openMeetingPoint() {
+    closeDirectionsIfOpen();
+    const places=journeyPlaces();
+    setSheet(`<section class="journey-ui" aria-labelledby="meetingTitle">
+      <div class="journey-heading"><span class="ms journey-heading-icon" aria-hidden="true">share_location</span><div><h1 id="meetingTitle">Meet here</h1><p>Send a spot. Make meeting up easier.</p></div></div>
+      <div class="journey-panel">
+        <label class="journey-field" for="meetingName">Meeting name<input id="meetingName" maxlength="100" value="Meeting point" autocomplete="off"></label>
+        <label class="journey-field" for="meetingPlace">Where to meet<select id="meetingPlace"><option value="">My current scanpoint</option>${placeOptions(places)}</select></label>
+      </div>
+      <p class="journey-note"><span class="ms" aria-hidden="true">info</span>A fixed meeting point, not live tracking. Recipients need access to this campus map.</p>
+      <button class="journey-primary" id="meetingCreate"><span class="ms" aria-hidden="true">link</span>Create share link</button>
+      <div id="meetingResult" class="meeting-result" role="status"></div></section>`, 'half');
+    $('meetingCreate').onclick=async()=>{
+      const button=$('meetingCreate'); button.disabled=true;
+      try {
+        const chosen=$('meetingPlace').value;
+        const p=chosen?places.find(p=>String(p.id)===chosen):await captureMeetingScan();
+        if(!p)throw new Error('Choose an available location.');
+        const name=$('meetingName').value.trim()||p.name;
+        const payload=p.is_scan_point?{building:meetingBuilding(),name,x:p.x,y:p.y,z:p.z,scanId:p.scanId,rotation:p.rotation}
+          :{building:meetingBuilding(),name,poiId:p.id};
+        const url=new URL(location.href);url.searchParams.delete('from');url.searchParams.delete('to');url.searchParams.delete('me');
+        url.hash='m='+encodeMeetingPoint(payload);
+        $('meetingResult').innerHTML=`<div class="journey-panel"><p class="meeting-ready"><span class="ms" aria-hidden="true">check_circle</span>Ready to share: ${esc(name)}</p><label class="journey-field" for="meetingLink">Meeting point link<input id="meetingLink" readonly></label><div class="journey-button-row"><button class="journey-secondary" id="meetingCopy"><span class="ms" aria-hidden="true">content_copy</span>Copy link</button><button class="journey-primary" id="meetingSend"><span class="ms" aria-hidden="true">share</span>Share</button></div>${['localhost','127.0.0.1'].includes(url.hostname)?'<p class="journey-note">This localhost link works only on this computer. Publish the app to share links with other devices.</p>':''}</div>`;
+        $('meetingLink').value=url.href;
+        $('meetingCopy').onclick=()=>copyText(url.href);
+        $('meetingSend').onclick=async()=>{try {if(navigator.share)await navigator.share({title:name,url:url.href});else await copyText(url.href);}catch(error){if(error.name!=='AbortError')toast('Sharing failed. Use Copy link.');}};
+      }catch(error){toast(error.message);}finally{button.disabled=false;}
+    };
+  }
+  function runJourneyLeg() {
+    if(!journey || !journey.stops[journey.index+1])return;
+    S.from=journey.stops[journey.index];S.to=journey.stops[journey.index+1];S.stepFree=journey.stepFree;
+    openDirections();
+  }
+  function openJourneyPlanner() {
+    const initial=[S.from,S.to].filter(p=>p && p!=='me');
+    closeDirectionsIfOpen();
+    if(!journeyDraft.length && journey)journeyDraft=journey.stops.slice();
+    if(!journeyDraft.length)journeyDraft=initial;
+    let stepFree=journey?.stepFree??S.stepFree;
+    const places=journeyPlaces();
+    const render=()=>{
+      setSheet(`<section class="journey-ui" aria-labelledby="journeyTitle">
+        <div class="journey-heading"><span class="ms journey-heading-icon" aria-hidden="true">route</span><div><h1 id="journeyTitle">Your journey</h1><p>${journeyDraft.length ? `${journeyDraft.length} stops · in your chosen order` : 'One journey. All your campus stops.'}</p></div></div>
+        <ol class="journey-stops" aria-label="Stops in travel order">${journeyDraft.map((p,i)=>`<li class="journey-stop">
+          <span class="journey-stop-marker ${i===0?'origin':''}" aria-hidden="true">${i===0?'':i}</span>
+          <div class="journey-stop-name"><span>${i===0?'Starting point':i===journeyDraft.length-1?'Destination':`Stop ${i}`}</span><strong>${esc(p.name)}</strong></div>
+          <div class="journey-stop-controls"><button data-journey-up="${i}" ${i===0?'disabled':''} aria-label="Move ${esc(p.name)} up"><span class="ms" aria-hidden="true">arrow_upward</span></button><button data-journey-down="${i}" ${i===journeyDraft.length-1?'disabled':''} aria-label="Move ${esc(p.name)} down"><span class="ms" aria-hidden="true">arrow_downward</span></button><button data-journey-remove="${i}" aria-label="Remove ${esc(p.name)}"><span class="ms" aria-hidden="true">close</span></button></div></li>`).join('')}</ol>
+        ${!journeyDraft.length?'<div class="journey-empty"><span class="ms" aria-hidden="true">trip_origin</span>Choose a starting point, then add your destinations.</div>':''}
+        <div class="journey-panel">
+          <label class="journey-field" for="journeySearch">${journeyDraft.length?'Add a stop':'Choose your starting point'}<input id="journeySearch" type="search" placeholder="Search campus locations" autocomplete="off"></label>
+          <label class="journey-field" for="journeyPlace">Campus locations<select id="journeyPlace">${placeOptions(places)}</select></label>
+          <div class="journey-button-row"><button class="journey-secondary" id="journeyAdd"><span class="ms" aria-hidden="true">add</span>${journeyDraft.length?'Add stop':'Set start'}</button><button class="journey-text-button" id="journeyCurrent"><span class="ms" aria-hidden="true">my_location</span>Current scanpoint</button></div>
+        </div>
+        <label class="journey-accessibility" for="journeyStepFree"><span class="ms" aria-hidden="true">accessible</span><span><strong>Without stairs</strong><small>Use ramps and elevator connections</small></span><input id="journeyStepFree" type="checkbox" ${stepFree?'checked':''}></label>
+        <p id="journeyError" class="journey-note" role="status">${journeyDraft.length<2?'Add a starting point and at least one destination.':'Use the arrows to change your stop order.'}</p>
+        <div class="journey-button-row"><button class="journey-primary" id="journeyStart" ${journeyDraft.length<2?'disabled':''}><span class="ms" aria-hidden="true">directions</span>Start journey</button><button class="journey-text-button" id="journeyClear">Clear</button></div></section>`, 'half');
+      const add=p=>{if(journeyDraft.length>=20){toast('Maximum 20 stops per journey.');return;}if(journeyDraft.at(-1)?.id===p.id){toast('Choose a different next stop.');return;}journeyDraft.push(p);render();};
+      $('journeyAdd').onclick=()=>{const p=places.find(p=>String(p.id)===$('journeyPlace').value);if(p)add(p);};
+      $('journeyStepFree').onchange=e=>{stepFree=e.target.checked;};
+      $('journeySearch').oninput=e=>{
+        const term=e.target.value.trim().toLocaleLowerCase();
+        const found=places.filter(p=>p.name.toLocaleLowerCase().includes(term));
+        $('journeyPlace').innerHTML=found.length?placeOptions(found):'<option value="">No matching locations</option>';
+        $('journeyAdd').disabled=!found.length;
+      };
+      $('journeyCurrent').onclick=async()=>{try{add(await captureMeetingScan());}catch(error){toast(error.message);}};
+      $('sheetBody').querySelectorAll('[data-journey-remove]').forEach(b=>b.onclick=()=>{journeyDraft.splice(+b.dataset.journeyRemove,1);render();});
+      for(const [attribute,delta] of [['journeyUp',-1],['journeyDown',1]])$('sheetBody').querySelectorAll(attribute==='journeyUp'?'[data-journey-up]':'[data-journey-down]').forEach(b=>b.onclick=()=>{const i=+b.dataset[attribute],j=i+delta;if(j<0||j>=journeyDraft.length)return;[journeyDraft[i],journeyDraft[j]]=[journeyDraft[j],journeyDraft[i]];render();});
+      $('journeyClear').onclick=()=>{journey=null;journeyDraft=[];render();};
+      $('journeyStart').onclick=()=>{if(journeyDraft.length<2)return;if(journeyDraft.some((p,i)=>i>0&&p.id===journeyDraft[i-1].id)){toast('Consecutive stops must be different.');return;}journey={stops:journeyDraft.slice(),index:0,stepFree:$('journeyStepFree').checked};runJourneyLeg();};
+    };
+    render();
+  }
   function shareMyLocation() {
+    return openMeetingPoint();
+  }
+  function legacyShareMyLocation() {
     const session = accountSession();
     if (!session?.phone) { openAccountSheet(); return; }
     if (!wf.lastLoc) { toast("Tap the location button first, then try again."); return; }
@@ -3167,6 +3320,8 @@ function wfDbg(level, source, message, meta) {
       if (a === "directions") { closeDirectionsIfOpen(); openDirections(); }
       if (a === "recent") { closeDirectionsIfOpen(); showRecentSearches(); }
       if (a === "saved") { closeDirectionsIfOpen(); showSavedPlaces(); }
+      if (a === "meeting") openMeetingPoint();
+      if (a === "journey") openJourneyPlanner();
       if (a === "share") share();
       if (a === "account") openAccountSheet();
       if (a === "share-location") shareMyLocation();
@@ -3290,6 +3445,12 @@ function wfDbg(level, source, message, meta) {
         <button class="wf-arrived-done" type="button">${esc(t("viewer.done") || "Done")}</button>
       </div>`;
     document.body.appendChild(el);
+    if (journey && S.to?.id === journey.stops[journey.index+1]?.id && journey.index+2<journey.stops.length) {
+      const next=document.createElement('button');
+      next.className='pill primary'; next.textContent='Continue to '+journey.stops[journey.index+2].name;
+      next.onclick=()=>{ hideArrivalCard(); window.MpPreview?.close?.(); if(S.mode==='nav')exitNav(); journey.index++; runJourneyLeg(); };
+      el.querySelector('.wf-arrived-card').appendChild(next);
+    }
     el.querySelectorAll(".wf-thumb").forEach(btn => {
       btn.onclick = () => {
         if (arrivalFeedbackGiven) return;

@@ -62,6 +62,35 @@
 
   WF.navmeshReady = function (requested) { return ready && (!requested || requested === profile); };
 
+  // Compare alternatives in a disposable router so ETA requests never change
+  // the active mesh used by navigation or a running preview.
+  var estimateQueue = Promise.resolve();
+  var estimateCache = new Map();
+  WF.estimateProfile = function (slug, from, to, requested) {
+    var key = JSON.stringify([slug,from,to,requested]);
+    if(estimateCache.has(key))return estimateCache.get(key);
+    var task = estimateQueue.then(async function () {
+      await ensureRuntime();
+      var router = window.WFNavmeshRoute.createRouter();
+      try {
+        var response = await fetch((window.WF_CONFIG?.apiBase || '/api/v1/public/') + 'dashboard/buildings/' + encodeURIComponent(slug) + '/navmesh-url?profile=' + requested);
+        if(!response.ok)throw new Error('Route unavailable');
+        var info=await response.json();
+        var url=/^\/[^/]+\.navmesh(?:\?.*)?$/.test(info.url)?new URL(info.url.slice(1),document.baseURI).href:info.url;
+        await router.load(url,key);
+        if(slug==='uncc-main-campus')router.setElevatorsEnabled(requested==='step_free');
+        var result=router.route(from,to);
+        if(!result.ok || result.partial)return null;
+        return {time_s:Math.round(result.length_m/1.35),total_m:result.length_m};
+      } finally {router.dispose();}
+    });
+    estimateQueue=task.catch(function () {});
+    estimateCache.set(key,task);
+    if(estimateCache.size>8)estimateCache.delete(estimateCache.keys().next().value);
+    task.catch(function () {estimateCache.delete(key);});
+    return task;
+  };
+
   /**
    * Route between two {x,y,z} Matterport-SDK points, purely on the navmesh.
    * Returns the viewer-shaped result plus `steps` (turn-by-turn) and the raw `path`.

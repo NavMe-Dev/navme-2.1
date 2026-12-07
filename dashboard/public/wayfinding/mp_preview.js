@@ -1326,16 +1326,14 @@ function wfDbg(level, source, message, meta) {
       path.push(p); distances.push(distances.at(-1)+length);
     }
     if (path.length < 2) return {nodes:[], ground:path};
-    let accumulated = 0, lastTurn = -Infinity;
     for (let i=1; i<path.length-1; i++) {
       const a=path[i-1], b=path[i], c=path[i+1];
       const x=b.x-a.x, y=b.y-a.y, u=c.x-b.x, w=c.y-b.y;
       if (Math.hypot(x,y)<.01 || Math.hypot(u,w)<.01) continue;
       const angle=Math.atan2(x*w-y*u,x*u+y*w)*180/Math.PI;
       if (Math.abs(angle)<.1) continue;
-      if (angle*accumulated<0 || distances[i]-lastTurn>3) accumulated=0;
-      accumulated+=angle; lastTurn=distances[i];
-      if (Math.abs(accumulated)>=20-1e-8) { bends.push(distances[i]); accumulated=0; }
+      // Match guidance's +20-degree classification bias at the same vertex.
+      if (Math.abs(angle)+20>=20) bends.push(distances[i]);
     }
     const candidates=[];
     for (let i=1; i<path.length; i++) {
@@ -1374,6 +1372,8 @@ function wfDbg(level, source, message, meta) {
     const instructionAt=new Map();
     for(const step of instructions){
       if(!step || step.type==="walk")continue;
+      if(step.type==='turn' && (step.dir==='slight-left' || step.dir==='slight-right' ||
+        (Number.isFinite(step.turn_deg) && Math.abs(step.turn_deg)+20<50)))continue;
       const ctx=step.image_context;
       const point=points[ctx?.path_index ?? step.i] || step.pt ||
         (step.point && {x:step.point.x,y:-step.point.z,z:step.point.y});
@@ -1409,9 +1409,10 @@ function wfDbg(level, source, message, meta) {
       const hi=i+1<targets.length?Math.min((targets[i+1]+t)/2,t+4):length;
       const landing=elevatorLandings.get(t);
       const step=instructionAt.get(t)||(landing?{type:'elevator'}:null);
+      const pauseAtBend=bends.some(at=>Math.abs(at-t)<.001);
       const c=landing?landingScan(t,landing):pick(t,lo,hi,[],endpoint,step?.sweep ?? step?.image_context?.sweep_candidate);
-      if(step && c && c.sw.sid===stops.at(-1)?.sw?.sid){stops.at(-1).instruction=true;continue;}
-      if(c && c.sw.sid!==stops.at(-1)?.sw?.sid)stops.push({...c,instruction:!!step});
+      if((step || pauseAtBend) && c && c.sw.sid===stops.at(-1)?.sw?.sid){stops.at(-1).instruction=true;continue;}
+      if(c && c.sw.sid!==stops.at(-1)?.sw?.sid)stops.push({...c,instruction:!!step || pauseAtBend});
       else if(!endpoint && (!c || Math.abs(stops.at(-1).at-t)>1))stops.push({...onPath(t),instruction:!!step});
       else if(!c && endpoint && !strictStepFree){
         // The tour must enter and finish at a real photograph.
@@ -1922,6 +1923,7 @@ function wfDbg(level, source, message, meta) {
     return duration;
   }
   function scheduledDwellMs(i) {
+    if(navmeTourUrl)return sweepNodes[i]?.instruction ? 700 : 100;
     if (sweepNodes[i]?.instruction) return 1400;
     return Math.round((i < 2 ? 400 : 220) * Math.max(0.5,Math.min(1.6,tourPaceScale)));
   }
@@ -2738,6 +2740,7 @@ function wfDbg(level, source, message, meta) {
    *  movie shot than a snap-cut; short neighbour hops still stay reasonably brisk. Scaled by
    *  tourPaceScale so the whole tour speeds up on big routes and slows down on small ones. */
   function flyTransitionMs(hopM) {
+    if(navmeTourUrl)return Math.round(Math.min(2400,Math.max(900,(Number(hopM)||4)*300))*tourPaceScale);
     let base;
     if (hopM == null || !Number.isFinite(hopM) || hopM <= 0) base = 1400;
     else if (hopM < 1.5) base = 1100;
@@ -2768,23 +2771,26 @@ function wfDbg(level, source, message, meta) {
 
   async function faceNavmeDestination(i, current = () => true) {
     if (!navmeTourUrl || i !== sweepIds.length - 1) return;
-    // A saved destination view is authoritative. Restore it after the final
-    // route sweep lands so the user sees the same framing used when opening the
-    // POI, rather than an approximate route heading.
+    const sdk = mpSdk;
+    if(!sdk?.Camera || !current())return;
+    const pose = await sdk.Camera.getPose().catch(() => null);
+    if(sdk!==mpSdk || !current() || !pose?.position)return;
+    // The route already ends at the resolved destination viewing scan. Never
+    // move to a second cached scan at arrival; only restore matching framing.
     const destinationView = routeDestinationPoiId == null ? null : savedPoiViews.get(String(routeDestinationPoiId));
-    if (destinationView) {
-      const restored = await moveToSavedPoiView(destinationView, { instant: true, current });
-      if (restored) return;
+    const position=destinationView?.position, rotation=destinationView?.rotation;
+    if(destinationView?.modelId===modelId && position && rotation &&
+      Math.hypot(pose.position.x-position.x,pose.position.y-position.y,pose.position.z-position.z)<.75 &&
+      Number.isFinite(rotation.pitch) && Number.isFinite(rotation.yaw)){
+      await sdk.Camera.setRotation({x:rotation.pitch,y:rotation.yaw},{speed:450});
+      return;
     }
     if (!routeHasLookTarget || !routeDest) return;
-    const sdk = mpSdk;
     const target = modelToSdk(routeDest);
     if (!sdk?.Camera?.setRotation || !target) return;
-    const pose = await sdk.Camera.getPose().catch(() => null);
-    if (sdk !== mpSdk || !current() || !pose?.position) return;
-    const rotation = facingRotationNavme(pose.position, target);
-    if (!rotation) return;
-    try { await sdk.Camera.setRotation(rotation,{speed:650}); }
+    const facing = facingRotationNavme(pose.position, target);
+    if (!facing) return;
+    try { await sdk.Camera.setRotation(facing,{speed:450}); }
     catch (e) { console.warn("NavMe destination facing failed", e); }
   }
 
@@ -2800,11 +2806,21 @@ function wfDbg(level, source, message, meta) {
     if(a>b)visits.reverse();
     const elevatorLinks = window.WFNavmeshRoute?.getElevatorLinks?.() || [];
     const near = (p,q) => Math.hypot(p.x-q.x,p.y+q.z,p.z-q.y)<.65;
-    const elevatorSegments = visits.map((p,j) => j>0 && elevatorLinks.some(l =>
-      (near(visits[j-1],l.from)&&near(p,l.to)) || (near(visits[j-1],l.to)&&near(p,l.from))));
-    if (elevatorSegments.some(Boolean)) {
-      const index=elevatorSegments.findIndex(Boolean);
-      options = {...options, elevatorRide:true, elevatorEntry:rtToMp(visits[index-1])};
+    // Long vertical rides can contain inserted route vertices. Match both
+    // authored landings in route order, not only consecutive vertices.
+    let elevatorEntry=null, elevatorStart=Infinity;
+    for (const link of elevatorLinks) {
+      for (const [entry,exit] of [[link.from,link.to],[link.to,link.from]]) {
+        const start=visits.findIndex(p=>near(p,entry));
+        const end=visits.findIndex((p,j)=>j>start && near(p,exit));
+        if(start>=0 && start<elevatorStart && end>start && visits.slice(start,end+1).every(p=>
+          Math.hypot(p.x-entry.x,p.y+entry.z)<=1.5)) {
+          elevatorEntry=rtToMp(visits[start]);elevatorStart=start;
+        }
+      }
+    }
+    if (elevatorEntry) {
+      options = {...options, elevatorRide:true, elevatorEntry};
     }
     const scanStops=[];
     for(const visit of visits){
@@ -2819,21 +2835,34 @@ function wfDbg(level, source, message, meta) {
     return {...options,path:scanStops.map(stop=>stop.id),scanStops};
   }
 
+  async function faceElevatorEntry(options, current, run) {
+    if(!options.elevatorRide || !options.elevatorEntry)return true;
+    const sdk=mpSdk;
+    const pose=await sdk.Camera.getPose().catch(()=>null);
+    if(!current() || sdk!==mpSdk)return false;
+    const target=options.elevatorEntry;
+    if(pose?.position && Math.hypot(pose.position.x-target.x,pose.position.z-target.z)>.15){
+      const yaw=yawSdk(pose.position,target);
+      if(yaw!=null)await sdk.Camera.setRotation({x:0,y:yaw},{speed:450});
+    }
+    // Hold the elevator view for a full second after the turn. Pause/exit
+    // must not allow the lift movement to start in the background.
+    for(let remaining=1000;remaining>0;){
+      if(!current() || sdk!==mpSdk)return false;
+      if(run!=null && !(await waitForPlayback(run)))return false;
+      await new Promise(resolve=>setTimeout(resolve,50));
+      if(run==null || playing)remaining-=50;
+    }
+    return current() && sdk===mpSdk;
+  }
+
   async function moveTo(i, run) {
     if (!mpSdk || i < 0 || i >= sweepIds.length || (run != null && !(await waitForPlayback(run)))) return false;
     const id = sweepIds[i];
     const tr = mpSdk.Sweep.Transition;
     if (navmeTourUrl && !tourGroundPath.length && !(await faceNavmeNextStop(Math.min(stepI+1,i), run))) return false;
     const elevator = navmeLegOptions(i, {});
-    if(elevator.elevatorRide && elevator.elevatorEntry){
-      const pose=await mpSdk.Camera.getPose().catch(()=>null);
-      const target=elevator.elevatorEntry;
-      if(pose?.position && Math.hypot(pose.position.x-target.x,pose.position.z-target.z)>.15){
-        const yaw=yawSdk(pose.position,target);
-        if(yaw!=null)await mpSdk.Camera.setRotation({x:0,y:yaw},{speed:450});
-      }
-      if(run!=null && !playbackCurrent(run))return false;
-    }
+    if(!(await faceElevatorEntry(elevator,()=>run==null || playbackCurrent(run),run)))return false;
     // navPathTour: same distance-scaled cinematic FLY as the standard branch — this used
     // to be a hardcoded fast 600ms regardless of hop length, which read as "teleporting".
     if (navPathTour) {
@@ -2895,6 +2924,7 @@ function wfDbg(level, source, message, meta) {
       } else try { await faceAlongRoute(i); } catch (e3) { console.warn("faceAlongRoute",e3); }
     }
     if (run != null && !playbackCurrent(run)) return false;
+    if(elevator.elevatorRide && i<sweepIds.length-1)await faceNavmeNextStop(i+1,run);
     if (navmeTourUrl) await faceNavmeDestination(i, () => run == null || playbackCurrent(run));
     lastConfirmedSweep=id;
     stepI = i;
@@ -4225,7 +4255,8 @@ function wfDbg(level, source, message, meta) {
   async function restoreScanPoint(target, rotation) {
     if (!mpSdk || !target || target.x == null || target.y == null) return false;
     const sdk = mpSdk, sweeps = await rtReadSweeps(sdk);
-    const sw = rtNearestSweep(sweeps, modelToSdk(target));
+    const sw = (target.scanId!=null && sweeps.find(s=>String(s.sid)===String(target.scanId)))
+      || rtNearestSweep(sweeps, modelToSdk(target));
     if (!sw || !sdk.Sweep?.moveTo) return false;
     const tr = sdk.Sweep.Transition;
     const opts = { transition: (tr && (tr.FLY || tr.INSTANT)) || "transition.fly", transitionTime: 1200 };
@@ -4630,6 +4661,8 @@ function wfDbg(level, source, message, meta) {
     const opts = { transition: (tr && tr.FLY) || "transition.fly", transitionTime: tFly };
     const h = headingToward(targetIdx);
     if (!navmeTourUrl && h != null && Number.isFinite(h)) opts.rotation = { x: 0, y: h };
+    const legOptions=navmeLegOptions(targetIdx,opts);
+    if(!(await faceElevatorEntry(legOptions,()=>gen===walkGen)))return false;
 
     const fromRemaining = remainingDistM(fromIdx);
     const toRemaining = remainingDistM(targetIdx);
@@ -4645,7 +4678,7 @@ function wfDbg(level, source, message, meta) {
     }
     try {
       try {
-        await mpSdk.Sweep.moveTo(id, navmeLegOptions(targetIdx, opts));
+        await mpSdk.Sweep.moveTo(id, legOptions);
       } catch (e1) {
         await mpSdk.Sweep.moveTo(id, { transition: (tr && tr.FLY) || "transition.fly", transitionTime: tFly });
       }
@@ -4658,6 +4691,10 @@ function wfDbg(level, source, message, meta) {
     if (gen !== walkGen) return false;
     if (!navmeTourUrl) try { await faceAlongRoute(targetIdx); } catch (_) { /* ignore */ }
     if (gen !== walkGen) return false;
+    if(legOptions.elevatorRide && targetIdx<sweepIds.length-1){
+      await faceNavmeNextStop(targetIdx+1);
+      if(gen!==walkGen)return false;
+    }
     if (navmeTourUrl) await faceNavmeDestination(targetIdx, () => gen === walkGen);
     stepI = targetIdx;
     updateStep();

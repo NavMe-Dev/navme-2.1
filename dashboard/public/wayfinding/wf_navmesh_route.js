@@ -14,6 +14,7 @@
  */
 (function (global) {
   "use strict";
+  function createRouter() {
 
   function t(key) { return (global.WFi18n && global.WFi18n.t) ? global.WFi18n.t(key) : key; }
 
@@ -278,7 +279,7 @@
     }
     /** Arrow for a step: direction comes from the measured angle, not the wording. */
     function turnArrow(d) {
-      var m = Math.abs(d), right = d > 0;
+      var m = instructionAngle(d), right = d > 0;
       if (m < MIN_TURN_DEG) return { arrow: "\u2191", dir: "straight", rotate: 0 };          // up
       if (m < 50)  return { arrow: right ? "\u2197" : "\u2196", dir: right ? "slight-right" : "slight-left", rotate: Math.round(d) };
       if (m < 110) return { arrow: right ? "\u2192" : "\u2190", dir: right ? "right" : "left", rotate: Math.round(d) };
@@ -286,11 +287,16 @@
       return { arrow: "\u21B6", dir: "u-turn", rotate: Math.round(d) };
     }
     function turnWordFor(d) {
-      var m = Math.abs(d);
-      if (m < MIN_TURN_DEG) return null;
-      if (m < 50) return d > 0 ? t("viewer.dirBearRight") : t("viewer.dirBearLeft");
+      var m = instructionAngle(d);
+      // Gentle bends stay in the path but do not create spoken/listed steps.
+      if (m < Math.max(MIN_TURN_DEG,50)) return null;
       if (m < 110) return d > 0 ? t("viewer.dirTurnRight") : t("viewer.dirTurnLeft");
       return d > 0 ? t("viewer.dirSharpRight") : t("viewer.dirSharpLeft");
+    }
+    // Bias instruction classification, not route geometry or camera rotation.
+    // Ignore numerical drift so a straight corridor remains straight.
+    function instructionAngle(d) {
+      return Math.abs(d)<.1 ? 0 : Math.min(180,Math.abs(d)+20);
     }
 
     for (var s2 = 0; s2 < segs.length; s2++) {
@@ -479,11 +485,19 @@
     return links.length;
   }
 
-  global.WFNavmeshRoute = {
+  return {
+    dispose: function () {
+      if(navQuery){navQuery.destroy();navQuery=null;}
+      if(navMesh){navMesh.destroy();navMesh=null;}
+      if(queryFilter?.destroy){queryFilter.destroy();queryFilter=null;}
+    },
     setElevatorsEnabled: setElevatorsEnabled,
     getElevatorLinks: getElevatorLinks,
     load: load, isLoaded: isLoaded, route: route, routeDebug: routeDebug,
     deriveLevels: deriveLevels, guidance: guidance, floorsUsed: floorsUsed,
     floorAt: floorAt, getNavMeshPolygons: getNavMeshPolygons
   };
+  }
+  global.WFNavmeshRoute = createRouter();
+  global.WFNavmeshRoute.createRouter = createRouter;
 })(window);

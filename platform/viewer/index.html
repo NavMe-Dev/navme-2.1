@@ -84,6 +84,7 @@ window.WFQuery=function(){var q=new URLSearchParams(location.search),p=location.
           <button id="btnDirX" class="ib" aria-label="Close directions" data-i18n-aria-label="viewer.closeDirections"><span class="ms">close</span></button>
         </div>
       </div>
+      <button type="button" id="btnAddDestination" class="dir-add-destination"><span class="ms" aria-hidden="true">add_circle_outline</span><span>Add destination</span></button>
       <div class="modes" role="radiogroup" aria-label="Travel mode" data-i18n-aria-label="viewer.travelMode">
         <button class="mode on" data-mode="walk" role="radio" aria-checked="true"><span class="ms">directions_walk</span><span data-i18n="viewer.walking">Walking</span></button>
       </div>
@@ -182,6 +183,8 @@ window.WFQuery=function(){var q=new URLSearchParams(location.search),p=location.
     <button class="ditem" data-act="directions"><span class="ms">directions</span><span data-i18n="viewer.getDirections">Get directions</span></button>
     <button class="ditem" data-act="recent"><span class="ms">history</span><span data-i18n="viewer.recentSearches">Recent searches</span></button>
     <button class="ditem" data-act="saved"><span class="ms">bookmark</span><span>Saved places</span></button>
+    <button class="ditem" data-act="meeting"><span class="ms">share_location</span><span>Share meeting point</span></button>
+    <button class="ditem" data-act="journey"><span class="ms">route</span><span>My multi-stop journey</span></button>
     <h2 class="drawer-section" data-i18n="viewer.sidebarAppearance">Accessibility &amp; appearance</h2>
     <label class="ditem tog"><span class="ms">text_increase</span><span data-i18n="viewer.largeText">Large text</span><input type="checkbox" id="togLarge"><i></i></label>
     <label class="ditem appearance-row"><span class="ms">contrast</span><span data-i18n="viewer.appearance">Appearance</span><select id="appearanceSelect" aria-label="Appearance"><option value="light" data-i18n="viewer.lightAppearance">Light</option><option value="dark" data-i18n="viewer.darkAppearance">Dark</option></select></label>

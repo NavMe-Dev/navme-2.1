@@ -2368,12 +2368,10 @@ export function initAccessControlPage(container) {
           mediaType: 'navmesh',
           mimeType: NAVMESH_MIME,
         };
-        // Prefer newest upload as the single active navmesh.
-        await Promise.all(
-          activeNavmeshes
-            .filter((r) => r.is_active !== false && navmeshProfile(r) === profile)
-            .map((r) => updateMediaRow(r.id, { is_active: false })),
-        );
+        // Keep the current mesh available until its replacement is uploaded.
+        // Standard and no-stairs meshes are replaced independently.
+        const previous = activeNavmeshes.filter((r) => navmeshProfile(r) === profile);
+        const existing = previous.find((r) => r.is_active !== false) || previous[0];
         const packed = await compressNavmeshFile(file);
         const uploaded = await uploadProjectMedia(packed.file, poiType, profile === 'step_free' ? 'navmesh_stepfree' : 'navmesh', {
           onProgress: (pct) => {
@@ -2382,7 +2380,7 @@ export function initAccessControlPage(container) {
             );
           },
         });
-        await insertMediaRow({
+        const replacement = {
           poi_type: poiType,
           media_url: uploaded.publicUrl,
           media_type: profile === 'step_free' ? 'navmesh_stepfree' : 'navmesh',
@@ -2394,7 +2392,15 @@ export function initAccessControlPage(container) {
           pos_z: 0,
           is_active: true,
           metadata: { routing_profile: profile, compression: packed.compressed ? 'gzip' : 'none', original_file_name: file.name },
-        });
+        };
+        if (existing) {
+          await updateMediaRow(existing.id, replacement);
+        } else {
+          await insertMediaRow(replacement);
+        }
+        await Promise.all(previous
+          .filter((r) => r.id !== existing?.id && r.is_active !== false)
+          .map((r) => updateMediaRow(r.id, { is_active: false })));
         ok += 1;
         await loadActiveNavmeshes();
         setNavmeshStatus(

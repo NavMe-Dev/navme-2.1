@@ -35,6 +35,21 @@ body.large{--fs:17px}
 .dfield input{flex:1;min-width:0;border:0;outline:0;background:none;font:inherit;color:var(--txt)}
 .dfield .ms{font-size:18px}.dot-o{color:var(--txt2)}.pin-d{color:var(--red)}
 
+/* Compact route planner: outlined fields and an add-stop row under them. */
+.dirbox .dirrow{align-items:flex-start}
+.dirbox #btnDirBack{margin-top:22px;width:32px}
+.dirbox .dir-side-btns{padding-top:1px}
+.dirbox .dfield{position:relative;background:transparent;padding:0;gap:10px;height:40px}
+.dirbox .dfield.from-field{min-height:40px;padding:0;gap:10px}
+.dirbox .dfield>.ms{width:20px;flex:none;text-align:center}
+.dirbox .from-field::after{content:"";position:absolute;left:9px;top:30px;height:22px;border-left:2px dotted var(--txt2);pointer-events:none}
+.dirbox .dfield input{box-sizing:border-box;width:100%;height:40px;border:1px solid var(--txt2);border-radius:8px;padding:7px 10px;font-size:16px}
+.dirbox .dfield:focus-within{box-shadow:none}
+.dirbox .dfield input:focus{border-color:var(--blue);box-shadow:0 0 0 1px var(--blue)}
+.ui .dir-add-destination{display:flex;align-items:center;gap:10px;margin:5px 40px 0 36px;min-height:40px;padding:0;font-size:14px;font-weight:500;color:var(--txt2);text-align:left}
+.dir-add-destination .ms{width:20px;font-size:22px;color:var(--txt);flex:none}
+.dir-add-destination:hover{color:var(--blue)}
+
 /* ---------- Locate me (From field) + Image camera modal ---------- */
 .dfield.from-field{gap:6px}
 .locate-me{display:inline-flex;align-items:center;justify-content:center;gap:3px;flex:none;width:28px;height:28px;padding:0;border-radius:50%!important;background:var(--bg2)!important;color:var(--blue-d)!important;font-weight:500!important;font-size:.78em;white-space:nowrap}
@@ -835,3 +850,101 @@ body.mp-bg-mode .route-actions-primary .pill-sm{height:36px;padding:0 8px!import
 body.mp-bg-mode .route-actions-primary .pill-sm .ms{font-size:18px}
 .route-actions-primary .walkthrough-footsteps{width:18px;height:18px;flex-shrink:0}
 .route-actions-primary .route-share{width:36px;height:36px;margin:0;border:1px solid var(--line,#dadce0)}
+.sheetbody>.route-mode-tabs:first-child{margin-right:32px}
+.route-mode-tabs{display:flex;gap:12px;align-items:center;border-bottom:1px solid var(--line);padding:0 0 7px;margin:0 32px 10px 0}
+.ui .route-mode-tabs .route-profile{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:3px;min-width:74px;min-height:54px;padding:3px 8px;color:var(--txt2);border-radius:10px;font-size:12px}
+.route-mode-tabs .route-profile>.ms{display:flex;align-items:center;justify-content:center;width:46px;height:29px;border-radius:18px;font-size:22px}
+.route-mode-tabs .route-profile[aria-pressed="true"]{color:var(--blue)}
+.route-mode-tabs .route-profile[aria-pressed="true"]>.ms{background:var(--bg2);box-shadow:inset 0 0 0 1px var(--blue)}
+.route-mode-time{font-size:12px;font-weight:500;white-space:nowrap;line-height:1.3}
+@media(max-width:600px){.route-mode-tabs{gap:8px;margin-bottom:8px}.ui .route-mode-tabs .route-profile{min-height:50px;min-width:68px}}
+
+/* Meeting links and personal journeys: scoped, touch-friendly form controls. */
+.journey-ui{color:var(--txt);font-size:16px;line-height:1.45;padding-bottom:env(safe-area-inset-bottom,0px);min-width:0}
+.journey-heading{display:flex;align-items:center;gap:12px;margin:4px 0 20px}
+.journey-heading-icon{background:var(--bg2);color:var(--blue);padding:12px;border-radius:16px;flex:none}
+.journey-heading h1{font-size:22px;line-height:1.2;margin:0 0 5px;font-weight:600}
+.journey-heading p{margin:0;color:var(--txt2);font-size:15px}
+.journey-panel{padding:16px;background:var(--bg2);border:1px solid var(--line);border-radius:18px;margin:12px 0}
+.journey-field{display:flex;flex-direction:column;gap:7px;margin-bottom:14px;font-size:15px;font-weight:500}
+.journey-ui input,.journey-ui select,.journey-ui textarea{font-family:inherit;font-size:16px!important;line-height:1.4;box-sizing:border-box;max-width:100%;min-width:0;color:var(--txt);background:var(--bg);border:1px solid var(--line);border-radius:10px;padding:12px;width:100%;min-height:48px}
+.journey-ui input:focus-visible,.journey-ui select:focus-visible{outline:2px solid var(--blue);outline-offset:2px}
+.journey-ui button{font-size:16px;min-height:44px;touch-action:manipulation;border-radius:12px;transition:background .15s}
+.journey-ui button:disabled{opacity:.4;cursor:default}
+.journey-ui .journey-primary,.journey-ui .journey-secondary,.journey-ui .journey-text-button{display:inline-flex;align-items:center;justify-content:center;gap:8px;padding:12px 16px;font-weight:500;white-space:normal}
+.journey-ui .journey-primary{background:var(--blue);color:white;border:1px solid var(--blue)}
+.journey-ui .journey-secondary{background:var(--bg);color:var(--blue);border:1px solid var(--line)}
+.journey-ui .journey-text-button{color:var(--blue)}
+.journey-ui .journey-primary:not(:disabled):hover{background:var(--blue-d)}
+.journey-ui .journey-text-button:hover{background:var(--bg2)}
+.journey-button-row{display:flex;flex-wrap:wrap;align-items:center;gap:8px}
+.journey-button-row .journey-primary{flex:1}
+.journey-stops{list-style:none;margin:0;padding:0;counter-reset:stop}
+.journey-stop{display:grid;grid-template-columns:24px minmax(0,1fr);column-gap:12px;position:relative;padding:0 0 12px}
+.journey-stop:not(:last-child)::after{content:'';position:absolute;left:11px;top:31px;bottom:5px;border-left:2px dotted var(--line)}
+.journey-stop-marker{display:flex;align-items:center;justify-content:center;align-self:start;margin-top:14px;width:24px;height:24px;box-sizing:border-box;border-radius:50%;background:var(--blue);color:white;font-size:15px;font-weight:600}
+.journey-stop-marker.origin{border:3px solid var(--txt2);background:var(--bg);width:16px;height:16px;margin:18px 4px 0}
+.journey-stop-name{padding:10px 12px;background:var(--bg2);border-radius:12px;min-width:0}
+.journey-stop-name span{display:block;color:var(--txt2);font-size:15px}
+.journey-stop-name strong{display:block;font-size:16px;font-weight:500;overflow-wrap:anywhere}
+.journey-stop-controls{grid-column:2;display:flex;justify-content:flex-end;gap:4px;margin-top:3px}
+.journey-stop-controls button{display:inline-flex;align-items:center;justify-content:center;min-width:44px;color:var(--txt2);background:var(--bg)}
+.journey-stop-controls button:not(:disabled):hover{background:var(--bg2);color:var(--blue)}
+.journey-empty{display:flex;gap:12px;align-items:center;padding:18px 12px;border:1px dashed var(--line);border-radius:14px;color:var(--txt2)}
+.journey-accessibility{display:flex;gap:12px;align-items:center;border:1px solid var(--line);border-radius:16px;padding:14px;margin:16px 0;cursor:pointer}
+.journey-accessibility>.ms{color:var(--blue)}
+.journey-accessibility>span:nth-child(2){flex:1;min-width:0}
+.journey-accessibility strong{font-size:16px;font-weight:500;display:block}
+.journey-accessibility small{font-size:15px;color:var(--txt2);display:block}
+.journey-ui .journey-accessibility input{width:24px;height:24px;min-height:24px;flex:none;margin:0;accent-color:var(--blue)}
+.journey-note{display:flex;gap:8px;color:var(--txt2);font-size:15px;line-height:1.5;margin:14px 0}
+.journey-note .ms{flex:none;font-size:20px;margin-top:2px}
+.meeting-ready{display:flex;gap:8px;align-items:center;color:var(--green);overflow-wrap:anywhere}
+body.large .journey-ui input,body.large .journey-ui select,body.large .journey-ui button{font-size:18px!important}
+/* Compact panels: shrink spacing, never the input font (Safari focus zoom). */
+.sheetbody>.journey-ui:first-child{margin-right:0}
+.journey-ui,.journey-ui *{box-sizing:border-box}
+.journey-ui{width:100%;max-width:100%;font-size:14px;line-height:1.35}
+.journey-heading{gap:8px;margin:0 0 12px;padding-right:32px}
+.journey-heading-icon{padding:8px;border-radius:12px;font-size:20px}
+.journey-heading h1{font-size:16px;margin-bottom:3px}
+.journey-heading p{font-size:12px;overflow-wrap:anywhere}
+.journey-panel{padding:10px;border-radius:12px;margin:8px 0}
+.journey-field{gap:4px;margin-bottom:9px;font-size:13px}
+.journey-field:last-child{margin-bottom:0}
+.journey-ui input,.journey-ui select,.journey-ui textarea{font-size:16px!important;line-height:1.25;padding:8px 10px;min-height:40px;border-radius:8px}
+.journey-ui button{font-size:14px;border-radius:10px;min-height:44px}
+.journey-ui .journey-primary,.journey-ui .journey-secondary,.journey-ui .journey-text-button{padding:8px 10px;gap:5px}
+.journey-ui button .ms{font-size:20px}
+.journey-button-row{gap:6px}
+.journey-button-row>button{min-width:0;max-width:100%;overflow-wrap:anywhere}
+.journey-stop{grid-template-columns:20px minmax(0,1fr) 132px;column-gap:6px;padding-bottom:8px}
+.journey-stop-marker{width:20px;height:20px;font-size:13px;margin-top:12px}
+.journey-stop-marker.origin{margin:14px 2px 0}
+.journey-stop:not(:last-child)::after{left:9px;top:30px;bottom:2px}
+.journey-stop-name{padding:7px 9px;border-radius:9px;align-self:start}
+.journey-stop-name span{font-size:12px}
+.journey-stop-name strong{font-size:14px;line-height:1.3}
+.journey-stop-controls{grid-column:3;grid-row:auto;flex-wrap:nowrap;gap:0;margin:0;justify-content:flex-end;align-self:center}
+.journey-stop-controls button{width:44px;min-width:44px;height:44px}
+.journey-stop-controls button:last-child{margin-top:0}
+.journey-empty{padding:12px 10px;font-size:14px;gap:8px}
+.journey-accessibility{gap:8px;padding:10px;margin:10px 0;border-radius:12px;min-height:48px}
+.journey-accessibility strong{font-size:14px}
+.journey-accessibility small{font-size:13px;line-height:1.3}
+.journey-note{font-size:13px;line-height:1.4;margin:9px 0;overflow-wrap:anywhere}
+.meeting-ready{font-size:14px;margin:0 0 10px}
+@media(min-width:768px) and (pointer:fine){
+  .journey-ui input,.journey-ui select,.journey-ui textarea{font-size:14px!important}
+}
+@media(max-width:360px){
+  .journey-stop{grid-template-columns:18px minmax(0,1fr);column-gap:6px}
+  .journey-stop-controls{grid-column:2;justify-content:flex-start;flex-wrap:nowrap}
+  .journey-stop-controls button:last-child{margin-top:0}
+  .journey-button-row>button{flex:1 1 120px}
+  .journey-heading{padding-right:28px}
+}
+@media(max-width:767px){
+  .sheet:has(.journey-ui){max-width:100%;max-height:calc(100dvh - 72px);overflow:hidden}
+  .sheet:has(.journey-ui) .sheetbody{padding-left:max(12px,env(safe-area-inset-left,0px));padding-right:max(12px,env(safe-area-inset-right,0px));padding-bottom:max(12px,env(safe-area-inset-bottom,0px));overflow-x:hidden}
+}
