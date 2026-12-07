@@ -2,7 +2,7 @@ import * as THREE from './vendor/three.module.min.js';
 import {planMotion,distanceAt} from './travel-motion.js';
 
 // Render the captured surfaces at their original world positions during travel.
-export async function createSurfaceTravel({host,assetUrl,S,mobile,onPose}){
+export async function createSurfaceTravel({host,assetUrl,S,mobile,onPose,preferPanoramaTiles=false}){
   const modelBase='/campus-model/model.local/';
   const campus=await fetch(modelBase+'model.json').then(async response=>{
     if(!response.ok||!response.headers.get('content-type')?.includes('json'))return null;
@@ -89,7 +89,7 @@ export async function createSurfaceTravel({host,assetUrl,S,mobile,onPose}){
   async function panorama(id,stats,faceSize=512){const existing=panoramas.get(id);
     if(existing && existing.faceSize>=faceSize)return existing;
     if(existing){existing.atlas.dispose();panoramas.delete(id);}
-    if(campus){
+    if(campus&&!preferPanoramaTiles){
       const response=await fetch(modelBase+'photos/'+id+'.jpg',{signal:AbortSignal.timeout(30000)});
       if(response.ok){
         const blob=await response.blob();

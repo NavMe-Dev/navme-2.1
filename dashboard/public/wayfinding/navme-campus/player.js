@@ -31,7 +31,11 @@ let AB=CFG.assetBase||'assets/';
 (()=>{const qa=Q.get('assets');if(!qa)return;try{const u=new URL(qa,location.href);
   if(u.origin===location.origin||(u.protocol==='https:'&&(CFG.allowedAssetHosts||[]).includes(u.hostname)))AB=u.href;}catch(e){}})();
 if(!/\/$/.test(AB))AB+='/';
-const A=p=>AB+p;
+let PB=null;
+if(CFG.panoramaBase){try{const u=new URL(CFG.panoramaBase,location.href);
+  if(u.origin===location.origin||(u.protocol==='https:'&&(CFG.allowedAssetHosts||[]).includes(u.hostname)))PB=u.href.replace(/\/?$/,'/');
+}catch(_){}}
+const A=p=>(PB&&p.startsWith('tiles/')?PB:AB)+p;
 
 /* ---------- observables + events ---------- */
 class Obs{constructor(v){this.v=v;this.s=new Set();}get(){return this.v}set(v){this.v=v;this.s.forEach(f=>{try{f(v)}catch(e){console.error(e)}})}sub(f){this.s.add(f);try{f(this.v)}catch(e){}return()=>this.s.delete(f)}}
@@ -717,7 +721,7 @@ async function enterWalkthroughFromDollhouse(id,info={}){id=+id;if(!(id>=0&&id<S
 let surfaceTravelLoading=null,surfacePose=null;
 function ensureSurfaceTravel(){
   if(!surfaceTravelLoading)surfaceTravelLoading=import('./surface-travel.js?v=campus-walk5')
-    .then(mod=>mod.createSurfaceTravel({host:$('#inside'),assetUrl:A,S,mobile:IS_MOBILE,onPose:(point,view)=>{surfacePose=point?{sweep:cur,mode,position:point,rotation:{x:view.pitch,y:panoYaw(view.yaw,cur)},worldRotation:{x:view.pitch,y:view.yaw},hfov:view.hfov}:null;lastPose='';if(!point){const s=S[cur],pose={sweep:cur,mode,position:{x:s.x,y:s.y,z:s.z},rotation:{x:viewer.getPitch(),y:viewer.getYaw()},worldRotation:{x:viewer.getPitch(),y:worldYaw(viewer.getYaw(),cur)},hfov:viewer.getHfov()};OB['camera.pose'].set(pose);emit('camera.move',pose);}}}))
+    .then(mod=>mod.createSurfaceTravel({host:$('#inside'),assetUrl:A,S,mobile:IS_MOBILE,preferPanoramaTiles:!!PB,onPose:(point,view)=>{surfacePose=point?{sweep:cur,mode,position:point,rotation:{x:view.pitch,y:panoYaw(view.yaw,cur)},worldRotation:{x:view.pitch,y:view.yaw},hfov:view.hfov}:null;lastPose='';if(!point){const s=S[cur],pose={sweep:cur,mode,position:{x:s.x,y:s.y,z:s.z},rotation:{x:viewer.getPitch(),y:viewer.getYaw()},worldRotation:{x:viewer.getPitch(),y:worldYaw(viewer.getYaw(),cur)},hfov:viewer.getHfov()};OB['camera.pose'].set(pose);emit('camera.move',pose);}}}))
     .catch(error=>{surfaceTravelLoading=null;throw error;});
   return surfaceTravelLoading;
 }
@@ -806,7 +810,7 @@ function renderCardPhoto(request){
   });
 }
 const API={
-  Model:{getData:()=>({sid:'kQBN52JqFE9',name:'UNCC Main Campus',
+  Model:{getData:()=>({sid:'kQBN52JqFE9',panoramaSourceModelId:CFG.panoramaSourceModelId||'kQBN52JqFE9',name:'UNCC Main Campus',
       sweeps:S.map(s=>sweepInfo(s.id)),rooms:ROOMS.map(roomInfo),floors:OB['floor.data'].get(),bounds:M.bounds,
       plan:{alignment:{m_per_pt:PLAN.m_per_pt,rot_deg:PLAN.rot_deg,median_residual_m:PLAN.median_resid_m},source:PLAN.source},units:'metres, z-up'})},
   Sweep:{moveTo:(id,o)=>goTo(id,o||{}),current:()=>OB['sweep.current'].get(),getData:()=>S.map(s=>sweepInfo(s.id)),

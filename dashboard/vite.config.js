@@ -180,6 +180,19 @@ function spaWayfindingDevFallbackPlugin() {
         }
         next();
       });
+      // Local panorama replacements activate only after the importer validates them.
+      const replacementFile=path.resolve(__dirname,'../platform/var/data/panorama-replacement.json');
+      const replacement=()=>{try{const data=JSON.parse(fs.readFileSync(replacementFile,'utf8'));return data.complete===true?data:null;}catch{return null;}};
+      server.middlewares.use((req,res,next)=>{
+        const pathname=(req.url||'').split('?')[0];
+        if(!pathname.startsWith('/__navme-panoramas/'))return next();
+        const data=replacement(),suffix=pathname.slice('/__navme-panoramas/'.length);
+        if(!data||!/^tiles\/\d+\/1\/[frblud]0_0\.webp$/.test(suffix)){res.statusCode=404;res.end();return;}
+        const file=path.resolve(data.assetRoot,suffix);
+        if(!file.startsWith(path.resolve(data.assetRoot)+path.sep)||!fs.existsSync(file)){res.statusCode=404;res.end();return;}
+        res.setHeader('Content-Type','image/webp');res.setHeader('Cache-Control','public, max-age=3600');
+        fs.createReadStream(file).on('error',()=>res.destroy()).pipe(res);
+      });
       const viewerDir = path.resolve(__dirname, 'public', 'wayfinding');
       const mime = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.json': 'application/json', '.png': 'image/png', '.jpg': 'image/jpeg', '.webp': 'image/webp', '.wasm': 'application/wasm', '.navmesh': 'application/octet-stream' };
       server.middlewares.use((req, res, next) => {
@@ -199,6 +212,13 @@ function spaWayfindingDevFallbackPlugin() {
           body = Buffer.from(body.toString()
             .replace('<base href="/">', '<base href="/wayfinding/">')
             .replace('<head>', '<head>' + bootstrap));
+        }
+        if(suffix==='navme-campus/index.html'){
+          const data=replacement();
+          if(data){
+            const config=JSON.stringify({panoramaBase:'/__navme-panoramas/',panoramaSourceModelId:data.modelId}).replace(/</g,'\\u003c');
+            body=Buffer.from(body.toString().replace('<script src="./player.js', '<script>Object.assign(window.NAVME_TOUR_CONFIG,'+config+');</script><script src="./player.js'));
+          }
         }
         res.end(body);
       });
