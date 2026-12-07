@@ -1037,7 +1037,7 @@ def dashboard_route_by_coords(slug: str, r: _RouteByCoords, request: Request, db
 
 
 @router.get("/dashboard/buildings/{slug}/navmesh-url")
-def dashboard_navmesh_url(slug: str, request: Request, db: Session = Depends(get_db)):
+def dashboard_navmesh_url(slug: str, request: Request, db: Session = Depends(get_db), profile: str = 'default'):
     """Resolve the active Recast navmesh for a building.
 
     The route is computed purely on this mesh (stairs are walkable geometry in it, so
@@ -1052,6 +1052,28 @@ def dashboard_navmesh_url(slug: str, request: Request, db: Session = Depends(get
     Unauthenticated: the public viewer needs this to route and has no admin token."""
     cfg = get_settings()
     base_url = str(request.base_url).rstrip("/")
+
+    if profile not in ('default', 'step_free'):
+        raise HTTPException(400, 'Unknown routing profile')
+    building = db.query(models.Building).filter_by(slug=slug).first()
+    if building:
+        from ..services import navme_sync
+        source = studio_live.metadata_settings(cfg, building)
+        try:
+            rows = navme_sync.fetch_rows(source, 'navme_media', {
+                'poi_type': 'eq.' + navme.pg_value(navme.poi_type(building)),
+                'is_active': 'eq.true',
+                'media_type': 'eq.' + ('navmesh_stepfree' if profile == 'step_free' else 'navmesh'),
+                'select': 'media_url,label,metadata,created_at',
+            }, order='created_at.desc', timeout=8)
+            if rows and rows[0].get('media_url'):
+                return {'url': rows[0]['media_url'], 'label': rows[0].get('label'),
+                        'profile': profile, 'poi_type': navme.poi_type(building)}
+        except Exception:
+            if profile == 'step_free':
+                raise HTTPException(503, 'Accessibility navmesh could not be loaded')
+    if profile == 'step_free':
+        raise HTTPException(404, 'Upload an active accessibility (no stairs) navmesh first')
 
     # Local file dropped directly next to the viewer (manual override / pre-sync state).
     if cfg.viewer_dir:

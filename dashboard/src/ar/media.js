@@ -12,9 +12,17 @@ export { isMatterportMediaRow };
 /** Recast / ZComponent uploaded navmesh row. */
 export function isNavmeshMediaRow(item) {
   if (!item) return false;
-  if (item.media_type === 'navmesh') return true;
+  if (item.media_type === 'navmesh' || item.media_type === 'navmesh_stepfree') return true;
   if (String(item.mime_type || '') === NAVMESH_MIME) return true;
-  return /\.navmesh$/i.test(String(item.file_name || item.media_url || ''));
+  return /\.navmesh(?:\.gz)?$/i.test(String(item.file_name || item.media_url || ''));
+}
+
+/** Accessibility profile attached to a navmesh row. */
+export function navmeshProfile(item) {
+  if (!item) return 'default';
+  if (item.media_type === 'navmesh_stepfree') return 'step_free';
+  const profile = String(item.metadata?.routing_profile || item.routing_profile || '').toLowerCase();
+  return profile === 'step_free' || profile === 'accessibility' ? 'step_free' : 'default';
 }
 
 /** In-memory media rows synced with `navme_media`. */
@@ -52,6 +60,8 @@ export function normalizeMediaRow(row) {
     height: Number(row.height ?? 1),
     is_active: row.is_active !== false,
     redirect_link: row.redirect_link ?? null,
+    metadata: row.metadata && typeof row.metadata === 'object' ? row.metadata : {},
+    created_at: row.created_at ?? null,
   };
 }
 
@@ -238,19 +248,19 @@ export function getActiveSplatMaps() {
 }
 
 /** Active uploaded Recast `.navmesh` files for this project (prefer newest). */
-export function getActiveNavMeshMaps() {
+export function getActiveNavMeshMaps(profile = 'default') {
   return mediaData
-    .filter((item) => item.is_active && isNavmeshMediaRow(item) && item.media_url)
+    .filter((item) => item.is_active && isNavmeshMediaRow(item) && item.media_url && (profile === 'all' || navmeshProfile(item) === profile))
     .sort((a, b) => String(b.created_at || '').localeCompare(String(a.created_at || '')));
 }
 
 /** @returns {ReturnType<typeof getActiveNavMeshMaps>[0] | null} */
-export function getActiveNavMeshMap() {
-  return getActiveNavMeshMaps()[0] || null;
+export function getActiveNavMeshMap(profile = 'default') {
+  return getActiveNavMeshMaps(profile)[0] || null;
 }
 
 export function projectUsesUploadedNavMesh() {
-  return getActiveNavMeshMaps().length > 0;
+  return getActiveNavMeshMaps('all').length > 0;
 }
 
 export function projectUsesSplatMap() {

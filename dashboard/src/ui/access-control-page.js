@@ -27,8 +27,9 @@ import {
   adminGmapGetBuilding,
   adminGmapSyncPois,
 } from '../services/supabase.js';
-import { uploadProjectMedia, deleteProjectMediaFile } from '../services/media-storage.js';
+import { uploadProjectMedia, compressNavmeshFile, deleteProjectMediaFile } from '../services/media-storage.js';
 import { classifyMediaFile, storagePathFromPublicUrl, NAVMESH_MIME } from '../utils/media-files.js';
+import { navmeshProfile } from '../ar/media.js';
 import {
   isSuperadminCredentials,
   setSuperadminSession,
@@ -622,10 +623,15 @@ export function initAccessControlPage(container) {
               <div class="access-splat-toolbar">
                 <button type="button" class="access-save-btn btn-ripple-host" id="access-navmesh-upload-btn">
                   <span class="access-icon-slot" aria-hidden="true">${iconAdd()}</span>
-                  <span>${t('accessControl.assets.navmesh.uploadButton')}</span>
+                  <span>Upload standard .navmesh</span>
+                </button>
+                <button type="button" class="access-save-btn btn-ripple-host" id="access-navmesh-stepfree-upload-btn">
+                  <span class="access-icon-slot" aria-hidden="true">${iconAdd()}</span>
+                  <span>Upload accessibility (no stairs)</span>
                 </button>
                 <button type="button" class="access-save-btn" id="access-navmesh-editor-btn">Navmesh editor</button>
                 <input type="file" id="access-navmesh-file-input" class="hidden" accept=".navmesh,application/octet-stream" />
+                <input type="file" id="access-navmesh-stepfree-file-input" class="hidden" accept=".navmesh,application/octet-stream" />
                 <span class="access-splat-status" id="access-navmesh-status" aria-live="polite"></span>
               </div>
             </div>
@@ -876,6 +882,8 @@ export function initAccessControlPage(container) {
   const navmeshStatus = page.querySelector('#access-navmesh-status');
   const navmeshUploadBtn = page.querySelector('#access-navmesh-upload-btn');
   const navmeshFileInput = page.querySelector('#access-navmesh-file-input');
+  const navmeshStepFreeUploadBtn = page.querySelector('#access-navmesh-stepfree-upload-btn');
+  const navmeshStepFreeFileInput = page.querySelector('#access-navmesh-stepfree-file-input');
   const projectUrlInput = page.querySelector('#access-project-url');
   const whitelabeledUrlInput = page.querySelector('#access-whitelabeled-url');
   const experienceUrlsSaveBtn = page.querySelector('#access-experience-urls-save');
@@ -2207,12 +2215,9 @@ export function initAccessControlPage(container) {
     }
     setNavmeshStatus(t('accessControl.assets.navmesh.loadingStatus'));
     try {
-      const rows = await fetchAllMedia({
-        allTypes: true,
-        poiType,
-        mediaType: 'navmesh',
-      });
-      activeNavmeshes = Array.isArray(rows) ? rows : [];
+      const rows = await fetchAllMedia({ allTypes: true, poiType });
+      const navRows = (Array.isArray(rows) ? rows : []).filter((row) => row.media_type === 'navmesh' || row.media_type === 'navmesh_stepfree' || /\.navmesh(?:\.gz)?$/i.test(String(row.file_name || row.media_url || '')));
+      activeNavmeshes = navRows;
       renderNavmeshList();
       const activeCount = activeNavmeshes.filter((r) => r.is_active !== false).length;
       setNavmeshStatus(
@@ -2246,12 +2251,13 @@ export function initAccessControlPage(container) {
         const label = String(row.label || row.file_name || t('accessControl.assets.navmesh.defaultLabel'));
         const fileName = String(row.file_name || '—');
         const visible = row.is_active !== false;
+        const profileLabel = navmeshProfile(row) === 'step_free' ? ' · Accessibility / no stairs' : ' · Standard walking';
         return `
         <div class="access-splat-row${visible ? '' : ' is-hidden-splat'}" data-id="${escapeHtml(row.id)}">
           <span class="access-switch-icon" aria-hidden="true">${iconNavigate()}</span>
           <div class="access-switch-copy">
             <span class="access-switch-label">${escapeHtml(label)}</span>
-            <span class="access-switch-desc">${escapeHtml(fileName)}${visible ? ` · ${t('accessControl.assets.navmesh.usedInEditor')}` : ` · ${t('accessControl.common.inactiveLower')}`}</span>
+            <span class="access-switch-desc">${escapeHtml(fileName)}${escapeHtml(profileLabel)}${visible ? ` · ${t('accessControl.assets.navmesh.usedInEditor')}` : ` · ${t('accessControl.common.inactiveLower')}`}</span>
           </div>
           <div class="access-splat-row-actions">
             <button type="button" class="access-action-btn access-splat-eye-btn btn-ripple-host${visible ? ' is-visible' : ''}" data-action="toggle-navmesh-eye" title="${visible ? t('accessControl.assets.navmesh.deactivateTitle') : t('accessControl.assets.navmesh.useTitle')}" aria-pressed="${visible ? 'true' : 'false'}" aria-label="${visible ? t('accessControl.assets.navmesh.deactivateAria') : t('accessControl.assets.navmesh.activateAria')}">
@@ -2275,7 +2281,7 @@ export function initAccessControlPage(container) {
             // Only one active navmesh per project.
             await Promise.all(
               activeNavmeshes
-                .filter((item) => String(item.id) !== String(row.id) && item.is_active !== false)
+          .filter((item) => String(item.id) !== String(row.id) && navmeshProfile(item) === navmeshProfile(row) && item.is_active !== false)
                 .map((item) => updateMediaRow(item.id, { is_active: false })),
             );
           }
@@ -2329,7 +2335,7 @@ export function initAccessControlPage(container) {
     });
   }
 
-  async function uploadNavmeshFiles(files) {
+  async function uploadNavmeshFiles(files, profile = 'default') {
     if (!activeLogin || navmeshUploading) return;
     const poiType = String(activeLogin.poi_type ?? '').trim();
     if (!poiType) {
@@ -2365,10 +2371,11 @@ export function initAccessControlPage(container) {
         // Prefer newest upload as the single active navmesh.
         await Promise.all(
           activeNavmeshes
-            .filter((r) => r.is_active !== false)
+            .filter((r) => r.is_active !== false && navmeshProfile(r) === profile)
             .map((r) => updateMediaRow(r.id, { is_active: false })),
         );
-        const uploaded = await uploadProjectMedia(file, poiType, 'navmesh', {
+        const packed = await compressNavmeshFile(file);
+        const uploaded = await uploadProjectMedia(packed.file, poiType, profile === 'step_free' ? 'navmesh_stepfree' : 'navmesh', {
           onProgress: (pct) => {
             setNavmeshStatus(
               t('accessControl.assets.uploadingProgress', { current: i + 1, total: navFiles.length, name: file.name, pct }),
@@ -2378,14 +2385,15 @@ export function initAccessControlPage(container) {
         await insertMediaRow({
           poi_type: poiType,
           media_url: uploaded.publicUrl,
-          media_type: 'navmesh',
+          media_type: profile === 'step_free' ? 'navmesh_stepfree' : 'navmesh',
           mime_type: classified.mimeType || NAVMESH_MIME,
           file_name: file.name,
-          label: file.name.replace(/\.[^.]+$/, ''),
+          label: profile === 'step_free' ? `Accessibility · ${file.name.replace(/\.[^.]+$/, '')}` : file.name.replace(/\.[^.]+$/, ''),
           pos_x: 0,
           pos_y: 0,
           pos_z: 0,
           is_active: true,
+          metadata: { routing_profile: profile, compression: packed.compressed ? 'gzip' : 'none', original_file_name: file.name },
         });
         ok += 1;
         await loadActiveNavmeshes();
@@ -3098,7 +3106,20 @@ export function initAccessControlPage(container) {
     const files = Array.from(navmeshFileInput.files || []);
     navmeshFileInput.value = '';
     if (!files.length) return;
-    await uploadNavmeshFiles(files);
+    await uploadNavmeshFiles(files, 'default');
+  });
+
+  navmeshStepFreeUploadBtn?.addEventListener('click', () => {
+    if (!activeLogin) { showToast(t('accessControl.toast.openProjectFirst'), 'error'); return; }
+    if (navmeshUploading) return;
+    navmeshStepFreeFileInput?.click();
+  });
+
+  navmeshStepFreeFileInput?.addEventListener('change', async () => {
+    const files = Array.from(navmeshStepFreeFileInput.files || []);
+    navmeshStepFreeFileInput.value = '';
+    if (!files.length) return;
+    await uploadNavmeshFiles(files, 'step_free');
   });
 
   dialog.querySelector('#access-dialog-cancel').addEventListener('click', () => dialog.close());

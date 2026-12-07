@@ -69,8 +69,8 @@
     body.mp-bg-mode.navme-tour-bg .mp-frame-wrap #mpFrame {
       top:0 !important; height:100% !important;
     }
-    /* The tour stays in walkthrough mode here; the standalone site keeps its full controls. */
-    body.mp-bg-mode.navme-tour-bg #btnMe, body.mp-bg-mode.navme-tour-bg .mp-category-markers, body.mp-bg-mode.navme-tour-bg .mp-route-markers { display:none !important; }
+    /* The embedded tour renders its own markers. */
+    body.mp-bg-mode.navme-tour-bg .mp-category-markers, body.mp-bg-mode.navme-tour-bg .mp-route-markers { display:none !important; }
     /* ArcGIS-only map controls and the dev-only Map Layers panel (style/photo-plan/graph/
        mesh-debug toggles) — meaningless once the map itself is hidden. */
     body.mp-bg-mode #btn3D, body.mp-bg-mode #btnLayers, body.mp-bg-mode #btnLabels,

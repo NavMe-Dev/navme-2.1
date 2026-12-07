@@ -550,12 +550,20 @@ require([
       // Matterport is constructing the campus creates a large transient memory peak on
       // phones. Warm it only after the model settles; a Directions request can start it
       // immediately and waits for it below.
-      function ensureNavmesh() {
+      let navmeshProfile = 'default';
+      function ensureNavmesh(profile = 'default') {
         if (!window.WFNav) return null;
-        if (WFNav.navmeshReady()) return Promise.resolve();
+        if (profile !== navmeshProfile) {
+          const previous = navmeshLoadPromise;
+          navmeshProfile = profile;
+          navmeshLoadPromise = null;
+          if (previous) return previous.then(() => ensureNavmesh(profile));
+        }
+        if (WFNav.navmeshReady(profile)) return Promise.resolve();
         if (navmeshLoadPromise) return navmeshLoadPromise;
         if (navmeshWarmTimer) { clearTimeout(navmeshWarmTimer); navmeshWarmTimer = null; }
         navmeshLoadPromise = WFNav.initNavmesh(wfSlug(), {
+          profile,
           floors: pois._derivedFloors
             || (CFG.floors || []).map(f => ({ id: f.id, label: f.label || f.id, elevation: f.elevation })),
           levelYs: (pois._navme || []).map(p => p.y).filter(v => v != null),
@@ -811,7 +819,20 @@ require([
 
       function doRoute(fromKey, toPoiId, opts = {}) {
         const requestId = opts._requestId || ++routeRequestId;
-        if (window.WFNav && fromKey !== "__loc" && !WFNav.navmeshReady()) ensureNavmesh();
+        const profile = opts.stepFree ? 'step_free' : 'default';
+        if (window.WFNav && !WFNav.navmeshReady(profile) && !opts._navmeshWaited) {
+          const loading = ensureNavmesh(profile);
+          $("routeSummary").textContent = "Preparing the navigation route…";
+          Promise.resolve(loading).then(() => {
+            if (requestId === routeRequestId) doRoute(fromKey, toPoiId, { ...opts, _requestId: requestId, _navmeshWaited: true });
+          });
+          return null;
+        }
+        if (opts.stepFree && !window.WFNav?.navmeshReady(profile)) {
+          lastRoute = null; drawRoute();
+          window.wf.onRoute?.(null, 'Upload an active accessibility (no stairs) navmesh for this building first.');
+          return null;
+        }
         // Production needs longer than localhost to download and import the Recast
         // binary. Do not silently lock in a graph route merely because the visitor
         // selected a destination during that short window. Wait once; graph fallback
@@ -847,7 +868,7 @@ require([
           if (nr && !nr.error && !nr.partial) r = nr;
         }
         // Graph fallback: snap POIs/facilities without precomputed nearest_node to the nearest graph node.
-        if (!r) {
+        if (!r && !opts.stepFree) {
           if (!fromNode && fromPoi && Number.isFinite(fromPoi.x) && Number.isFinite(fromPoi.y)) {
             const sn = WFRouting.snap(fromPoi.x, fromPoi.y, fromPoi.floor || undefined);
             if (sn && sn.node) fromNode = sn.node.id;

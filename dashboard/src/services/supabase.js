@@ -764,7 +764,7 @@ async function fetchProjectMapMediaRows(poiType) {
     // Exact poi_type match (see mediaFilterParams): `ilike` would let a project
     // whose id is a wildcard-prefix of another leak map assets across projects.
     `?select=*&poi_type=eq.${encodeURIComponent(clean)}` +
-    `&or=(media_type.eq.matterport,media_type.eq.splat,media_type.eq.navmesh,mime_type.eq.${mpMime},mime_type.eq.${navMime})` +
+    `&or=(media_type.eq.matterport,media_type.eq.splat,media_type.eq.navmesh,media_type.eq.navmesh_stepfree,mime_type.eq.${mpMime},mime_type.eq.${navMime})` +
     `&order=created_at.desc`;
   return query(`navme_media${qs}`);
 }
@@ -839,6 +839,7 @@ export function insertMediaRow(body) {
       height: body.height ?? 1,
       is_active: body.is_active ?? true,
       redirect_link: body.redirect_link ?? null,
+      metadata: body.metadata && typeof body.metadata === 'object' ? body.metadata : {},
     }),
   );
 }

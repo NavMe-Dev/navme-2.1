@@ -126,18 +126,26 @@
     const derivedFloors = bands && bands.map((b,i) => ({id:(ordered[i]||{}).id || "F"+(i+1),label:(ordered[i]||{}).label || "Level "+(i+1),elevation:b.mid}));
 
     let navPromise = null, warmTimer = null, requestId = 0;
-    function ensureNavmesh() {
+    let requestedProfile = null;
+    function ensureNavmesh(profile = 'default') {
       if (!window.WFNav) return null;
-      if (WFNav.navmeshReady()) return Promise.resolve();
-      if (navPromise) return navPromise;
+      if (navPromise && requestedProfile === profile) return navPromise;
+      if (!navPromise && WFNav.navmeshReady(profile)) return Promise.resolve();
       if (warmTimer) { clearTimeout(warmTimer); warmTimer = null; }
-      navPromise = WFNav.initNavmesh(slug(), {
+      requestedProfile = profile;
+      // Serialize imports: Recast owns one mesh, so overlapping loads must not
+      // replace the mesh underneath the latest route calculation.
+      const previous = navPromise || Promise.resolve();
+      navPromise = previous.then(() => WFNav.initNavmesh(slug(), {
+        profile,
         floors: derivedFloors || ordered.map(f => ({id:f.id,label:f.label||f.id,elevation:f.elevation})),
         levelYs: heights,
         // Matterport's live Sweep collection supplies navigation stops later; no
         // 4.7 MB NavMe graph is needed merely to open the Dollhouse.
         sweeps: [], modelToLL
-      }).catch(e => console.warn("[navmesh] not available:", e.message || e));
+      })).catch(e => console.warn("[navmesh] not available:", e.message || e));
+      const pending = navPromise;
+      pending.then(() => { if (navPromise === pending) navPromise = null; });
       return navPromise;
     }
 
@@ -231,6 +239,7 @@
     function route(fromKey, toKey, opts) {
       opts = opts || {};
       const ticket = opts._ticket || ++requestId;
+      const profile = opts.stepFree ? 'step_free' : 'default';
       const to = byId[toKey];
       let from = byId[fromKey];
       if (fromKey === "__loc" && lastLoc) {
@@ -238,8 +247,8 @@
         from = { name: "My location", sdk: { x: lastLoc.x, y: fm.elevation || 0, z: -lastLoc.y } };
       }
       if (!from || !to) return null;
-      if (!WFNav.navmeshReady() && !opts._waited) {
-        const p = ensureNavmesh();
+      if ((!WFNav.navmeshReady(profile) || navPromise) && !opts._waited) {
+        const p = ensureNavmesh(profile);
         if (p) {
           const el=$("routeSummary"); if(el) el.textContent="Preparing the navigation route…";
           p.then(() => { if(ticket===requestId) route(fromKey,toKey,{...opts,_ticket:ticket,_waited:true}); });
@@ -247,10 +256,12 @@
         }
       }
       let r = null;
-      if (WFNav.navmeshReady() && from.sdk && to.sdk) {
+      if (WFNav.navmeshReady(profile) && from.sdk && to.sdk) {
         const nr=WFNav.routeNavmesh(from.sdk,to.sdk); if(nr && !nr.error && !nr.partial) r=nr;
       }
       if (!r) {
+        lastRoute = null;
+        window.wf.lastRoute = null;
         const message = window.WFi18n
           ? WFi18n.t("viewer.noRoute")
           : "We couldn't find a route to your destination. Try choosing another starting point or destination.";
@@ -258,6 +269,9 @@
         return null;
       }
       r.fromName=from.name; r.toName=to.name; r.toPoi=to.id;
+      r.routing_profile = profile;
+      r._stepFree = !!opts.stepFree;
+      r.mode = opts.stepFree ? 'stepfree' : 'walk';
       if (!r.instructions) r.instructions=(r.steps||[]).map(s=>({text:s.text,type:s.type,arrow:s.arrow,dir:s.dir,turn_deg:s.turn_deg,
         pt:s.point?{x:s.point.x,y:-s.point.z,z:s.point.y,floor:s.floor}:null,icon:s.arrow,dist:s.dist_m||0,sweep:s.sweep}));
       attachRouteImageContexts(r);

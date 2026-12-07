@@ -23,6 +23,7 @@
   var initPromise = null;
   var queryFilter = null;
   var navQuery = null;
+  var elevatorFlags = new Map();
 
   function rt() {
     if (!RT) RT = global.NavMeshRT;
@@ -38,6 +39,9 @@
     var res = await fetch(url);
     if (!res.ok) throw new Error("navmesh download failed (" + res.status + ")");
     var bytes = new Uint8Array(await res.arrayBuffer());
+    if (bytes[0] === 0x1f && bytes[1] === 0x8b) {
+      bytes = new Uint8Array(await new Response(new Blob([bytes]).stream().pipeThrough(new DecompressionStream('gzip'))).arrayBuffer());
+    }
     if (!bytes.byteLength) throw new Error("navmesh file is empty");
     // Queries retain the mesh's native pointers; release their pool before the mesh.
     if (navQuery) {
@@ -49,6 +53,7 @@
     var out = rt().importNavMesh(bytes);
     if (!out || !out.navMesh) throw new Error("could not import navmesh");
     navMesh = out.navMesh;
+    elevatorFlags.clear();
     navKey = key || url;
     return navMesh;
   }
@@ -85,7 +90,7 @@
     if (!b || !b.point) return { ok: false, error: "Destination is not on the navmesh" };
 
     var res;
-    try { res = q.computePath(a.point, b.point); }
+    try { res = q.computePath(a.point, b.point, { maxPathPolys: 4096 }); }
     catch (e) { return { ok: false, error: "computePath: " + e.message }; }
 
     var pts = (res && res.path) ? res.path : (Array.isArray(res) ? res : []);
@@ -241,7 +246,11 @@
       var dy = p1.y - p0.y;
       var run = Math.hypot(p1.x - p0.x, p1.z - p0.z);
       var pitch = Math.atan2(Math.abs(dy), run) * 180 / Math.PI;   // 0 = flat, 90 = vertical
-      var kind = pitch >= ELEVATOR_MIN_DEG ? "elevator"
+      var confirmedElevator = (opts.elevatorLinks || []).some(function (link) {
+        return (dist3(p0, link.from) < 0.6 && dist3(p1, link.to) < 0.6)
+          || (dist3(p0, link.to) < 0.6 && dist3(p1, link.from) < 0.6);
+      });
+      var kind = confirmedElevator || (!opts.explicitElevatorsOnly && pitch >= ELEVATOR_MIN_DEG) ? "elevator"
                : pitch >= STAIR_MIN_DEG   ? "stairs"
                : "flat";
       var last = segs[segs.length - 1];
@@ -437,7 +446,42 @@
     }
   }
 
+  // The campus owner confirmed the near-vertical off-mesh links as elevators.
+  // Keep horizontal gap bridges separate; they are not elevator connections.
+  function getElevatorLinks() {
+    var links = [];
+    if (!navMesh) return links;
+    for (var i = 0; i < navMesh.getMaxTiles(); i++) {
+      var tile = navMesh.getTile(i), header = tile.header();
+      if (!header) continue;
+      for (var j = 0; j < header.polyCount(); j++) {
+        var poly = tile.polys(j);
+        if (poly.getType() !== 1 || poly.vertCount() !== 2) continue;
+        var points = [0, 1].map(function (k) {
+          var v = poly.verts(k) * 3;
+          return { x: tile.verts(v), y: tile.verts(v + 1), z: tile.verts(v + 2) };
+        });
+        var a = points[0], b = points[1];
+        if (Math.abs(a.y - b.y) >= 2 && Math.hypot(a.x - b.x, a.z - b.z) <= 1.2)
+          links.push({ from: a, to: b, ref: navMesh.getPolyRefBase(tile) + j, flags: poly.flags() });
+      }
+    }
+    return links;
+  }
+
+  function setElevatorsEnabled(enabled) {
+    var links = getElevatorLinks();
+    links.forEach(function (link) {
+      if (!elevatorFlags.has(link.ref)) elevatorFlags.set(link.ref, link.flags);
+      // Zero traversal flags excludes this connection from Recast's filter.
+      navMesh.setPolyFlags(link.ref, enabled ? elevatorFlags.get(link.ref) : 0);
+    });
+    return links.length;
+  }
+
   global.WFNavmeshRoute = {
+    setElevatorsEnabled: setElevatorsEnabled,
+    getElevatorLinks: getElevatorLinks,
     load: load, isLoaded: isLoaded, route: route, routeDebug: routeDebug,
     deriveLevels: deriveLevels, guidance: guidance, floorsUsed: floorsUsed,
     floorAt: floorAt, getNavMeshPolygons: getNavMeshPolygons

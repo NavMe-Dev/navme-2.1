@@ -109,7 +109,7 @@ function getWalkableOrigin() {
  * Ensure navmesh + route + breadcrumbs exist.
  * Navmesh is generated once unless forceRegen is true.
  */
-export async function buildNavigationSetup({ forceRegen = false } = {}) {
+export async function buildNavigationSetup({ forceRegen = false, stepFree = false } = {}) {
   try {
     await ensureRecastLoaded();
 
@@ -117,6 +117,7 @@ export async function buildNavigationSetup({ forceRegen = false } = {}) {
       const navResult = await ensureNavMeshAvailable({
         visualize: false,
         force: forceRegen,
+        stepFree,
       });
       if (!navResult?.success) {
         return { ok: false, error: navResult?.error || 'Failed to generate navigation mesh' };
@@ -212,7 +213,7 @@ export async function navigateBetweenPois(fromIndex, toIndex, opts = {}) {
   try {
     // Yield so the click can paint before pathfinding blocks the thread.
     await new Promise((resolve) => setTimeout(resolve, 0));
-    const setup = await buildNavigationSetup({ forceRegen: false });
+    const setup = await buildNavigationSetup({ forceRegen: false, stepFree: !!opts.stepFree });
     if (!setup.ok) return setup;
 
     routeHandle?.group && getMultisetAnchor()?.add(routeHandle.group);
@@ -267,7 +268,7 @@ export async function navigateToPoi(index, opts = {}) {
     // Yield so the click/UI can paint before pathfinding.
     await new Promise((resolve) => setTimeout(resolve, 0));
     // One-time navmesh — never force-regen just because a route failed.
-    const setup = await buildNavigationSetup({ forceRegen: false });
+    const setup = await buildNavigationSetup({ forceRegen: false, stepFree: !!opts.stepFree });
     if (!setup.ok) return setup;
 
     // Ensure route group is parented under the current map anchor (map may reload).

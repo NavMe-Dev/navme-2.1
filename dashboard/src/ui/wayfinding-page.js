@@ -231,6 +231,10 @@ export function initWayfindingPage(container) {
           <option value="navmesh">${t('wayfindingPage.modeNavmeshOption')}</option>
         </select>
       </label>
+      <label class="wf-meta-field wf-accessibility-field">
+        <span>Accessibility</span>
+        <label class="wf-check"><input type="checkbox" id="wf-step-free" /> <span>No stairs / step-free</span></label>
+      </label>
       <span class="wf-navmesh-state" id="wf-navmesh-state">${t('wayfindingPage.checkingNavmesh')}</span>
     </div>
   `;
@@ -239,6 +243,7 @@ export function initWayfindingPage(container) {
 
   const mainEl = page.querySelector('#wf-main');
   const modeSel = page.querySelector('#wf-mode');
+  const stepFreeEl = page.querySelector('#wf-step-free');
   const statusEl = page.querySelector('#wf-status');
   const navmeshStateEl = page.querySelector('#wf-navmesh-state');
   const distanceEl = page.querySelector('#wf-distance');
@@ -1011,7 +1016,19 @@ export function initWayfindingPage(container) {
       : modeSel?.value === 'sweeps'
         ? 'sweeps'
         : 'hybrid';
-    if (mode === 'navmesh' && !navmeshReady) {
+    const stepFree = !!stepFreeEl?.checked;
+    if (stepFree && mode === 'sweeps') {
+      return setStatus('No-stairs routing requires the accessibility navmesh. Choose Hybrid or Navmesh.', 'warn');
+    }
+    if (stepFree || mode === 'navmesh') {
+      try {
+        const selected = getActiveNavMeshMap(stepFree ? 'step_free' : 'default');
+        const loaded = await ensureNavMeshAvailable({ allowGenerate: false, visualize: false, stepFree, force: true });
+        navmeshReady = Boolean(loaded?.success) && hasNavMesh();
+        if (selected && navmeshStateEl) navmeshStateEl.textContent = `${selected.label || 'Navmesh'} · ${stepFree ? 'no stairs' : 'standard'}`;
+      } catch (_) { navmeshReady = false; }
+    }
+    if ((stepFree || mode === 'navmesh') && !navmeshReady) {
       return setStatus(t('wayfindingPage.noUsableNavmesh'), 'error');
     }
 
@@ -1054,7 +1071,7 @@ export function initWayfindingPage(container) {
       let usedStairChains = false;
       lastSnapStats = null;
       if (mode === 'hybrid') {
-        if (viaChains.length) {
+        if (viaChains.length && !stepFree) {
           // Crossing floors: the declared flights are not optional, so route
           // through them rather than letting the navmesh pick a way up.
           const res = await matterportSweepPathVia(a, b, viaChains, { startSweepId });
@@ -1076,7 +1093,7 @@ export function initWayfindingPage(container) {
           }
           let dense = [];
           if (navmeshReady) {
-            const res = await navigateBetweenPois(Number(from), Number(to), { showVisual: false });
+            const res = await navigateBetweenPois(Number(from), Number(to), { showVisual: false, stepFree });
             if (res.ok) {
               dense = res.pathPoints?.length >= 2 ? res.pathPoints : getNavigationPathWorldPoints();
             }
@@ -1096,7 +1113,7 @@ export function initWayfindingPage(container) {
           // No navmesh, or nothing snapped — the sweep graph still gets you there.
           if (points.length < 2) {
             usedMode = 'sweeps';
-            const res = viaChains.length
+            const res = viaChains.length && !stepFree
               ? await matterportSweepPathVia(a, b, viaChains, { startSweepId })
               : await matterportSweepPath(a, b, { startSweepId });
             if (!res.ok) {
@@ -1131,10 +1148,10 @@ export function initWayfindingPage(container) {
         // the Showcase camera, i.e. the scan point you are standing on. That is
         // what makes the navmesh route start at your feet like the other modes,
         // and re-start from wherever you are when it rebuilds.
-        let res = await navigateToPoi(Number(to), { showVisual: false });
+        let res = await navigateToPoi(Number(to), { showVisual: false, stepFree });
         if (!res.ok) {
           // No usable origin (no camera pose yet) — fall back to POI → POI.
-          res = await navigateBetweenPois(Number(from), Number(to), { showVisual: false });
+          res = await navigateBetweenPois(Number(from), Number(to), { showVisual: false, stepFree });
         }
         if (!res.ok) {
           await clearMatterportNavRouteOverlay();

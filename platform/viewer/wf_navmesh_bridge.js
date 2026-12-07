@@ -16,6 +16,8 @@
   var WF = window.WFNav = window.WFNav || {};
   var cfg = null;          // { floors:[{id,label,elevation}], modelToLL(x,y) }
   var ready = false;
+  var profile = 'default';
+  var elevatorLinks = [];
   var runtimePromise = null;
 
   function ensureRuntime() {
@@ -35,19 +37,30 @@
   /** slug: building slug. opts.modelToLL(x, y) -> [lon, lat]. opts.floors as above. */
   WF.initNavmesh = async function (slug, opts) {
     opts = opts || {};
-    cfg = { floors: opts.floors || [], modelToLL: opts.modelToLL,
+    ready = false;
+    profile = opts.profile || 'default';
+    cfg = { explicitElevatorsOnly: slug === 'uncc-main-campus', floors: opts.floors || [], modelToLL: opts.modelToLL,
             levelYs: opts.levelYs || [], sweeps: opts.sweeps || [] };
     await ensureRuntime();
-    var r = await fetch("/api/v1/public/dashboard/buildings/" + encodeURIComponent(slug) + "/navmesh-url",
+    var r = await fetch((window.WF_CONFIG?.apiBase || "/api/v1/public/") + "dashboard/buildings/" + encodeURIComponent(slug) + "/navmesh-url?profile=" + encodeURIComponent(profile),
                         { headers: opts.headers || {} });
     if (!r.ok) throw new Error("no navmesh for " + slug + " (" + r.status + ")");
     var nm = await r.json();
-    await window.WFNavmeshRoute.load(nm.url, slug);
+    // Local mesh overrides belong to this viewer's asset directory. Absolute
+    // storage URLs continue to refer to the project's uploaded mesh.
+    var meshUrl = /^\/[^/]+\.navmesh(?:\?.*)?$/.test(nm.url)
+      ? new URL(nm.url.slice(1), document.baseURI).href : nm.url;
+    await window.WFNavmeshRoute.load(meshUrl, slug + ':' + profile + ':' + meshUrl);
+    if (slug === 'uncc-main-campus') {
+      window.WFNavmeshRoute.setElevatorsEnabled(profile === 'step_free');
+    }
+    elevatorLinks = slug === 'uncc-main-campus' && profile === 'step_free'
+      ? window.WFNavmeshRoute.getElevatorLinks() : [];
     ready = true;
     return nm;
   };
 
-  WF.navmeshReady = function () { return ready; };
+  WF.navmeshReady = function (requested) { return ready && (!requested || requested === profile); };
 
   /**
    * Route between two {x,y,z} Matterport-SDK points, purely on the navmesh.
@@ -76,6 +89,8 @@
     var legs = [{ floor: null, outdoor: false, points: pts }];
 
     var steps = window.WFNavmeshRoute.guidance(r.path, {
+      elevatorLinks: elevatorLinks,
+      explicitElevatorsOnly: cfg.explicitElevatorsOnly,
       floors: floors, levelYs: (cfg && cfg.levelYs) || [],
       sweeps: (cfg && cfg.sweeps) || []     // nearest Matterport sweep per step
     });

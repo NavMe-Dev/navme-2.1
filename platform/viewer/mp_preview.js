@@ -30,6 +30,12 @@ function wfDbg(level, source, message, meta) {
   let sweepNodes = []; // {id,x,y,z} ordered, kind===sweep
   let routeDest = null; // final look target (last path node)
   let routeHasLookTarget = false; // only an explicitly supplied, valid arrival target has pitch
+  // The authored POI viewpoint is also the route's visual anchor. Keep it separate
+  // from routeDest: routeDest is a map coordinate, while this is an exact scan +
+  // camera rotation captured by the admin for the POI.
+  const savedPoiViews = new Map();
+  let routeStartPoiId = null;
+  let routeDestinationPoiId = null;
   let destName = null;  // destination POI name for display
   let fromName = null;  // origin POI name, for the shared arrival card's route feedback
   let modelId = DEFAULT_MODEL;
@@ -1311,7 +1317,7 @@ function wfDbg(level, source, message, meta) {
 
   // Build stops in distance order along the actual walking path. A nearby scan
   // in another corridor is ineligible when reaching it would require a detour.
-  function navmeRouteStops(points, sweeps, canReach, instructions=[]) {
+  function navmeRouteStops(points, sweeps, canReach, instructions=[], strictStepFree=false) {
     const maxLeg = 18, corridorWidth = 2;
     const path = [points[0]], distances = [0], bends = [];
     for (const p of points.slice(1)) {
@@ -1389,11 +1395,12 @@ function wfDbg(level, source, message, meta) {
       if(step && c && c.sw.sid===stops.at(-1)?.sw?.sid){stops.at(-1).instruction=true;continue;}
       if(c && c.sw.sid!==stops.at(-1)?.sw?.sid)stops.push({...c,instruction:!!step});
       else if(!endpoint && (!c || Math.abs(stops.at(-1).at-t)>1))stops.push({...onPath(t),instruction:!!step});
-      else if(!c && endpoint){
+      else if(!c && endpoint && !strictStepFree){
         // The tour must enter and finish at a real photograph.
         const sw=rtNearestSweep(sweeps,rtToMp(path[i===0?0:path.length-1]));
         if(sw)stops.push({...onPath(t),sw,instruction:!!step});
       }
+      else if(!c && endpoint)stops.push({...onPath(t),instruction:!!step});
     }
     function split(a,b) {
       if(b.at-a.at<=maxLeg)return [];
@@ -1409,7 +1416,7 @@ function wfDbg(level, source, message, meta) {
     function inspectionScan(stop){
       const p=stop.foot;
       const nearby=sweeps.map(sw=>({sw,foot:p,offset:Math.hypot(sw.position.x-p.x,-sw.position.z-p.y)}))
-        .filter(c=>c.offset<=18 && c.sw.position.y-p.z>=-1.2 && c.sw.position.y-p.z<=2.8)
+        .filter(c=>c.offset<=(strictStepFree?2:18) && c.sw.position.y-p.z>=-1.2 && c.sw.position.y-p.z<=2.8)
         .sort((a,b)=>a.offset-b.offset);
       return nearby.find(canReach)?.sw.sid;
     }
@@ -1444,12 +1451,17 @@ function wfDbg(level, source, message, meta) {
     }
     let nodes=[];
     if (usesNavmeRoutes() && route.source === "navmesh") {
+      const stepFree = route.routing_profile === 'step_free' || route._stepFree === true;
       const plan=navmeRouteStops(pts,rtSweeps,c=>{
-        const foot=rtToMp(c.foot), scan={...c.sw.position,y:foot.y};
+        const foot=rtToMp(c.foot), scan={...c.sw.position,
+          y:stepFree ? c.sw.position.y-1.6 : foot.y};
+        // Scan positions are at tripod height. Projecting every scan onto the
+        // route's height incorrectly accepted photographs on adjacent stairs.
+        if(stepFree && Math.abs(scan.y-foot.y)>.65)return false;
         const link=window.WFNavmeshRoute.route(foot,scan);
         return link.ok && !link.partial && link.start_gap_m<=.5 && link.end_gap_m<=.5 &&
           link.length_m<=c.offset+.75;
-      },tourNavSteps.length?tourNavSteps:(route.instructions || route.steps || []));
+      },tourNavSteps.length?tourNavSteps:(route.instructions || route.steps || []),stepFree);
       nodes=plan.nodes; tourGroundPath=plan.ground;
     } else {
       const keyPts = rtSampleKeyPoints(pts, 22, 5, 40);
@@ -2718,7 +2730,16 @@ function wfDbg(level, source, message, meta) {
   }
 
   async function faceNavmeDestination(i, current = () => true) {
-    if (!navmeTourUrl || i !== sweepIds.length - 1 || !routeHasLookTarget || !routeDest) return;
+    if (!navmeTourUrl || i !== sweepIds.length - 1) return;
+    // A saved destination view is authoritative. Restore it after the final
+    // route sweep lands so the user sees the same framing used when opening the
+    // POI, rather than an approximate route heading.
+    const destinationView = routeDestinationPoiId == null ? null : savedPoiViews.get(String(routeDestinationPoiId));
+    if (destinationView) {
+      const restored = await moveToSavedPoiView(destinationView, { instant: true, current });
+      if (restored) return;
+    }
+    if (!routeHasLookTarget || !routeDest) return;
     const sdk = mpSdk;
     const target = modelToSdk(routeDest);
     if (!sdk?.Camera?.setRotation || !target) return;
@@ -4029,6 +4050,18 @@ function wfDbg(level, source, message, meta) {
     const observe = (observable, callback) => {
       try { if (observable && observable.subscribe) subscriptions.push(observable.subscribe(callback)); } catch (_) {}
     };
+    if (navmeTourUrl) observe(sdk.Mode?.current, mode => {
+      const button = $("btnMe");
+      if (!button || !current() || !mode) return;
+      const inside = mode === "mode.inside" || mode === "inside";
+      const key = inside ? "viewer.overview" : "viewer.startPreview";
+      const label = previewLabel(key, inside ? "Overview" : "Walkthrough");
+      button.querySelector(".ms").textContent = inside ? "arrow_back" : "my_location";
+      button.classList.toggle("on", inside);
+      button.setAttribute("data-i18n-aria-label", key);
+      button.setAttribute("aria-label", label);
+      button.title = label;
+    });
     observe(sdk.App && sdk.App.state, state => {
       if (!current() || !state || state.phase === phase) return;
       phase = state.phase;
@@ -4141,6 +4174,88 @@ function wfDbg(level, source, message, meta) {
     return true;
   }
 
+  async function moveToSavedPoiView(view, options = {}) {
+    const sdk = mpSdk;
+    if (!sdk || !view || view.modelId !== modelId || !sdk.Sweep?.moveTo) return false;
+    const current = typeof options.current === "function" ? options.current : () => true;
+    if (!current()) return false;
+    let sweeps = [];
+    try { sweeps = await rtReadSweeps(sdk); } catch (_) { return false; }
+    const wanted = String(view.sweepId || "");
+    const sw = sweeps.find(row => String(row.sid) === wanted || String(row.matterport_id || "") === wanted
+      || (Array.isArray(row.aliases) && row.aliases.some(alias => String(alias) === wanted)));
+    if (!sw || !current()) return false;
+    const tr = sdk.Sweep.Transition;
+    const opts = {
+      transition: options.instant ? ((tr && tr.INSTANT) || "transition.instant") : ((tr && tr.FLY) || "transition.fly"),
+      transitionTime: options.instant ? 0 : 1200
+    };
+    if (view.rotation && Number.isFinite(view.rotation.pitch) && Number.isFinite(view.rotation.yaw)) {
+      opts.rotation = { x: view.rotation.pitch, y: view.rotation.yaw };
+    }
+    try { await sdk.Sweep.moveTo(sw.sid, opts); } catch (_) { return false; }
+    if (!current()) return false;
+    if (view.rotation && sdk.Camera?.setRotation) {
+      try { await sdk.Camera.setRotation({ x: view.rotation.pitch, y: view.rotation.yaw }, { speed: options.instant ? 0 : 650 }); }
+      catch (_) { /* the sweep move still landed even if a rotation correction is unavailable */ }
+    }
+    stepI = Math.max(0, Math.min(sweepIds.length - 1, stepI));
+    updateStep();
+    return true;
+  }
+
+  function rememberSavedPoiView(poi, saved, activeModel) {
+    if (!poi || !saved || saved.model_id !== activeModel) return;
+    const view = {
+      poiId: String(poi.id), modelId: saved.model_id, sweepId: String(saved.sweep_id),
+      position: { ...saved.camera_position }, rotation: { ...saved.camera_rotation }
+    };
+    savedPoiViews.set(view.poiId, view);
+  }
+
+  /** Load an authored POI viewpoint without moving the camera. This lets a route
+   * preload both endpoints, even when the destination was selected from search and
+   * never focused before Directions was opened. */
+  async function ensureSavedPoiView(poi) {
+    if (!poi || poi.id == null || !navmeTourUrl || !mpSdk) return false;
+    const key = String(poi.id);
+    if (savedPoiViews.get(key)?.modelId === modelId) return true;
+    savedPoiViews.delete(key);
+    const cfg = (window.WF && WF.cfg) || {};
+    const slug = (window.WF && WF.building && WF.building.slug) || cfg.slug || "";
+    if (!slug || typeof fetch !== "function") return false;
+    const apiBase = (cfg.apiBase || (window.WF_CONFIG && WF_CONFIG.apiBase) || "/api/v1/public/").replace(/\/?$/, "/");
+    try {
+      const response = await fetch(apiBase + "buildings/" + encodeURIComponent(slug)
+        + "/camera-viewpoints/" + encodeURIComponent(key), { cache: "no-store", headers: { Accept: "application/json" } });
+      if (!response.ok) return false;
+      const data = await response.json();
+      if (data && data.building_slug === slug && String(data.location_id) === key
+          && data.model_id === modelId && data.status === "saved") {
+        const saved = capturedViewpoint(data.viewpoint);
+        if (saved) { rememberSavedPoiView(poi, saved, modelId); return true; }
+      }
+    } catch (_) { /* nearest route sweep remains the safe fallback */ }
+    return false;
+  }
+
+  function setRouteContext(context = {}) {
+    routeStartPoiId = context.startPoiId == null || context.startPoiId === "me" ? null : String(context.startPoiId);
+    routeDestinationPoiId = context.destinationPoiId == null ? null : String(context.destinationPoiId);
+  }
+
+  async function restoreSavedPoiView(poiId, options = {}) {
+    const view = poiId == null ? null : savedPoiViews.get(String(poiId));
+    if (!view) return false;
+    const restored = await moveToSavedPoiView(view, options);
+    if (restored && options.start) {
+      stepI = 0;
+      lastConfirmedSweep = null;
+      updateStep();
+    }
+    return restored;
+  }
+
   function capturedViewpoint(value) {
     if (!value || typeof value !== "object"
         || typeof value.model_id !== "string" || !/^[A-Za-z0-9_-]{1,40}$/.test(value.model_id)
@@ -4199,7 +4314,9 @@ function wfDbg(level, source, message, meta) {
       if (!current()) return false;
       const view = saved && saved.model_id === activeModel
         ? {preferredPosition:saved.camera_position,rotation:saved.camera_rotation} : {};
-      return focusAt(point, face, gen, view);
+      const focused = await focusAt(point, face, gen, view);
+      if (focused && saved) rememberSavedPoiView(poi, saved, activeModel);
+      return focused;
     }
     const unavailable = () => { if (current()) toast("This saved view is no longer available. Please choose another location."); return false; };
     const cfg = (window.WF && WF.cfg) || {};
@@ -4264,6 +4381,7 @@ function wfDbg(level, source, message, meta) {
     } catch (_) { return unavailable(); }
     if (!current()) return false;
     poi.camera_viewpoint = saved;
+    rememberSavedPoiView(poi, saved, activeModel);
     return true;
   }
 
@@ -4391,6 +4509,7 @@ function wfDbg(level, source, message, meta) {
       try { await alignSweepIds(mpSdk); } catch (_) { /* ignore */ }
     }
     stepI = 0;
+    lastConfirmedSweep = null;
     updateStep();
     return sweepIds.length;
   }
@@ -4505,6 +4624,7 @@ function wfDbg(level, source, message, meta) {
     enterMatterportRoute, returnToNavme,
     open, close, showBackground, recoverBackground, focusAt, focusPoi, restoreScanPoint, setFloor, zoomBy, resetView, toggleHomeView, currentScanPoint, setRouteMarkers, clearRouteMarkers,
     prepareWalk, nearestIndexForPoint, walkToIndex, cancelWalkTo, moveTo,
+    setRouteContext, ensureSavedPoiView, restoreSavedPoiView,
     currentSweepIndex, totalSweepStops, sweepPointAt, pickOnMap, getLiveConnection, showDollhouse,
     thumbnailSweepNodes, pauseForPlanNavigation, getStepImageContext, captureStepImage
   };

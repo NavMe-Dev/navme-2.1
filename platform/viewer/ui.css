@@ -140,6 +140,9 @@ h1.pname{font-size:1.55em;font-weight:400;margin:4px 0 2px;line-height:1.2}
 .route-share{display:grid;place-items:center;flex:none;width:32px;height:32px;margin-top:-1px;border:0;border-radius:50%;background:transparent;color:var(--blue-d)!important;cursor:pointer}
 .route-share:hover{background:var(--bg2)!important}
 .route-share .ms{font-size:21px}
+.route-accessibility-cards{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;margin:12px 0}
+.route-accessibility-cards .route-profile{width:100%;min-width:0;min-height:52px;height:auto;border-radius:12px;padding:10px 8px!important;white-space:normal;font-size:13px;line-height:1.25;justify-content:center;gap:6px}
+.route-accessibility-cards .route-profile .ms{flex-shrink:0;font-size:20px}
 .route-actions-primary{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr) 36px;gap:8px;overflow:visible}
 .route-actions-primary .pill{width:100%;min-width:0;justify-content:center}
 .route-actions-primary .route-action-wide{grid-column:1/-1}

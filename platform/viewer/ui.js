@@ -1702,7 +1702,8 @@ function wfDbg(level, source, message, meta) {
     const fromKey = S.from === "me" ? "__loc" : S.from.id;
     const to = S.to === "me" ? null : S.to;
     if (!to) { toast(t("viewer.pickDestination")); return; }
-    wf.route(fromKey, to.id, { stepFree: S.stepFree, noZoom: false });
+    wf.route(fromKey, to.id, { stepFree: S.stepFree, noZoom: false,
+      fromPlace: S.from === "me" ? null : S.from, toPlace: to });
   }
   function onRoute(r, msg) {
     if (typeof window !== "undefined" && window.WFPlanViewer) window.dispatchEvent(new CustomEvent("wf-route-changed", {detail: r}));
@@ -1783,7 +1784,7 @@ function wfDbg(level, source, message, meta) {
     ((wf.nav && wf.nav.nodes) || S.route.nodes || []).forEach(n => { if (n.kind !== "sweep") return; const d = Math.hypot(n.x - pt.x, n.y - pt.y) + (n.floor === pt.floor ? 0 : 3); if (d < bd) { bd = d; best = n; } });
     return best;
   }
-  
+
   /** Mobile / WebXR "Start AR" – opens /ar_webxr with building slug + destination. */
   function wireStartArButton(btn) {
     if (!btn) return;
@@ -1916,6 +1917,10 @@ function wfDbg(level, source, message, meta) {
         </div>
       </div>
       <div class="muted">${esc(nameOf(S.from))} → ${esc(nameOf(S.to))}${r.warn ? " · " + esc(r.warn) : ""}</div>
+        <div class="route-accessibility-cards" role="group" aria-label="Route accessibility">
+          <button class="pill route-profile ${S.stepFree ? '' : 'primary'}" data-step-free="false" aria-pressed="${!S.stepFree}" style="flex:1"><span class="ms">stairs</span>Stairs allowed</button>
+          <button class="pill route-profile ${S.stepFree ? 'primary' : ''}" data-step-free="true" aria-pressed="${S.stepFree}" style="flex:1"><span class="ms">accessible</span>Without stairs</button>
+        </div>
       <div class="actions actions-row1 route-actions-primary">
         ${tm.embed_showcase ? `<button class="pill primary pill-sm" id="dTourMp"><span class="ms">play_circle</span>${esc(t("viewer.tourInterior") || "Preview")}</button>` : ""}
         <button class="pill ${tm.embed_showcase ? "" : "primary"} pill-sm" id="dStart">${isMpMode() ? `<svg class="walkthrough-footsteps" width="24" height="24" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true" focusable="false"><g transform="rotate(-18 6 12)"><ellipse cx="6" cy="9" rx="3" ry="5"/><rect x="3.8" y="15" width="4.4" height="4" rx="2"/></g><g transform="rotate(18 17 8)"><ellipse cx="17" cy="5" rx="3" ry="5"/><rect x="14.8" y="11" width="4.4" height="4" rx="2"/></g></svg>` : `<span class="ms fill">navigation</span>`}${esc(isMpMode() ? (t("viewer.startPreview") || "Walkthrough") : t("viewer.start"))}</button>
@@ -1931,6 +1936,17 @@ function wfDbg(level, source, message, meta) {
       </div>
       <ol class="steps" aria-label="${esc(t("viewer.steps"))}">${steps}</ol>`, "half");
     $("dStart").onclick = () => startNav();
+    $("sheetBody").querySelectorAll('.route-profile').forEach(button => {
+      button.onclick = () => {
+        const selected = button.dataset.stepFree === 'true';
+        if (selected === S.stepFree) return;
+        S.stepFree = selected;
+        S.route = null;
+        syncDirFields();
+        setSheet('<div role="status">Preparing your route…</div>', 'half');
+        computeRoute();
+      };
+    });
     if ($("dPrev3d")) $("dPrev3d").onclick = () => preview3D();
     // Directions' "View in AR" shares the DESTINATION only (not the route/start point) —
     // the AR experience opens straight at where you're headed, same as tapping a POI
@@ -2069,6 +2085,18 @@ function wfDbg(level, source, message, meta) {
     // one real scan point per Next/Prev click (mpNavStep) — same granularity and camera
     // handling Tour interior's own play() loop uses, just touch-driven instead of auto-play.
     if (isMpMode() && window.MpPreview && window.MpPreview.prepareWalk) {
+      if (window.MpPreview.setRouteContext) {
+        window.MpPreview.setRouteContext({
+          startPoiId: S.from && S.from !== "me" ? S.from.id : null,
+          destinationPoiId: S.to && S.to !== "me" ? S.to.id : null
+        });
+      }
+      if (window.MpPreview.ensureSavedPoiView) {
+        try {
+          if (S.from && S.from !== "me") await window.MpPreview.ensureSavedPoiView(S.from);
+          if (S.to && S.to !== "me") await window.MpPreview.ensureSavedPoiView(S.to);
+        } catch (_) { /* nearest scan fallback remains available */ }
+      }
       let total = 0;
       try { total = await window.MpPreview.prepareWalk(mpRoutePayload()); } catch (_) { /* ignore */ }
       if (S.mode !== "nav") return;
@@ -2081,7 +2109,22 @@ function wfDbg(level, source, message, meta) {
         // Force the camera into the route's actual start sweep (mirrors Tour interior's
         // play() loop, which always flies to sweepIds[0] first) — the mp=1 background's
         // live camera is wherever it last was, not necessarily this route's start point.
-        if (window.MpPreview.moveTo) window.MpPreview.moveTo(0);
+        const startPoiId = S.from && S.from !== "me" ? S.from.id : null;
+        let startedAtSaved = false;
+        if (startPoiId != null && window.MpPreview.restoreSavedPoiView) {
+          try { startedAtSaved = await window.MpPreview.restoreSavedPoiView(startPoiId, { start: true }); }
+          catch (_) { startedAtSaved = false; }
+        }
+        // Directions can be opened from a typed/search result without the origin
+        // having been focused first. Load its authored viewpoint once on demand,
+        // then retry the exact restore before falling back to the route's nearest scan.
+        if (!startedAtSaved && startPoiId != null && window.MpPreview.focusPoi && window.MpPreview.restoreSavedPoiView) {
+          try {
+            await window.MpPreview.focusPoi(S.from);
+            startedAtSaved = await window.MpPreview.restoreSavedPoiView(startPoiId, { start: true });
+          } catch (_) { startedAtSaved = false; }
+        }
+        if (!startedAtSaved && window.MpPreview.moveTo) window.MpPreview.moveTo(0);
         return;
       }
     }
@@ -2599,8 +2642,10 @@ function wfDbg(level, source, message, meta) {
               { kind: "to", position: last, label: nameOf(S.to) || "Destination" },
             ]);
           }
-          btn.classList.toggle("on", !!(res && res.active));
-          btn.querySelector(".ms").textContent = (res && res.active) ? "arrow_back" : "my_location";
+          if (!document.body.classList.contains?.("navme-tour-bg")) {
+            btn.classList.toggle("on", !!res.active);
+            btn.querySelector(".ms").textContent = res.active ? "arrow_back" : "my_location";
+          }
           if (res.ok === false) toast(t("viewer.mpViewFailed"));
         }).catch(() => toast(t("viewer.mpViewFailed"))).finally(() => {
           btn.disabled = false;
@@ -3026,7 +3071,7 @@ function wfDbg(level, source, message, meta) {
       const d = Math.hypot(Number(n.x) - Number(item.x), Number(n.y) - Number(item.y));
       if (d < best) { best = d; nearest = n; }
     });
-    return { id: nearest?.id || item.id, name: item.label || item.name || "Saved scan point", code: item.scanId || "", category: "Scan point", floor: item.floor || (nearest && nearest.floor) || "", x: Number(item.x), y: Number(item.y), z: Number(item.z || 0), rotation: item.rotation || null, is_scan_point: true };
+    return { id: item.id, name: item.label || item.name || "Saved scan point", code: item.scanId || "", scanId: item.scanId || null, category: "Scan point", floor: item.floor || (nearest && nearest.floor) || "", x: Number(item.x), y: Number(item.y), z: Number(item.z || 0), sdk: { x: Number(item.x), y: Number(item.z || 0), z: -Number(item.y) }, rotation: item.rotation || null, is_scan_point: true };
   }
   function showRecentSearches(state) {
     S.mode = "recent";
@@ -3196,7 +3241,7 @@ function wfDbg(level, source, message, meta) {
       const slug = (window.WF && WF.building && WF.building.slug)
         || pageQuery().get("b") || (window.WF && WF.cfg && WF.cfg.slug) || "";
       if (!slug) return;
-      fetch(`/api/v1/public/buildings/${encodeURIComponent(slug)}/feedback`, {
+      fetch(`${window.WF_CONFIG?.apiBase || '/api/v1/public/'}buildings/${encodeURIComponent(slug)}/feedback`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({

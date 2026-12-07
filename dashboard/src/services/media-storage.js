@@ -7,14 +7,21 @@ import { buildStorageObjectPath } from '../utils/media-files.js';
 
 const BUCKET = 'project-media';
 
+// Media storage intentionally uses the legacy NavMe 2.0 project, while all
+// database/access/POI data continues to use NavMe 2.1's Supabase project.
+const STORAGE_URL = String(import.meta.env.VITE_STORAGE_SUPABASE_URL ?? '').trim();
+const STORAGE_KEY = String(import.meta.env.VITE_STORAGE_SUPABASE_ANON_KEY ?? '').trim();
+function storageUrl() { return STORAGE_URL || getSupabaseUrl(); }
+function storageKey() { return STORAGE_KEY || getSupabaseAnonKey(); }
+
 function ensureConfig() {
-  if (!isSupabaseConfigured()) {
+  if (!storageUrl() || !storageKey() || (!isSupabaseConfigured() && !STORAGE_URL)) {
     throw new Error('Database connection is not configured.');
   }
 }
 
 function storageHeaders(contentType) {
-  const key = getSupabaseAnonKey();
+  const key = storageKey();
   return {
     apikey: key,
     Authorization: `Bearer ${key}`,
@@ -26,7 +33,7 @@ function storageHeaders(contentType) {
  * @param {string} objectPath
  */
 export function getPublicMediaUrl(objectPath) {
-  const base = getSupabaseUrl().replace(/\/$/, '');
+  const base = storageUrl().replace(/\/$/, '');
   const encoded = objectPath.split('/').map((s) => encodeURIComponent(s)).join('/');
   return `${base}/storage/v1/object/public/${BUCKET}/${encoded}`;
 }
@@ -40,7 +47,7 @@ export function getPublicMediaUrl(objectPath) {
 export async function uploadProjectMedia(file, poiType, mediaType, opts = {}) {
   ensureConfig();
   const objectPath = buildStorageObjectPath(poiType, mediaType, file.name);
-  const url = `${getSupabaseUrl().replace(/\/$/, '')}/storage/v1/object/${BUCKET}/${objectPath}`;
+  const url = `${storageUrl().replace(/\/$/, '')}/storage/v1/object/${BUCKET}/${objectPath}`;
   const onProgress = typeof opts.onProgress === 'function' ? opts.onProgress : null;
 
   // XHR gives upload progress for large .ply batches (fetch body progress is limited).
@@ -63,6 +70,10 @@ export async function uploadProjectMedia(file, poiType, mediaType, opts = {}) {
         return;
       }
       let detail = xhr.responseText || xhr.statusText;
+      if (xhr.status === 400 && /bucket not found/i.test(detail)) {
+        reject(new Error('Supabase Storage bucket "project-media" is missing. Create that bucket in the configured Supabase project, then retry.'));
+        return;
+      }
       try {
         const parsed = JSON.parse(xhr.responseText);
         detail = parsed?.message || parsed?.error || detail;
@@ -93,20 +104,46 @@ export async function uploadProjectMedia(file, poiType, mediaType, opts = {}) {
 }
 
 /**
+ * Gzip a Recast navmesh before storage when the browser supports the native
+ * CompressionStream API. The returned File keeps the original .navmesh name;
+ * callers persist `metadata.compression = "gzip"` so loaders can transparently
+ * decompress it. Older browsers simply receive the original file.
+ */
+export async function compressNavmeshFile(file) {
+  if (!file || typeof CompressionStream !== 'function') {
+    return { file, compressed: false };
+  }
+  try {
+    const source = await file.arrayBuffer();
+    const stream = new Blob([source]).stream().pipeThrough(new CompressionStream('gzip'));
+    const compressed = await new Response(stream).blob();
+    if (!compressed.size || compressed.size >= file.size) return { file, compressed: false };
+    return {
+      file: new File([compressed], file.name, { type: 'application/gzip', lastModified: file.lastModified }),
+      compressed: true,
+      originalBytes: file.size,
+      compressedBytes: compressed.size,
+    };
+  } catch (_) {
+    return { file, compressed: false };
+  }
+}
+
+/**
  * @param {string} objectPath
  */
 export async function deleteProjectMediaFile(objectPath) {
   if (!objectPath) return;
   ensureConfig();
-  const base = getSupabaseUrl().replace(/\/$/, '');
+  const base = storageUrl().replace(/\/$/, '');
   const encoded = objectPath.split('/').map((s) => encodeURIComponent(s)).join('/');
   const url = `${base}/storage/v1/object/${BUCKET}/${encoded}`;
 
   const res = await fetch(url, {
     method: 'DELETE',
     headers: {
-      apikey: getSupabaseAnonKey(),
-      Authorization: `Bearer ${getSupabaseAnonKey()}`,
+      apikey: storageKey(),
+      Authorization: `Bearer ${storageKey()}`,
     },
   });
 

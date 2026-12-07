@@ -17,10 +17,11 @@ import { init, exportNavMesh, importNavMesh } from 'recast-navigation';
 import { generateSoloNavMesh } from '@recast-navigation/generators';
 import { NavMeshHelper } from '@recast-navigation/three';
 import { getScene, getMultisetAnchor, getMatterportAlignRoot } from './scene.js';
-import { getActiveNavMeshMap, resolveMediaDisplayUrl } from './media.js';
+import { getActiveNavMeshMap, resolveMediaDisplayUrl, navmeshProfile } from './media.js';
 
 let initPromise = null;
 let currentNavMesh = null;
+let currentNavMeshProfile = null;
 let currentHelper = null;
 
 /** Stay below typical browser ArrayBuffer limits (~2GB; often less in practice). */
@@ -605,18 +606,22 @@ function tryGenerate(positions, indices, config) {
  */
 export async function ensureNavMeshAvailable(options = {}) {
   await ensureRecastLoaded();
-  if (hasNavMesh() && !options.force) {
+  const profile = options.profile === 'step_free' || options.stepFree ? 'step_free' : 'default';
+  if (hasNavMesh() && currentNavMeshProfile === profile && !options.force) {
     return { success: true, source: 'memory' };
   }
 
-  const uploaded = getActiveNavMeshMap();
+  if (hasNavMesh() && currentNavMeshProfile !== profile) clearNavMeshVisualization();
+  const uploaded = getActiveNavMeshMap(profile);
   if (uploaded) {
     const url = resolveMediaDisplayUrl(uploaded) || uploaded.media_url;
     if (url) {
       const loaded = await loadNavMeshFromUrl(url, {
         visualize: options.visualize === true,
+        compressed: uploaded.metadata?.compression === 'gzip',
       });
       if (loaded.success) {
+        currentNavMeshProfile = profile;
         console.log('[NavMesh] Loaded uploaded .navmesh from storage');
         return { success: true, source: 'upload', navMesh: loaded.navMesh };
       }
@@ -841,6 +846,7 @@ export function clearNavMeshVisualization() {
     }
     currentNavMesh = null;
   }
+  currentNavMeshProfile = null;
 }
 
 /** @returns {Uint8Array|null} Serialized nav mesh, or null if none. */
@@ -914,7 +920,12 @@ export async function loadNavMeshFromUrl(url, options = {}) {
     if (!res.ok) {
       return { success: false, error: `Failed to download navmesh (${res.status})` };
     }
-    const buf = await res.arrayBuffer();
+    let buf = await res.arrayBuffer();
+    if (options.compressed) {
+      if (typeof DecompressionStream !== 'function') return { success: false, error: 'This browser cannot decompress the uploaded navmesh' };
+      const bytes = await new Response(new Blob([buf]).stream().pipeThrough(new DecompressionStream('gzip'))).arrayBuffer();
+      buf = bytes;
+    }
     return loadNavMeshFromBytes(buf, options);
   } catch (err) {
     return {
