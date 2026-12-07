@@ -1317,7 +1317,7 @@ function wfDbg(level, source, message, meta) {
 
   // Build stops in distance order along the actual walking path. A nearby scan
   // in another corridor is ineligible when reaching it would require a detour.
-  function navmeRouteStops(points, sweeps, canReach, instructions=[], strictStepFree=false) {
+  function navmeRouteStops(points, sweeps, canReach, instructions=[], strictStepFree=false, elevatorLinks=[]) {
     const maxLeg = 18, corridorWidth = 2;
     const path = [points[0]], distances = [0], bends = [];
     for (const p of points.slice(1)) {
@@ -1383,15 +1383,33 @@ function wfDbg(level, source, message, meta) {
       if(index<0)index=path.findIndex(p=>Math.hypot(p.x-point.x,p.y-point.y,p.z-point.z)<.02);
       if(index>=0)instructionAt.set(distances[index],step);
     }
+    // Both ends of every elevator connection are mandatory photographed stops.
+    // Match in route order so the same logic works for upward and downward rides.
+    const elevatorLandings=new Map();
+    const nearLanding=(p,q)=>Math.hypot(p.x-q.x,p.y+q.z,p.z-q.y)<.65;
+    for(let j=1;j<path.length;j++){
+      if(!elevatorLinks.some(l=>(nearLanding(path[j-1],l.from)&&nearLanding(path[j],l.to))
+        ||(nearLanding(path[j-1],l.to)&&nearLanding(path[j],l.from))))continue;
+      elevatorLandings.set(distances[j-1],path[j-1]);
+      elevatorLandings.set(distances[j],path[j]);
+    }
+    function landingScan(at,foot){
+      const eligible=sweeps.map(sw=>({sw,foot,at,
+        offset:Math.hypot(sw.position.x-foot.x,-sw.position.z-foot.y)}))
+        .filter(c=>c.offset<=6 && Math.abs(c.sw.position.y-foot.z)<=.65)
+        .sort((a,b)=>a.offset-b.offset);
+      return eligible.find(canReach)||null;
+    }
     const length=distances.at(-1),stops=[];
     const guided=[...instructionAt.keys()];
-    const targets=[...new Set([0,...bends.filter(d=>guided.every(g=>Math.abs(g-d)>.8)),...guided,length])].sort((a,b)=>a-b);
+    const targets=[...new Set([0,...bends.filter(d=>guided.every(g=>Math.abs(g-d)>.8)),...guided,...elevatorLandings.keys(),length])].sort((a,b)=>a-b);
     for(let i=0;i<targets.length;i++) {
       const t=targets[i], endpoint=i===0 || i===targets.length-1;
       const lo=i?Math.max((targets[i-1]+t)/2,t-4):0;
       const hi=i+1<targets.length?Math.min((targets[i+1]+t)/2,t+4):length;
-      const step=instructionAt.get(t);
-      const c=pick(t,lo,hi,[],endpoint,step?.sweep ?? step?.image_context?.sweep_candidate);
+      const landing=elevatorLandings.get(t);
+      const step=instructionAt.get(t)||(landing?{type:'elevator'}:null);
+      const c=landing?landingScan(t,landing):pick(t,lo,hi,[],endpoint,step?.sweep ?? step?.image_context?.sweep_candidate);
       if(step && c && c.sw.sid===stops.at(-1)?.sw?.sid){stops.at(-1).instruction=true;continue;}
       if(c && c.sw.sid!==stops.at(-1)?.sw?.sid)stops.push({...c,instruction:!!step});
       else if(!endpoint && (!c || Math.abs(stops.at(-1).at-t)>1))stops.push({...onPath(t),instruction:!!step});
@@ -1440,6 +1458,7 @@ function wfDbg(level, source, message, meta) {
   // 2. Snap each to the nearest Matterport scan point
   // 3. Set sweepIds/sweepNodes for fast INSTANT-transition auto-play
   async function fillSweepIdsFromNavPath(sdk, route) {
+    await Promise.all([ensureSavedPoiView(route._fromPoi), ensureSavedPoiView(route._toPoi)]);
     const pts = (route.navPath || route.smoothed || route.nodes || [])
       .filter(p => isFinite(p.x) && isFinite(p.y));
     if (pts.length < 2) return;
@@ -1454,14 +1473,17 @@ function wfDbg(level, source, message, meta) {
       const stepFree = route.routing_profile === 'step_free' || route._stepFree === true;
       const plan=navmeRouteStops(pts,rtSweeps,c=>{
         const foot=rtToMp(c.foot), scan={...c.sw.position,
-          y:stepFree ? c.sw.position.y-1.6 : foot.y};
-        // Scan positions are at tripod height. Projecting every scan onto the
-        // route's height incorrectly accepted photographs on adjacent stairs.
+          y:stepFree ? c.sw.position.y : foot.y};
+        // Uploaded campus meshes and SDK scans share the authored elevation.
+        // A fixed eye-height subtraction rejected every accessible route stop.
+        // Preserve actual scan elevation so adjacent stair scans still have to
+        // pass the selected mesh's height and reachability checks.
         if(stepFree && Math.abs(scan.y-foot.y)>.65)return false;
         const link=window.WFNavmeshRoute.route(foot,scan);
         return link.ok && !link.partial && link.start_gap_m<=.5 && link.end_gap_m<=.5 &&
           link.length_m<=c.offset+.75;
-      },tourNavSteps.length?tourNavSteps:(route.instructions || route.steps || []),stepFree);
+      },tourNavSteps.length?tourNavSteps:(route.instructions || route.steps || []),stepFree,
+        stepFree?(window.WFNavmeshRoute?.getElevatorLinks?.()||[]):[]);
       nodes=plan.nodes; tourGroundPath=plan.ground;
     } else {
       const keyPts = rtSampleKeyPoints(pts, 22, 5, 40);
@@ -1480,6 +1502,21 @@ function wfDbg(level, source, message, meta) {
       tourGroundPath = route.source === "navmesh" ? pts : [];
     }
     if (!nodes.length) return;
+    // Use the authored viewing scan, including its stand-back position, at both
+    // ends. Native NavMe IDs may differ from saved Matterport sweep IDs.
+    for (const [poiId, index] of [[routeStartPoiId, 0], [routeDestinationPoiId, nodes.length-1]]) {
+      const view = savedPoiViews.get(String(poiId));
+      if (!view || view.modelId !== modelId) continue;
+      const sw = rtSweeps.find(s => String(s.sid) === view.sweepId ||
+        String(s.matterport_id) === view.sweepId || (s.aliases || []).some(a => String(a) === view.sweepId))
+        || (view.position && rtNearestSweep(rtSweeps, view.position));
+      if (!sw) continue;
+      view.sweepId = String(sw.sid);
+      const old = nodes[index];
+      nodes[index] = {...old,id:sw.sid,x:sw.position.x,y:-sw.position.z,z:sw.position.y};
+      const ground = tourGroundPath[old.routeIndex];
+      if (ground) ground.scanId = sw.sid;
+    }
     const ids = nodes.map(n => n.id);
     sweepIds = ids;
     sweepNodes = nodes;
@@ -2761,6 +2798,14 @@ function wfDbg(level, source, message, meta) {
     if (!tourGroundPath.length || a == null || b == null) return {...options, path};
     const visits=tourGroundPath.slice(Math.min(a,b),Math.max(a,b)+1);
     if(a>b)visits.reverse();
+    const elevatorLinks = window.WFNavmeshRoute?.getElevatorLinks?.() || [];
+    const near = (p,q) => Math.hypot(p.x-q.x,p.y+q.z,p.z-q.y)<.65;
+    const elevatorSegments = visits.map((p,j) => j>0 && elevatorLinks.some(l =>
+      (near(visits[j-1],l.from)&&near(p,l.to)) || (near(visits[j-1],l.to)&&near(p,l.from))));
+    if (elevatorSegments.some(Boolean)) {
+      const index=elevatorSegments.findIndex(Boolean);
+      options = {...options, elevatorRide:true, elevatorEntry:rtToMp(visits[index-1])};
+    }
     const scanStops=[];
     for(const visit of visits){
       const id=visit.scanId ?? visit.photoId;
@@ -2779,6 +2824,16 @@ function wfDbg(level, source, message, meta) {
     const id = sweepIds[i];
     const tr = mpSdk.Sweep.Transition;
     if (navmeTourUrl && !tourGroundPath.length && !(await faceNavmeNextStop(Math.min(stepI+1,i), run))) return false;
+    const elevator = navmeLegOptions(i, {});
+    if(elevator.elevatorRide && elevator.elevatorEntry){
+      const pose=await mpSdk.Camera.getPose().catch(()=>null);
+      const target=elevator.elevatorEntry;
+      if(pose?.position && Math.hypot(pose.position.x-target.x,pose.position.z-target.z)>.15){
+        const yaw=yawSdk(pose.position,target);
+        if(yaw!=null)await mpSdk.Camera.setRotation({x:0,y:yaw},{speed:450});
+      }
+      if(run!=null && !playbackCurrent(run))return false;
+    }
     // navPathTour: same distance-scaled cinematic FLY as the standard branch — this used
     // to be a hardcoded fast 600ms regardless of hop length, which read as "teleporting".
     if (navPathTour) {
@@ -2804,6 +2859,7 @@ function wfDbg(level, source, message, meta) {
         } else try { await faceAlongRoute(i); } catch (_) {}
       }
       if (run != null && !playbackCurrent(run)) return false;
+      if(elevator.elevatorRide && i<sweepIds.length-1)await faceNavmeNextStop(i+1,run);
       if (navmeTourUrl) await faceNavmeDestination(i, () => run == null || playbackCurrent(run));
       lastConfirmedSweep=id;
       stepI = i;
@@ -2938,8 +2994,12 @@ function wfDbg(level, source, message, meta) {
       if (heading != null && Number.isFinite(heading)) options.rotation = {x:0,y:heading};
       if (!(await timedCameraMove(sweepIds[0], options, run))) return;
       lastConfirmedSweep = sweepIds[0];
+      const startView = savedPoiViews.get(String(routeStartPoiId));
+      if (startView && navmeTourUrl) {
+        await moveToSavedPoiView(startView, {instant:true,current:()=>playbackCurrent(run)});
+      }
       if (tailMs && !(await playbackPhase(tailMs, () => playbackDelay(tailMs, run), run))) return;
-      if (!(await timedFacing(0, run))) return;
+      if (!startView && !(await timedFacing(0, run))) return;
       if (!playbackCurrent(run)) return;
       stepI = 1;
       updateStep();
@@ -4183,7 +4243,8 @@ function wfDbg(level, source, message, meta) {
     try { sweeps = await rtReadSweeps(sdk); } catch (_) { return false; }
     const wanted = String(view.sweepId || "");
     const sw = sweeps.find(row => String(row.sid) === wanted || String(row.matterport_id || "") === wanted
-      || (Array.isArray(row.aliases) && row.aliases.some(alias => String(alias) === wanted)));
+      || (Array.isArray(row.aliases) && row.aliases.some(alias => String(alias) === wanted)))
+      || (navmeTourUrl && view.position ? rtNearestSweep(sweeps, view.position) : null);
     if (!sw || !current()) return false;
     const tr = sdk.Sweep.Transition;
     const opts = {
@@ -4316,6 +4377,18 @@ function wfDbg(level, source, message, meta) {
         ? {preferredPosition:saved.camera_position,rotation:saved.camera_rotation} : {};
       const focused = await focusAt(point, face, gen, view);
       if (focused && saved) rememberSavedPoiView(poi, saved, activeModel);
+      if (focused && current()) {
+        // Remember the view actually shown by NavMe, including its stand-back
+        // scan and computed facing angle when no authored viewpoint exists.
+        const pose = await sdk.Camera.getPose().catch(() => null);
+        const sweeps = await rtReadSweeps(sdk);
+        const scan = pose?.position ? rtNearestSweep(sweeps, pose.position) : null;
+        if (current() && scan && pose.rotation) savedPoiViews.set(String(poi.id), {
+          poiId:String(poi.id),modelId:activeModel,sweepId:String(scan.sid),
+          position:{...scan.position},
+          rotation:{pitch:pose.rotation.x,yaw:pose.rotation.y}
+        });
+      }
       return focused;
     }
     const unavailable = () => { if (current()) toast("This saved view is no longer available. Please choose another location."); return false; };

@@ -274,6 +274,7 @@ export async function createSurfaceTravel({host,assetUrl,S,mobile,onPose}){
       camera.position.set(point.x,point.y,cameraZ);
       const nextIndex=point.nextIndex||1,next=points[nextIndex],previous=points[nextIndex-1];
       direction.set(next.x-previous.x,next.y-previous.y,next.z-previous.z);
+      if(pose.lockHeading)direction.set(Math.cos(y)*Math.cos(p),-Math.sin(y)*Math.cos(p),Math.sin(p));
       if(direction.lengthSq()<1e-8)direction.set(Math.cos(y),-Math.sin(y),0);
       direction.normalize();
       const yaw=Math.atan2(-direction.y,direction.x),pitch=Math.atan2(direction.z,Math.hypot(direction.x,direction.y));

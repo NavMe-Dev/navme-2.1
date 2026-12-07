@@ -1736,7 +1736,13 @@ function wfDbg(level, source, message, meta) {
    *  the turn-by-turn instruction list (for matching instruction text), and the curated
    *  "look here" destination anchor (expected_x/y/z, falling back to the POI's own xyz). */
   function mpRoutePayload() {
+    window.MpPreview?.setRouteContext({
+      startPoiId: S.from === 'me' ? null : S.from?.id,
+      destinationPoiId: S.to?.id
+    });
     return Object.assign({}, S.route, {
+      _fromPoi: S.from === 'me' ? null : S.from,
+      _toPoi: S.to,
       _destName: S.to && S.to.name ? S.to.name : null,
       _fromName: S.from === "me" ? "Your Location" : (S.from && S.from.name ? S.from.name : null),
       _navSteps: S.navSteps,

@@ -402,18 +402,18 @@ async function goTo1(id,opts={}){
     if(path&&path.length>1){let releaseSurface,turn;try{
       const surface=await ensureSurfaceTravel();
       const cameraPath=flightCameraPath(path,opts.scanStops).map(surface.capturePose);
-      const a=cameraPath[0],b=cameraPath[1],flightYaw=Math.atan2(-(b.y-a.y),b.x-a.x)*180/Math.PI;
+      const a=cameraPath[0],b=cameraPath[1],flightYaw=opts.elevatorRide?worldYaw(yaw0,prev):Math.atan2(-(b.y-a.y),b.x-a.x)*180/Math.PI;
       const scanEye=s=>(Number.isFinite(s.z)?s.z:(Number.isFinite(s.floor)?s.floor:0));
-      const flightPitch=Math.atan2(scanEye(b)-scanEye(a),Math.hypot(b.x-a.x,b.y-a.y))*180/Math.PI;
+      const flightPitch=opts.elevatorRide?p0:Math.atan2(scanEye(b)-scanEye(a),Math.hypot(b.x-a.x,b.y-a.y))*180/Math.PI;
       const endA=cameraPath.at(-2),endB=cameraPath.at(-1);
-      const endYaw=Math.atan2(-(endB.y-endA.y),endB.x-endA.x)*180/Math.PI;
-      const endPitch=Math.atan2(scanEye(endB)-scanEye(endA),Math.hypot(endB.x-endA.x,endB.y-endA.y))*180/Math.PI;
+      const endYaw=opts.elevatorRide?flightYaw:Math.atan2(-(endB.y-endA.y),endB.x-endA.x)*180/Math.PI;
+      const endPitch=opts.elevatorRide?flightPitch:Math.atan2(scanEye(endB)-scanEye(endA),Math.hypot(endB.x-endA.x,endB.y-endA.y))*180/Math.PI;
       // Turn in the panorama while stationary, then translate through the panorama-projected surfaces.
       turn=API.Camera.rotateTo(panoYaw(flightYaw,prev),flightPitch,{speed:450});
       turn.catch(()=>{}); // Surface preparation and the stationary turn run concurrently.
       st.mode='textured-flight';st.travelWorldYaw=flightYaw;
       const localYaw=panoYaw(endYaw,id);let destinationReady;
-      releaseSurface=await surface.flyRoute(path,{yaw:flightYaw,pitch:flightPitch,hfov:h0,cameraPath,turn},T,st,()=>{
+      releaseSurface=await surface.flyRoute(path,{yaw:flightYaw,pitch:flightPitch,hfov:h0,cameraPath,turn,lockHeading:!!opts.elevatorRide},T,st,()=>{
         // Prepare the destination behind the opaque mesh while the flight is moving.
         destinationReady=new Promise(res=>{moving={id,res};setTimeout(()=>{if(moving&&moving.id===id){moving=null;res(id);}},15000);viewer.loadScene('s'+id,endPitch,localYaw,h0);})
           .then(()=>waitDrawn(0,10000)).then(()=>raf2());
