@@ -182,7 +182,7 @@ function spaWayfindingDevFallbackPlugin() {
       });
       // Local panorama replacements activate only after the importer validates them.
       const replacementFile=path.resolve(__dirname,'../platform/var/data/panorama-replacement.json');
-      const replacement=()=>{try{const data=JSON.parse(fs.readFileSync(replacementFile,'utf8'));return data.complete===true?data:null;}catch{return null;}};
+      const replacement=()=>{try{const data=JSON.parse(fs.readFileSync(replacementFile,'utf8'));return data.complete === true && data.modelId === '4Lo8wcNHtxM' && data.geometryModelId === 'kQBN52JqFE9' && data.scans === 3668 && data.faces === 22008 ? data : null;}catch{return null;}};
       server.middlewares.use((req,res,next)=>{
         const pathname=(req.url||'').split('?')[0];
         if(!pathname.startsWith('/__navme-panoramas/'))return next();
