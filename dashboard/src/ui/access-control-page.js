@@ -1216,6 +1216,12 @@ export function initAccessControlPage(container) {
     return clean.charAt(0).toUpperCase();
   }
 
+  function openUploadedMesh(row) {
+    if (!row || !activeLogin) return;
+    sessionStorage.setItem('navme-edit-mesh', JSON.stringify({ id: row.id, project: activeLogin.poi_type }));
+    launchProjectEditor(activeLogin, true);
+  }
+
   function launchProjectEditor(login, navmeshEditor = false) {
     const email = String(login.email ?? '').trim();
     const password = String(login.password ?? '');
@@ -1234,6 +1240,7 @@ export function initAccessControlPage(container) {
       password,
       poiType,
       mapCode,
+      forceGeometricMesh: Boolean(navmeshEditor),
       organizationId: getDefaultOrganizationId(),
     });
     window.location.href = navmeshEditor ? '/?editor=navmesh' : '/';
@@ -2260,6 +2267,7 @@ export function initAccessControlPage(container) {
             <span class="access-switch-desc">${escapeHtml(fileName)}${escapeHtml(profileLabel)}${visible ? ` · ${t('accessControl.assets.navmesh.usedInEditor')}` : ` · ${t('accessControl.common.inactiveLower')}`}</span>
           </div>
           <div class="access-splat-row-actions">
+            <button type="button" class="access-action-btn" data-action="edit-navmesh">Update mesh</button>
             <button type="button" class="access-action-btn access-splat-eye-btn btn-ripple-host${visible ? ' is-visible' : ''}" data-action="toggle-navmesh-eye" title="${visible ? t('accessControl.assets.navmesh.deactivateTitle') : t('accessControl.assets.navmesh.useTitle')}" aria-pressed="${visible ? 'true' : 'false'}" aria-label="${visible ? t('accessControl.assets.navmesh.deactivateAria') : t('accessControl.assets.navmesh.activateAria')}">
               ${visible ? iconEye() : iconEyeOff()}
             </button>
@@ -2269,6 +2277,9 @@ export function initAccessControlPage(container) {
       })
       .join('');
 
+    navmeshList.querySelectorAll('[data-action="edit-navmesh"]').forEach(button => {
+      button.onclick = () => openUploadedMesh(activeNavmeshes.find(row => String(row.id) === button.closest('[data-id]').dataset.id));
+    });
     navmeshList.querySelectorAll('[data-action="toggle-navmesh-eye"]').forEach((btn) => {
       btn.addEventListener('click', async () => {
         const id = btn.closest('.access-splat-row')?.dataset.id;
@@ -3089,15 +3100,9 @@ export function initAccessControlPage(container) {
 
   page.querySelector('#access-navmesh-editor-btn')?.addEventListener('click', () => {
     if (!activeLogin) return;
-    const row = activeMatterports.find(item => item.is_active !== false);
-    const source = row?.media_url || row?.url || '';
-    let model = '';
-    try { model = new URL(source).searchParams.get('m') || ''; } catch (_) {}
-    if (!model) { showToast('Add an active Matterport model to this project first.', 'error'); return; }
-    const url = new URL('/navmesh-editor/', location.origin);
-    url.searchParams.set('project', activeLogin.poi_type);
-    url.searchParams.set('model', model);
-    location.href = url.href;
+    const row = activeNavmeshes.find(r => r.is_active !== false) || activeNavmeshes[0];
+    if (!row) return showToast('Upload a navigation mesh first.', 'info');
+    openUploadedMesh(row);
   });
   navmeshUploadBtn?.addEventListener('click', () => {
     if (!activeLogin) {

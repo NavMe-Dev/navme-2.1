@@ -325,6 +325,15 @@ export function createDashboard(container) {
     sidebarNavEl.appendChild(btn);
   });
 
+  const scansButton = document.createElement('button');
+  scansButton.type = 'button';
+  scansButton.id = 'btn-scanpoints';
+  scansButton.className = 'sidebar-btn btn-ripple-host';
+  scansButton.setAttribute('aria-label', 'Scanpoints');
+  scansButton.innerHTML = iconNavMeshShow() + '<span class="sidebar-label">Scanpoints</span>';
+  scansButton.hidden = !hasSuperadminSession() && !isProjectAdminSession();
+  sidebarNavEl.appendChild(scansButton);
+
   if (drawerTitleEl) {
     const active = SIDEBAR_ITEMS.find((item) => item.id === activePanel);
     drawerTitleEl.textContent = active?.label() ?? t('dashboard.drawer.editorTitle');

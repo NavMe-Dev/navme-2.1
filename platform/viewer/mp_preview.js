@@ -1524,6 +1524,78 @@ function wfDbg(level, source, message, meta) {
     return {nodes,ground};
   }
 
+  async function editPreviewScans(nodes, scans, route) {
+    if (!navmeTourUrl) return;
+    const slug = window.WF?.building?.slug || new URLSearchParams(location.search).get('b');
+    const key = 'navme-route-scans:' + JSON.stringify([slug,modelId,route.routing_profile,route._stepFree,nodes.map(n=>n.id)]);
+    let saved = window.WFNav?.routeScanCopies?.[key] || {};
+    const editor = new URLSearchParams(location.search).has('editScans') && sessionStorage.getItem('navme-scan-editor') === slug;
+    if (!editor && !Object.keys(saved).length) return;
+    const byId = new Map(scans.map(s=>[String(s.sid),s]));
+    const original = nodes.map(n=>String(n.id));
+    const choices = nodes.map((n,i)=>{
+      if (!editor && !saved[i]) return [];
+      const scan=byId.get(original[i]);
+      if (!scan) return [];
+      return scans.filter(s=>s.sid!==scan.sid && Math.abs(s.position.y-scan.position.y)<0.65 &&
+        (!s.native_floor_id || !scan.native_floor_id || s.native_floor_id===scan.native_floor_id))
+        .map(s=>({s,d:Math.hypot(s.position.x-scan.position.x,s.position.z-scan.position.z)}))
+        .filter(c=>c.d<=5 && !original.includes(String(c.s.sid))).sort((a,b)=>a.d-b.d).slice(0,12)
+        .filter(c=>{
+          if(!window.WFNavmeshRoute?.route)return false;
+          const link=window.WFNavmeshRoute.route(scan.position,c.s.position);
+          return link.ok && !link.partial && link.end_gap_m<=.65 && link.start_gap_m<=.65 && link.length_m<=c.d+1;
+        });
+    });
+    if(editor){
+      const dialog=document.createElement('dialog');
+      dialog.style.cssText='max-width:min(90vw,440px);max-height:75dvh;padding:18px;border:0;border-radius:14px';
+      dialog.innerHTML='<h3>Preview scanpoints</h3><p>Edit a copy of the stops in travel order.</p><ol></ol><button>Save and preview</button> <button>Use saved stops</button>';
+      const list=dialog.querySelector('ol'), draft={...saved};
+      nodes.forEach((node,i)=>{
+        const row=document.createElement('li'), select=document.createElement('select');
+        select.style.cssText='font-size:16px;max-width:100%;margin:4px 0';
+        select.setAttribute('aria-label','Preview stop '+(i+1));
+        select.add(new Option(original[i]+' · original',original[i]));
+        for(const {s,d} of choices[i])select.add(new Option(s.sid+' · '+d.toFixed(1)+' m',s.sid));
+        if(choices[i].some(c=>c.s.sid===saved[i]))select.value=saved[i];
+        select.onchange=()=>{if(select.value===original[i])delete draft[i];else draft[i]=select.value;};
+        row.append(select);list.append(row);
+      });
+      document.body.append(dialog);
+      await new Promise(resolve=>{
+        dialog.onclose=resolve;
+        const [apply,cancel]=dialog.querySelectorAll('button');
+        apply.onclick=async()=>{
+          apply.disabled=cancel.disabled=true;
+          try{
+            if(!window.opener || window.opener.closed)throw Error('Reopen Scanpoints from Spatial Studio to save.');
+            const requestId=crypto.randomUUID();
+            await new Promise((resolve,reject)=>{
+              const finish=error=>{clearTimeout(timer);window.removeEventListener('message',receive);error?reject(Error(error)):resolve();};
+              const receive=e=>{if(e.source===window.opener && e.origin===location.origin && e.data?.type==='route-scans-saved' && e.data.requestId===requestId)finish(e.data.error);};
+              const timer=setTimeout(()=>finish('Studio did not respond. Reopen Scanpoints and retry.'),20000);
+              window.addEventListener('message',receive);
+              window.opener.postMessage({type:'save-route-scans',key,choices:draft,requestId,profile:route.routing_profile==='step_free'||route._stepFree?'step_free':'default'},location.origin);
+            });
+            saved=draft;
+            if(window.WFNav)window.WFNav.routeScanCopies={...window.WFNav.routeScanCopies,[key]:draft};
+            dialog.close();
+          }catch(e){dialog.querySelector('p').textContent=e.message;apply.disabled=cancel.disabled=false;}
+        };
+        cancel.onclick=()=>dialog.close();dialog.showModal();
+      });
+      dialog.remove();
+    }
+    nodes.forEach((node,i)=>{
+      const scan=choices[i].find(c=>c.s.sid===saved[i])?.s;
+      if(!scan)return;
+      Object.assign(node,{id:scan.sid,x:scan.position.x,y:-scan.position.z,z:scan.position.y});
+      const ground=tourGroundPath[node.routeIndex];
+      if(ground)ground.scanId=scan.sid;
+    });
+  }
+
   // When route.sweep_ids is empty but route.navPath exists:
   // 1. Sample key turning points from navPath (FROM + direction-change guides + TO)
   // 2. Snap each to the nearest Matterport scan point
@@ -1588,6 +1660,7 @@ function wfDbg(level, source, message, meta) {
       const ground = tourGroundPath[old.routeIndex];
       if (ground) ground.scanId = sw.sid;
     }
+    await editPreviewScans(nodes,rtSweeps,route);
     const ids = nodes.map(n => n.id);
     sweepIds = ids;
     sweepNodes = nodes;

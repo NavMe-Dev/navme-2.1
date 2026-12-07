@@ -56,6 +56,7 @@
     }
     elevatorLinks = slug === 'uncc-main-campus' && profile === 'step_free'
       ? window.WFNavmeshRoute.getElevatorLinks() : [];
+    WF.routeScanCopies = nm.route_scan_copies || {};
     ready = true;
     return nm;
   };

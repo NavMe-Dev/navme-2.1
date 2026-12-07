@@ -1068,7 +1068,8 @@ def dashboard_navmesh_url(slug: str, request: Request, db: Session = Depends(get
             }, order='created_at.desc', timeout=8)
             if rows and rows[0].get('media_url'):
                 return {'url': rows[0]['media_url'], 'label': rows[0].get('label'),
-                        'profile': profile, 'poi_type': navme.poi_type(building)}
+                        'profile': profile, 'poi_type': navme.poi_type(building),
+                        'route_scan_copies': (rows[0].get('metadata') or {}).get('route_scan_copies', {})}
         except Exception:
             if profile == 'step_free':
                 raise HTTPException(503, 'Accessibility navmesh could not be loaded')

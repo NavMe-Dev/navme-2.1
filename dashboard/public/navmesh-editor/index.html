@@ -1,32 +1,5 @@
 <!doctype html>
-<html lang="en">
-<head>
-  <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width,initial-scale=1">
-  <title>Matterport Navmesh Editor · NavMe</title>
-  <style>
-    *{box-sizing:border-box}body{margin:0;font:14px system-ui,sans-serif;background:#101419;color:#eef2f6}
-    main{display:grid;grid-template-columns:300px 1fr;height:100dvh}aside{padding:24px;background:#1c232c;border-right:1px solid #39414c;overflow:auto}
-    h1{font-size:21px;margin:22px 0 8px}p{color:#bac5d2;line-height:1.6}a{color:#91baff}button{font:inherit;padding:12px;border:1px solid #536174;border-radius:9px;background:#273342;color:inherit;cursor:pointer}button[aria-pressed=true]{background:#176de5;border-color:#176de5}.views{display:flex;gap:8px;margin:24px 0}.views button{flex:1}.tools{display:grid;gap:10px}button:disabled{opacity:.45;cursor:not-allowed}iframe{width:100%;height:100%;border:0}#model{min-height:0}small{color:#bac5d2}
-    @media(max-width:640px){main{grid-template-columns:1fr;grid-template-rows:auto 1fr}aside{padding:16px;max-height:42dvh;border-right:0}h1{margin:12px 0}.views{margin:12px 0}.tools{grid-template-columns:repeat(3,1fr)}}
-  </style>
-</head>
-<body><main>
-  <aside>
-    <a href="/access">← Spatial Studio Access</a>
-    <h1>Navmesh editor</h1>
-    <p id="project"></p>
-    <div class="views" aria-label="Matterport view">
-      <button type="button" data-mode="inside" aria-pressed="true">Walkthrough</button>
-      <button type="button" data-mode="dollhouse" aria-pressed="false">Dollhouse</button>
-    </div>
-    <div class="tools">
-      <button disabled>Create navmesh</button>
-      <button disabled>No stairs mesh</button>
-      <button disabled>Add elevator</button>
-    </div>
-    <p>Editor preview: view the selected Matterport model here. Mesh generation, stair exclusions and elevator authoring are not connected yet.</p>
-    <small id="status" role="status"></small>
-  </aside>
-  <section id="model" aria-label="Matterport model"></section>
-</main><script src="/navmesh-editor/editor.js"></script></body></html>
+<html lang="en"><head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Update navigation mesh · NavMe</title><meta http-equiv="refresh" content="0; url=/access">
+</head><body><a href="/access">Choose a project and select Update mesh.</a></body></html>

@@ -184,6 +184,7 @@ import { MULTISET_MAP } from './config/spacecheck-access.js';
 import { getDefaultOrganizationId } from './config/organization.js';
 import './styles/minimal-theme.css';
 import './styles/meniscus-sidebar.css';
+import { isProjectAdminSession } from './config/auth-session.js';
 import { hasSuperadminSession, clearSuperadminSession } from './config/superadmin.js';
 import { startMediaRealtime, stopMediaRealtime, markMediaLocalWrite } from './services/media-realtime.js';
 import { getDracoWorkerLimit } from './utils/device-tier.js';
@@ -2804,10 +2805,38 @@ function bootEditor(container) {
 
   ensureMpModesToolbar();
   if (new URLSearchParams(location.search).get('editor') === 'navmesh') {
-    import('./ui/navmesh-editor.js').then(({ mountNavmeshEditor }) => mountNavmeshEditor({
-      prepare: () => prepareMatterportDollhouseOverlays('Preparing navmesh geometry…'),
-    }));
+    import('./ui/navmesh-editor.js').then(module => module.mountNavmeshEditor());
   }
+  let scanEditorWindow = null;
+  const scansButton = dashboard.element.querySelector('#btn-scanpoints');
+  scansButton.onclick = () => {
+    if (!hasSuperadminSession() && !isProjectAdminSession()) return showToast('Open this project from Access to edit scanpoints.', 'info');
+    const urls = getActiveMatterportMaps().map(row => row.media_url);
+    const slug = urls.map(url => /\/maps\/([a-z0-9-]+)/i.exec(url)?.[1]).find(Boolean);
+    if (!slug) return showToast('Select an active NavMe Maps tour in Access first.', 'info');
+    sessionStorage.setItem('navme-scan-editor', slug);
+    scanEditorWindow = window.open('/wayfinding?mp=1&tourProvider=navme&editScans=1&b=' + encodeURIComponent(slug), '_blank');
+  };
+  window.addEventListener('message', async event => {
+    if (!scanEditorWindow || event.source !== scanEditorWindow || event.origin !== location.origin || event.data?.type !== 'save-route-scans') return;
+    const { key, choices, profile, requestId } = event.data;
+    try {
+      if ((!hasSuperadminSession() && !isProjectAdminSession()) || !getPoiType()) throw Error('Open the project from Access again.');
+      if (!['default','step_free'].includes(profile) || typeof key !== 'string' || !key.startsWith('navme-route-scans:') || !choices || typeof choices !== 'object') throw Error('Invalid route copy.');
+      const { fetchAllMedia, updateMediaRow } = await import('./services/supabase.js');
+      const { navmeshProfile, isNavmeshMediaRow } = await import('./ar/media.js');
+      const rows = await fetchAllMedia({poiType:getPoiType()});
+      const row = rows.find(r=>isNavmeshMediaRow(r) && r.is_active !== false && navmeshProfile(r) === profile);
+      if (!row) throw Error('No uploaded mesh for this routing profile.');
+      const metadata = {...row.metadata};
+      metadata.route_scan_copies = {...metadata.route_scan_copies, [key]:choices};
+      const updated = await updateMediaRow(row.id,{metadata});
+      if (!updated?.length) throw Error('The route copy could not be saved. Check project access.');
+      event.source.postMessage({type:'route-scans-saved',requestId},event.origin);
+    } catch(error) {
+      event.source.postMessage({type:'route-scans-saved',requestId,error:error.message},event.origin);
+    }
+  });
 
   navToggleBtn?.addEventListener('click', async () => {
     if (!hasSuperadminSession()) return;
