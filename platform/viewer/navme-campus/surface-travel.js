@@ -19,7 +19,7 @@ export async function createSurfaceTravel({host,assetUrl,S,mobile,onPose,preferP
     })));
   }
   const renderer=new THREE.WebGLRenderer({antialias:!mobile,powerPreference:mobile?'low-power':'high-performance'});
-  renderer.setPixelRatio(Math.min(devicePixelRatio,mobile?1.25:1.6));
+  renderer.setPixelRatio(Math.min(devicePixelRatio,mobile?1:1.6));
   const el=renderer.domElement;el.id='surface-travel';
   el.style.cssText='position:absolute;inset:0;width:100%;height:100%;z-index:4;display:none;pointer-events:none';host.appendChild(el);
   const scene=new THREE.Scene(),world=new THREE.Group();
@@ -86,7 +86,7 @@ export async function createSurfaceTravel({host,assetUrl,S,mobile,onPose,preferP
     const faces=await Promise.all(faceNames.map(async f=>{const r=await fetch(assetUrl('tiles/'+String(id).padStart(3,'0')+'/1/'+f+'0_0.webp'),{signal:AbortSignal.timeout(30000)});if(!r.ok)throw new Error('Panorama face unavailable');return r.blob();}));
     stats.panoramaDownloadBytes=(stats.panoramaDownloadBytes||0)+faces.reduce((n,b)=>n+b.size,0);panoramaBlobs.set(id,faces);return faces;
   }
-  async function panorama(id,stats,faceSize=512){const existing=panoramas.get(id);
+  async function panorama(id,stats,faceSize=mobile?256:512){const existing=panoramas.get(id);
     if(existing && existing.faceSize>=faceSize)return existing;
     if(existing){existing.atlas.dispose();panoramas.delete(id);}
     if(campus&&!preferPanoramaTiles){
@@ -103,7 +103,7 @@ export async function createSurfaceTravel({host,assetUrl,S,mobile,onPose,preferP
     }
     const blobs=await warmPanorama(id,stats);
     const canvas=document.createElement('canvas');canvas.width=3*faceSize;canvas.height=2*faceSize;const ctx=canvas.getContext('2d');
-    for(let i=0;i<6;i++){const bitmap=await createImageBitmap(blobs[i]);ctx.drawImage(bitmap,(i%3)*faceSize,Math.floor(i/3)*faceSize,faceSize,faceSize);bitmap.close();}
+    for(let i=0;i<6;i++){const bitmap=await createImageBitmap(blobs[i], {resizeWidth:faceSize,resizeHeight:faceSize});ctx.drawImage(bitmap,(i%3)*faceSize,Math.floor(i/3)*faceSize,faceSize,faceSize);bitmap.close();}
     return cachePanorama(id,canvas,faceSize);
   }
   function cachePanorama(id,image,faceSize){
@@ -123,7 +123,7 @@ export async function createSurfaceTravel({host,assetUrl,S,mobile,onPose,preferP
   el.addEventListener('webglcontextrestored',()=>{lost=false;compiled=false;});
   const distance=(t,p)=>Math.hypot(Math.max(t.min[0]-p.x,0,p.x-t.max[0]),Math.max(t.min[1]-p.y,0,p.y-t.max[1]),Math.max(t.min[2]-p.z,0,p.z-t.max[2]));
   const gpu=tile=>(tile.n??tile.batches[0].vertices)*12;
-  async function loadGeometry(tile,stats){
+  async function loadGeometry(tile,stats,current){
     const url=campus?modelBase+tile.id+'.bin.gz':assetUrl('surface-v1/'+tile.batches[0].geometry);
     const response=await fetch(url,{signal:AbortSignal.timeout(30000)});
     if(!response.ok)throw new Error('Campus tile unavailable');
@@ -133,6 +133,7 @@ export async function createSurfaceTravel({host,assetUrl,S,mobile,onPose,preferP
     if(bytes[0]===31&&bytes[1]===139){
       buffer=await new Response(new Blob([bytes]).stream().pipeThrough(new DecompressionStream('gzip'))).arrayBuffer();
     }
+    if (!current()) return;
     const positions=new Float32Array(gpu(tile)/4);
     if(campus){
       if(buffer.byteLength!==tile.n*9)throw new Error('Invalid campus tile '+tile.id);
@@ -155,7 +156,7 @@ export async function createSurfaceTravel({host,assetUrl,S,mobile,onPose,preferP
     mesh.userData.gpuBytes=gpu(tile);
     world.add(mesh);cache.set(tile.id,mesh);
   }
-  async function prewarm(points,stats){
+  async function prewarm(points,stats,onReady=()=>{},current=()=>true){
     const ranks=new Map();let samples=0;
     for(let i=0;i<points.length;i++){
       const a=points[i],b=points[Math.min(i+1,points.length-1)];
@@ -176,6 +177,9 @@ export async function createSurfaceTravel({host,assetUrl,S,mobile,onPose,preferP
       bytes+=gpu(tile);return true;
     });
     if(!queue.length)throw new Error('No campus geometry along this leg');
+    if (!current()) return;
+    // Fetch the geometry around the departing camera first on mobile.
+    if (mobile) queue.sort((a,b)=>distance(a,points[0])-distance(b,points[0]));
     const keep=new Set(queue.map(tile=>tile.id));
     // Retain recently used tiles when the existing budget permits it. A turn
     // should not dispose and redownload the corridor we just came through.
@@ -190,7 +194,18 @@ export async function createSurfaceTravel({host,assetUrl,S,mobile,onPose,preferP
     }
     for(const id of keep)if(cache.has(id)){const mesh=cache.get(id);cache.delete(id);cache.set(id,mesh);}
     let next=0;
-    async function worker(){while(next<queue.length){const tile=queue[next++];if(!cache.has(tile.id)){await loadGeometry(tile,stats);await new Promise(resolve=>setTimeout(resolve,0));}}}
+    if (cache.has(queue[0].id)) onReady(true);
+    async function worker(){
+      while(current() && next<queue.length){
+        const tile=queue[next++];
+        if(!cache.has(tile.id)){
+          await loadGeometry(tile,stats,current);
+          if (!current()) return;
+          if (tile===queue[0]) onReady(true);
+          await new Promise(resolve=>setTimeout(resolve,0));
+        }
+      }
+    }
     const results=await Promise.allSettled(Array.from({length:Math.min(mobile?2:4,queue.length)},worker));
     const failure=results.find(result=>result.status==='rejected');if(failure)throw failure.reason;
     stats.loadedTiles=[...keep];stats.cachedTiles=cache.size;stats.routeMeshReady=true;stats.peakGpuBytes=residentBytes;
@@ -216,6 +231,7 @@ export async function createSurfaceTravel({host,assetUrl,S,mobile,onPose,preferP
   }
   const captureYaw=id=>campus?.scans[id]?.[3]??((S[id].panoYaw||0)*Math.PI/180);
   // Shared across flights so a late prefetch cannot dispose a new flight's photo.
+  let meshGeneration=0;
   let wantedPhotos=new Set();
   const pendingPhotos=new Map();
   function requestPhoto(id,stats){
@@ -262,11 +278,16 @@ export async function createSurfaceTravel({host,assetUrl,S,mobile,onPose,preferP
     wantedPhotos=new Set(photos.slice(0,3).map(p=>p.id));
     const firstPair=Promise.all(photos.slice(0,2).map(p=>requestPhoto(p.id,stats)));
     advanceWindow(0);
-    const geometryReady=prewarm(points,stats).then(()=>true,error=>{
-      stats.rangeFallback=String(error.message||error);
-      return false;
-    });
-    const [hasGeometry]=await Promise.all([geometryReady,firstPair]);
+    const generation=++meshGeneration;
+    let firstTileReady;
+    const firstTile=new Promise(resolve=>{firstTileReady=resolve;});
+    const geometryReady=prewarm(points,stats,firstTileReady,()=>generation===meshGeneration)
+      .then(()=>true,error=>{
+        stats.rangeFallback=String(error.message||error);
+        return false;
+      });
+    geometryReady.then(firstTileReady);
+    const [hasGeometry]=await Promise.all([mobile?firstTile:geometryReady,firstPair]);
     world.visible=hasGeometry;
     stats.renderer=hasGeometry?'photographic-campus':'panorama-backdrop';
     holdView.visible=false;stats.instructionPhotos=[];
