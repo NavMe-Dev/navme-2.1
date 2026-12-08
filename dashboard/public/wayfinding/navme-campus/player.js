@@ -139,8 +139,19 @@ function drawOverlay(){
   if(tagsVisible){for(const t of OB['tag.data'].get()){const s=tagScreen[t.id];if(!s||!s.vis)continue;ctx.lineWidth=1.5;ctx.strokeStyle='rgba(255,255,255,.85)';ctx.beginPath();ctx.moveTo(s.a[0],s.a[1]);ctx.lineTo(s.t[0],s.t[1]);ctx.stroke();ctx.fillStyle='#fff';ctx.beginPath();ctx.arc(s.a[0],s.a[1],2.5,0,7);ctx.fill();}}
   // Small rings at the actual neighbouring scan positions.
   scanHits=[];
-  for(const id of NB[cur]||[]){const s=S[id];if(!s||id===cur||Math.abs(s.floor-S[cur].floor)>.7)continue;
-    const P=[s.x,s.y,s.floor+.04],q=project(P,B);if(!q||q[0]<0||q[0]>W||q[1]<0||q[1]>H||!seen(P))continue;
+  const editing=pickingScan();
+  const candidates=editing ? editableScans() : NB[cur]||[];
+  for(const id of candidates){const s=S[id];if(!s||id===cur||(!editing&&Math.abs(s.floor-S[cur].floor)>.7))continue;
+    const P=[s.x,s.y,s.floor+.04],q=project(P,B);if(!q||q[0]<0||q[0]>W||q[1]<0||q[1]>H||(!editing&&!seen(P)))continue;
+    if(editing){
+      ctx.beginPath();ctx.arc(q[0],q[1],8,0,2*Math.PI);
+      ctx.fillStyle='#1769c2';ctx.fill();ctx.strokeStyle='white';ctx.lineWidth=2;ctx.stroke();
+      ctx.textAlign='center';ctx.textBaseline='bottom';ctx.lineWidth=3;ctx.strokeStyle='#17202a';
+      ctx.strokeText(String(id),q[0],q[1]-10);
+      ctx.fillStyle='white';ctx.fillText(String(id),q[0],q[1]-10);
+      scanHits.push({id,x:q[0],y:q[1]});
+      continue;
+    }
     const radius=Math.min(.09,6*q[2]/B.f);
     ring(P,[0,0,1],radius,B,{stroke:'rgba(255,255,255,.9)',fill:'rgba(0,0,0,.12)',w:1.5});
     scanHits.push({id,x:q[0],y:q[1]});
@@ -432,7 +443,7 @@ async function goTo1(id,opts={}){
   if(!done){
   // Keep the old panorama visible until the destination has actually rendered.
   const c=xfCanvas();let snap=fromOther?!!st.preview:false;
-  if(!fromOther){await waitDrawn(0,350);snap=snapshot();}
+  if(!fromOther){if(!opts.scanPick)await waitDrawn(0,350);snap=snapshot();}
   await new Promise(res=>{moving={id,res};setTimeout(()=>{if(moving&&moving.id===id){moving=null;res(id);}},15000);
     viewer.loadScene('s'+id,pitch,yaw,hf);});
   const drawn=await waitDrawn(0,10000);st.drawn=drawn.how;
@@ -525,12 +536,44 @@ function sweepInCone(dir,maxAng){
     if(score<bs){bs=score;best=s.id;}
   }
   return best;}
+function pickingScan(){return window.frameElement?.classList.contains('scanpoint-picker');}
+let candidateSweep=-1,candidateDepth=null,candidateIds=[],candidateExclusions='';
+function editableScans(){
+  const depth=depthLo.get(cur);
+  const exclusions=window.frameElement?.dataset.replacedScans || '[]';
+  if(candidateSweep!==cur || candidateDepth!==depth || exclusions!==candidateExclusions){
+    candidateExclusions=exclusions;
+    const hidden=new Set(JSON.parse(exclusions));
+    const neighbors=new Set(NB[cur]||[]);
+    candidateIds=S.filter(s=>s.id!==cur && !hidden.has(String(s.id)) && !hidden.has('s'+s.id) && !hidden.has(String(s.matterport_id)) && (neighbors.has(s.id) ||
+      (Math.abs(s.floor-S[cur].floor)<=0.7 && visibleFromCur(s)))).map(s=>s.id);
+    candidateSweep=cur;candidateDepth=depth;
+  }
+  return candidateIds;
+}
+function scanAtSurface(point){
+  if(!point || cur<0)return null;
+  let nearest=null,distance=Infinity;
+  for(const id of editableScans()){
+    const s=S[id],d=Math.hypot(s.x-point[0],s.y-point[1],s.floor-point[2]);
+    if(d<distance){nearest=id;distance=d;}
+  }
+  return nearest;
+}
 function handlePanoTap(sx,sy){
   mouse=[sx,sy];updateHover();
   if(measureMode){if(hover)measureClick(hover.position);return;}
   if(tagPlacement){if(hover){const cb=tagPlacement;tagPlacement=null;cb(hover);}return;}
   closeTag();
   const hit=scanHits.map(h=>({...h,d:Math.hypot(h.x-sx,h.y-sy)})).filter(h=>h.d<=18).sort((a,b)=>a.d-b.d)[0];
+  if(pickingScan()){
+    if(transitioning)return;
+    const nearestMarker=scanHits.reduce((best,h)=>
+      !best || Math.hypot(h.x-sx,h.y-sy)<Math.hypot(best.x-sx,best.y-sy)?h:best,null);
+    const selected=hit?.id ?? scanAtSurface(hover?.position) ?? nearestMarker?.id;
+    if(selected!=null && selected!==cur)navOnce(selected,{transition:'instant',scanPick:true});
+    return;
+  }
   let id=hit?hit.id:(hover?sweepForPoint(hover.position):null);
   if(id==null)id=sweepInCone(unproject(sx,sy),40);
   if(id!=null)navOnce(id);}
@@ -600,7 +643,7 @@ function initInput(){
     else if(e.key==='ArrowLeft'||e.key==='a'){viewer.setYaw(viewer.getYaw()-20,300);e.preventDefault();}
     else if(e.key==='ArrowRight'||e.key==='d'){viewer.setYaw(viewer.getYaw()+20,300);e.preventDefault();}
     else if(e.key==='Escape'){measureStart=null;tagPlacement=null;dirty=true;}});
-  el.addEventListener('dblclick',e=>{if(!hover||measureMode)return;viewer.lookAt(pitchOf(sub(hover.position,cam())),panoYaw(yawOf(sub(hover.position,cam()))),Math.max(30,viewer.getHfov()/2),500);});
+  el.addEventListener('dblclick',e=>{if(pickingScan()||!hover||measureMode)return;viewer.lookAt(pitchOf(sub(hover.position,cam())),panoYaw(yawOf(sub(hover.position,cam()))),Math.max(30,viewer.getHfov()/2),500);});
 }
 let tagPlacement=null;
 function updateHover(){if(!mouse||!viewer||!viewer.isLoaded()){hover=null;return;}
@@ -914,7 +957,7 @@ let lastPose='';
 let lastSurfaceBroadcast=0;
 function loop(){requestAnimationFrame(loop);if(!viewer||cur<0)return;
   if(surfacePose){const now=performance.now();if(now-lastSurfaceBroadcast>=(IS_MOBILE?100:50)){lastSurfaceBroadcast=now;OB['camera.pose'].set(surfacePose);emit('camera.move',surfacePose);}return;}
-  const key=viewer.getYaw().toFixed(2)+':'+viewer.getPitch().toFixed(2)+':'+viewer.getHfov().toFixed(1)+':'+cur+':'+mode;
+  const key=viewer.getYaw().toFixed(2)+':'+viewer.getPitch().toFixed(2)+':'+viewer.getHfov().toFixed(1)+':'+cur+':'+mode+':'+Boolean(pickingScan())+':'+(pickingScan()?window.frameElement.dataset.replacedScans:'');
   if(key!==lastPose){lastPose=key;const s=S[cur];const pose={sweep:cur,mode,position:{x:s.x,y:s.y,z:s.z},rotation:{x:+viewer.getPitch().toFixed(2),y:+viewer.getYaw().toFixed(2)},worldRotation:{x:+viewer.getPitch().toFixed(2),y:+worldYaw(viewer.getYaw(),cur).toFixed(2)},hfov:+viewer.getHfov().toFixed(1)};
     OB['camera.pose'].set(pose);emit('camera.move',pose);dirty=true;wedgeUpdate(mini,2.2);if(mode===MODES.FLOORPLAN)wedgeUpdate(fpv,2.5);
     if(mouse&&!dragging&&mode===MODES.INSIDE)updateHover();}

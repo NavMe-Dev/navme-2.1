@@ -964,3 +964,9 @@ body.large .journey-ui input,body.large .journey-ui select,body.large .journey-u
   .sheet:has(.journey-ui){max-width:100%;max-height:calc(100dvh - 72px);overflow:hidden}
   .sheet:has(.journey-ui) .sheetbody{padding-left:max(12px,env(safe-area-inset-left,0px));padding-right:max(12px,env(safe-area-inset-right,0px));padding-bottom:max(12px,env(safe-area-inset-bottom,0px));overflow-x:hidden}
 }
+
+/* While choosing a scan, let the tour itself handle drag, tap and touch. */
+body.scan-editor-open #mpOverlay { z-index:2147483644!important; pointer-events:auto!important }
+body.scan-editor-open #mpOverlay .mp-frame-wrap > :not(#mpFrame) { pointer-events:none!important }
+body.scan-editor-open #mpFrame { pointer-events:auto!important }
+body.scan-editor-open.scan-editor-moving #mpFrame { pointer-events:none!important }

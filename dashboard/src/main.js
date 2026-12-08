@@ -2804,10 +2804,6 @@ function bootEditor(container) {
   });
 
   ensureMpModesToolbar();
-  if (new URLSearchParams(location.search).get('editor') === 'navmesh') {
-    import('./ui/navmesh-editor.js').then(module => module.mountNavmeshEditor());
-  }
-  let scanEditorWindow = null;
   const scansButton = dashboard.element.querySelector('#btn-scanpoints');
   scansButton.onclick = () => {
     if (!hasSuperadminSession() && !isProjectAdminSession()) return showToast('Open this project from Access to edit scanpoints.', 'info');
@@ -2815,29 +2811,21 @@ function bootEditor(container) {
     const slug = urls.map(url => /\/maps\/([a-z0-9-]+)/i.exec(url)?.[1]).find(Boolean);
     if (!slug) return showToast('Select an active NavMe Maps tour in Access first.', 'info');
     sessionStorage.setItem('navme-scan-editor', slug);
-    scanEditorWindow = window.open('/wayfinding?mp=1&tourProvider=navme&editScans=1&b=' + encodeURIComponent(slug), '_blank');
+    sessionStorage.setItem('navme-scan-project', getPoiType());
+    const dialog = document.createElement('dialog');
+    dialog.setAttribute('aria-label', 'Choose scanpoint route');
+    dialog.style.cssText = 'border:0;border-radius:12px;padding:16px;color:#172033';
+    dialog.innerHTML = '<form method="dialog"><strong>Edit scanpoints</strong><p>Choose the route to edit.</p><button value="stairs">Stairs allowed</button> <button value="stepfree">Without stairs · elevator</button> <button value="cancel">Cancel</button></form>';
+    dialog.querySelector('form').onsubmit = event => {
+      const mode = event.submitter?.value;
+      if (mode !== 'stairs' && mode !== 'stepfree') return;
+      const params = new URLSearchParams({mp:'1',tourProvider:'navme',editScans:'1',b:slug,mode});
+      window.open('/wayfinding?' + params, '_blank');
+    };
+    dialog.addEventListener('close', () => dialog.remove(), {once:true});
+    document.body.append(dialog);
+    dialog.showModal();
   };
-  window.addEventListener('message', async event => {
-    if (!scanEditorWindow || event.source !== scanEditorWindow || event.origin !== location.origin || event.data?.type !== 'save-route-scans') return;
-    const { key, choices, profile, requestId } = event.data;
-    try {
-      if ((!hasSuperadminSession() && !isProjectAdminSession()) || !getPoiType()) throw Error('Open the project from Access again.');
-      if (!['default','step_free'].includes(profile) || typeof key !== 'string' || !key.startsWith('navme-route-scans:') || !choices || typeof choices !== 'object') throw Error('Invalid route copy.');
-      const { fetchAllMedia, updateMediaRow } = await import('./services/supabase.js');
-      const { navmeshProfile, isNavmeshMediaRow } = await import('./ar/media.js');
-      const rows = await fetchAllMedia({poiType:getPoiType()});
-      const row = rows.find(r=>isNavmeshMediaRow(r) && r.is_active !== false && navmeshProfile(r) === profile);
-      if (!row) throw Error('No uploaded mesh for this routing profile.');
-      const metadata = {...row.metadata};
-      metadata.route_scan_copies = {...metadata.route_scan_copies, [key]:choices};
-      const updated = await updateMediaRow(row.id,{metadata});
-      if (!updated?.length) throw Error('The route copy could not be saved. Check project access.');
-      event.source.postMessage({type:'route-scans-saved',requestId},event.origin);
-    } catch(error) {
-      event.source.postMessage({type:'route-scans-saved',requestId,error:error.message},event.origin);
-    }
-  });
-
   navToggleBtn?.addEventListener('click', async () => {
     if (!hasSuperadminSession()) return;
     // Active route / Matterport nav focus → cut / hide

@@ -63,6 +63,19 @@
 
   WF.navmeshReady = function (requested) { return ready && (!requested || requested === profile); };
 
+  // Refresh authored camera stops without reimporting the mesh or changing the
+  // active routing profile. Every preview/walkthrough reads the shared record.
+  WF.refreshRouteScanCopies = async function (slug, requested) {
+    const base = (window.WF_CONFIG?.apiBase || "/api/v1/public/").replace(/\/?$/, "/");
+    const response = await fetch(base + "dashboard/buildings/" + encodeURIComponent(slug) +
+      "/navmesh-url?profile=" + encodeURIComponent(requested), {cache:"no-store"});
+    if (!response.ok) throw new Error("Saved scanpoints could not be refreshed");
+    const data = await response.json();
+    const copies = data.route_scan_copies || {};
+    if (requested === profile) WF.routeScanCopies = copies;
+    return copies;
+  };
+
   // Compare alternatives in a disposable router so ETA requests never change
   // the active mesh used by navigation or a running preview.
   var estimateQueue = Promise.resolve();

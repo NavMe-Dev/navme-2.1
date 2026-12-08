@@ -1,0 +1,61 @@
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const vm = require('node:vm');
+const source = fs.readFileSync(require('node:path').join(__dirname,'../viewer/mp_preview.js'),'utf8');
+const keySource = source.slice(source.indexOf('  function savedScanRouteKey('),source.indexOf('  async function editPreviewScans('));
+const editorSource = source.slice(source.indexOf('  async function editPreviewScans('),source.indexOf('  // When route.sweep_ids is empty'));
+const key = vm.runInNewContext('('+keySource+')');
+const route = {routing_profile:'default',_stepFree:false,_fromPoi:{id:'from'},_toPoi:{id:'to'},
+  navPath:[{x:0,y:0,z:0},{x:2,y:0,z:0},{x:4,y:0,z:0}]};
+test('saved stops are independent of auto-generated scan lists but scoped to path, model and profile',()=>{
+  const first=key('campus','model',route);
+  assert.equal(first,key('campus','model',{...route,sweep_ids:['different']}));
+  assert.notEqual(first,key('campus','model',{...route,_stepFree:true}));
+  assert.notEqual(first,key('campus','other',route));
+  assert.notEqual(first,key('campus','model',{...route,navPath:[...route.navPath].reverse()}));
+});
+test('preview and walkthrough refresh saved stops and retain added/reordered points after automatic sampling changes',async()=>{
+  for(const surface of ['preview','walkthrough']){
+    const savedKey=key('campus','model',route);
+    const nodes=[{id:'a',routeIndex:0},{id:'d',routeIndex:2}];
+    const scans=['a','b','c','d'].map((sid,i)=>({sid,position:{x:i,y:0,z:0}}));
+    let refreshed=0;
+    const context={console,URLSearchParams,navmeTourUrl:'tour',modelId:'model',savedScanRouteKey:key,
+      location:{search:''},sessionStorage:{getItem:()=>null},tourGroundPath:route.navPath.map(p=>({...p})),
+      window:{WF:{building:{slug:'campus'}},WFNav:{routeScanCopies:{},
+        refreshRouteScanCopies:async(slug,profile)=>{
+          assert.equal(slug,'campus');assert.equal(profile,'default');refreshed++;
+          return {[savedKey]:{version:2,stops:['a','c','b','d'].map((id,i)=>({
+            id,sourceId:i===0?'a':i===3?'d':null,anchor:{x:i,y:0,z:0}
+          }))}};
+        }}}};
+    const edit=vm.runInNewContext('('+editorSource+')',context);
+    await edit(nodes,scans,route,{});
+    assert.equal(refreshed,1,surface);
+    assert.deepEqual(nodes.map(n=>n.id),['a','c','b','d'],surface);
+    assert.equal(context.tourGroundPath.filter(p=>p.scanId).length,4);
+  }
+});
+test('legacy saved scanpoint edits still load',async()=>{
+  const nodes=[{id:'a',routeIndex:0},{id:'b',routeIndex:2}];
+  const legacy='navme-route-scans:'+JSON.stringify(['campus','model','default',false,['a','b']]);
+  const context={console,URLSearchParams,navmeTourUrl:'tour',modelId:'model',savedScanRouteKey:key,
+    location:{search:''},sessionStorage:{getItem:()=>null},tourGroundPath:route.navPath,
+    window:{WF:{building:{slug:'campus'}},WFNav:{routeScanCopies:{[legacy]:{stops:[{source:0,id:'a'},{source:1,id:'c'}]}}}}};
+  const edit=vm.runInNewContext('('+editorSource+')',context);
+  await edit(nodes,['a','b','c'].map((sid,i)=>({sid,position:{x:i,y:0,z:0}})),route,{});
+  assert.deepEqual(nodes.map(n=>n.id),['a','c']);
+});
+test('refreshing scanpoint metadata never imports a mesh or switches profile',async()=>{
+  let count=0;
+  const context={window:{WF_CONFIG:{apiBase:'/api/v1/public/'}},fetch:async(url,opts)=>{
+    assert.match(url,/profile=step_free$/);assert.equal(opts.cache,'no-store');
+    return {ok:true,json:async()=>({route_scan_copies:{route:{version:++count}}})};
+  }};
+  vm.runInNewContext(fs.readFileSync(require('node:path').join(__dirname,'../viewer/wf_navmesh_bridge.js'),'utf8'),context);
+  const api=context.window.WFNav;
+  assert.equal((await api.refreshRouteScanCopies('campus','step_free')).route.version,1);
+  assert.equal((await api.refreshRouteScanCopies('campus','step_free')).route.version,2);
+  assert.equal(api.navmeshReady(),false);
+});

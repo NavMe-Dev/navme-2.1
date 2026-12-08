@@ -291,6 +291,12 @@ function matterportTagsProxyPlugin() {
 
 export default defineConfig({
   plugins: [
+    {name:'scanpoint-save-entry',configureServer(server){
+      server.middlewares.use((req,res,next)=>{
+        if(req.url?.split('?')[0]==='/scanpoint-save.js')req.url='/src/scanpoint-save.js';
+        next();
+      });
+    }},
     mpFloorplanProxyPlugin(),
     mediaFetchProxyPlugin(),
     googleTranslateProxyPlugin(),
@@ -358,5 +364,10 @@ export default defineConfig({
   },
   build: {
     target: 'esnext',
+    rollupOptions:{
+      preserveEntrySignatures:'exports-only',
+      input:{index:path.resolve(__dirname,'index.html'),scanpointSave:path.resolve(__dirname,'src/scanpoint-save.js')},
+      output:{entryFileNames:chunk=>chunk.name==='scanpointSave'?'scanpoint-save.js':'assets/[name]-[hash].js'}
+    },
   },
 });

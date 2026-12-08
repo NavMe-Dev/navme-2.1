@@ -1524,76 +1524,304 @@ function wfDbg(level, source, message, meta) {
     return {nodes,ground};
   }
 
-  async function editPreviewScans(nodes, scans, route) {
+  function savedScanRouteKey(slug, model, route) {
+    const profile = route.routing_profile === 'step_free' || route._stepFree ? 'step_free' : 'default';
+    const points = route.navPath || route.smoothed || route.nodes || [];
+    // Bind to the directed walking path, not its auto-generated camera stops.
+    // Geometry changes intentionally require a new edit, preventing old stops
+    // from carrying visitors onto a different mesh route.
+    const geometry = JSON.stringify(points.map(p => [p.x,p.y,p.z || 0]));
+    let hash = 2166136261;
+    for (let i=0;i<geometry.length;i++) hash = Math.imul(hash ^ geometry.charCodeAt(i),16777619);
+    return 'navme-route-scans:v2:' + JSON.stringify([slug,model,profile,
+      route._fromPoi?.id || null,route._toPoi?.id || route.toPoi || null,
+      points.length,(hash >>> 0).toString(16)]);
+  }
+
+  async function editPreviewScans(nodes, scans, route, sdk) {
     if (!navmeTourUrl) return;
     const slug = window.WF?.building?.slug || new URLSearchParams(location.search).get('b');
-    const key = 'navme-route-scans:' + JSON.stringify([slug,modelId,route.routing_profile,route._stepFree,nodes.map(n=>n.id)]);
-    let saved = window.WFNav?.routeScanCopies?.[key] || {};
+    const key = savedScanRouteKey(slug,modelId,route);
+    const legacyKey = 'navme-route-scans:' + JSON.stringify([slug,modelId,route.routing_profile,route._stepFree,nodes.map(n=>n.id)]);
+    const profile = route.routing_profile === 'step_free' || route._stepFree ? 'step_free' : 'default';
+    let copies = window.WFNav?.routeScanCopies || {};
+    if (window.WFNav?.refreshRouteScanCopies) {
+      try { copies = await window.WFNav.refreshRouteScanCopies(slug,profile); }
+      catch (error) { console.warn('[Scanpoints] Using last loaded saved stops:',error.message); }
+    }
+    let saved = copies[key] || copies[legacyKey] || {};
     const editor = new URLSearchParams(location.search).has('editScans') && sessionStorage.getItem('navme-scan-editor') === slug;
     if (!editor && !Object.keys(saved).length) return;
     const byId = new Map(scans.map(s=>[String(s.sid),s]));
     const original = nodes.map(n=>String(n.id));
-    const choices = nodes.map((n,i)=>{
-      if (!editor && !saved[i]) return [];
-      const scan=byId.get(original[i]);
-      if (!scan) return [];
-      return scans.filter(s=>s.sid!==scan.sid && Math.abs(s.position.y-scan.position.y)<0.65 &&
-        (!s.native_floor_id || !scan.native_floor_id || s.native_floor_id===scan.native_floor_id))
-        .map(s=>({s,d:Math.hypot(s.position.x-scan.position.x,s.position.z-scan.position.z)}))
-        .filter(c=>c.d<=5 && !original.includes(String(c.s.sid))).sort((a,b)=>a.d-b.d).slice(0,12)
-        .filter(c=>{
-          if(!window.WFNavmeshRoute?.route)return false;
-          const link=window.WFNavmeshRoute.route(scan.position,c.s.position);
-          return link.ok && !link.partial && link.end_gap_m<=.65 && link.start_gap_m<=.65 && link.length_m<=c.d+1;
-        });
-    });
-    if(editor){
-      const dialog=document.createElement('dialog');
-      dialog.style.cssText='max-width:min(90vw,440px);max-height:75dvh;padding:18px;border:0;border-radius:14px';
-      dialog.innerHTML='<h3>Preview scanpoints</h3><p>Edit a copy of the stops in travel order.</p><ol></ol><button>Save and preview</button> <button>Use saved stops</button>';
-      const list=dialog.querySelector('ol'), draft={...saved};
-      nodes.forEach((node,i)=>{
-        const row=document.createElement('li'), select=document.createElement('select');
-        select.style.cssText='font-size:16px;max-width:100%;margin:4px 0';
-        select.setAttribute('aria-label','Preview stop '+(i+1));
-        select.add(new Option(original[i]+' · original',original[i]));
-        for(const {s,d} of choices[i])select.add(new Option(s.sid+' · '+d.toFixed(1)+' m',s.sid));
-        if(choices[i].some(c=>c.s.sid===saved[i]))select.value=saved[i];
-        select.onchange=()=>{if(select.value===original[i])delete draft[i];else draft[i]=select.value;};
-        row.append(select);list.append(row);
+    const baseGround=tourGroundPath;
+    // The mesh defines walking directions. A preview stop is an authored camera
+    // position and may stand back from the route for a better view.
+    function cameraAnchor(id,hint){
+      const scan=byId.get(String(id));
+      if(!scan)return hint;
+      let best=hint, score=Infinity;
+      baseGround.forEach((p,i)=>{
+        const d=Math.hypot(p.x-scan.position.x,p.y+scan.position.z,(p.z??0)-scan.position.y);
+        if(d<score || (d===score && Math.abs(i-hint)<Math.abs(best-hint))){score=d;best=i;}
       });
-      document.body.append(dialog);
-      await new Promise(resolve=>{
-        dialog.onclose=resolve;
-        const [apply,cancel]=dialog.querySelectorAll('button');
-        apply.onclick=async()=>{
-          apply.disabled=cancel.disabled=true;
-          try{
-            if(!window.opener || window.opener.closed)throw Error('Reopen Scanpoints from Spatial Studio to save.');
-            const requestId=crypto.randomUUID();
-            await new Promise((resolve,reject)=>{
-              const finish=error=>{clearTimeout(timer);window.removeEventListener('message',receive);error?reject(Error(error)):resolve();};
-              const receive=e=>{if(e.source===window.opener && e.origin===location.origin && e.data?.type==='route-scans-saved' && e.data.requestId===requestId)finish(e.data.error);};
-              const timer=setTimeout(()=>finish('Studio did not respond. Reopen Scanpoints and retry.'),20000);
-              window.addEventListener('message',receive);
-              window.opener.postMessage({type:'save-route-scans',key,choices:draft,requestId,profile:route.routing_profile==='step_free'||route._stepFree?'step_free':'default'},location.origin);
-            });
-            saved=draft;
-            if(window.WFNav)window.WFNav.routeScanCopies={...window.WFNav.routeScanCopies,[key]:draft};
-            dialog.close();
-          }catch(e){dialog.querySelector('p').textContent=e.message;apply.disabled=cancel.disabled=false;}
-        };
-        cancel.onclick=()=>dialog.close();dialog.showModal();
-      });
-      dialog.remove();
+      return best;
     }
-    nodes.forEach((node,i)=>{
-      const scan=choices[i].find(c=>c.s.sid===saved[i])?.s;
-      if(!scan)return;
-      Object.assign(node,{id:scan.sid,x:scan.position.x,y:-scan.position.z,z:scan.position.y});
-      const ground=tourGroundPath[node.routeIndex];
-      if(ground)ground.scanId=scan.sid;
-    });
+    function readStops(copy){
+      const defaults=nodes.map((node,i)=>({source:i,id:byId.has(String(copy[i]))?String(copy[i]):original[i],at:node.routeIndex}));
+      if(copy.version===2 && Array.isArray(copy.stops) && copy.stops.length>=2 &&
+        copy.stops.every(entry=>byId.has(String(entry.id)))){
+        return copy.stops.map(entry=>{
+          const index=original.indexOf(String(entry.sourceId));
+          let at=cameraAnchor(entry.id,index<0?0:nodes[index].routeIndex);
+          if(entry.anchor && ['x','y','z'].every(k=>Number.isFinite(entry.anchor[k]))){
+            let distance=Infinity;
+            baseGround.forEach((point,i)=>{
+              const d=Math.hypot(point.x-entry.anchor.x,point.y-entry.anchor.y,(point.z||0)-entry.anchor.z);
+              if(d<distance){distance=d;at=i;}
+            });
+          }
+          return {source:index<0?null:index,id:String(entry.id),at};
+        });
+      }
+      if(!Array.isArray(copy.stops))return defaults;
+      const stops=[];
+      for(const entry of copy.stops){
+        if(entry?.source===null){
+          const id=String(entry.id);
+          if(byId.has(id))stops.push({source:null,id,at:cameraAnchor(id,stops.at(-1)?.at??0)});
+        }else if(Number.isInteger(entry?.source) && defaults[entry.source]){
+          const i=entry.source,id=String(entry.id);
+          stops.push({...defaults[i],id:byId.has(id)?id:original[i]});
+        }
+      }
+      const sources=stops.filter(stop=>stop.source!==null);
+      return sources.length===nodes.length && new Set(sources.map(stop=>stop.source)).size===nodes.length &&
+        stops[0]?.source===0 && stops.at(-1)?.source===nodes.length-1 ? stops:defaults;
+    }
+    const replaced = new Set((saved.replacedIds || []).map(String));
+    function excludedScans(stops){
+      const ids = new Set(replaced);
+      for(const stop of stops){
+        const sourceId = stop.source == null ? null : original[stop.source];
+        if(sourceId != null && sourceId !== stop.id) ids.add(sourceId);
+      }
+      for(const entry of saved.stops || []){
+        if(entry.sourceId != null && String(entry.sourceId) !== String(entry.id)) ids.add(String(entry.sourceId));
+      }
+      for(const stop of stops) ids.delete(String(stop.id));
+      return ids;
+    }
+    function buildPreview(stops){
+      const excluded = excludedScans(stops);
+      const ground=[], ordered=[];
+      stops.forEach(({source,id,at},i)=>{
+        if(i && Number.isInteger(at)){
+          const prev=stops[i-1].at, dir=Math.sign(at-prev);
+          if(Number.isInteger(prev) && dir)for(let j=prev+dir;j!==at;j+=dir){
+            const point={...baseGround[j]};
+            if(excluded.has(String(point.scanId))) delete point.scanId;
+            if(excluded.has(String(point.photoId))) delete point.photoId;
+            ground.push(point);
+          }
+        }
+        const pos=byId.get(id)?.position;
+        const node={...(nodes[source]||{}),id};
+        if(pos)Object.assign(node,{x:pos.x,y:-pos.z,z:pos.y});
+        node.routeIndex=ground.length;
+        ground.push({...baseGround[at],scanId:id,photoId:id,x:baseGround[at]?.x??node.x,y:baseGround[at]?.y??node.y,z:baseGround[at]?.z??node.z});
+        ordered.push(node);
+      });
+      return {ground,ordered};
+    }
+    if(editor){
+      const panel=document.createElement('aside');
+      panel.setAttribute('aria-label','Preview scanpoints');
+      panel.style.cssText='position:fixed;left:max(8px,env(safe-area-inset-left));top:18%;z-index:2147483646;width:min(205px,65vw);max-height:66dvh;display:flex;flex-direction:column;gap:6px;padding:10px;background:white;color:#172033;border-radius:12px;box-shadow:0 3px 18px #0004;font:14px system-ui';
+      panel.innerHTML='<strong>Scanpoints · '+(profile==='step_free'?'Without stairs / elevator':'Stairs allowed')+'</strong><div data-list style="overflow:auto;max-height:30dvh"></div><small>Drag to look around. Tap a scan ring to move there.</small><button data-leg>Preview from previous point</button><button data-update>Update this scan point</button><button data-add>Add scan point</button><button data-delete>Delete selected point</button><small role="status"></small><button data-save>Save and preview</button><button data-cancel>Use saved stops</button>';
+      const list=panel.querySelector('[data-list]');
+      const update=panel.querySelector('[data-update]'), save=panel.querySelector('[data-save]'), cancel=panel.querySelector('[data-cancel]'), status=panel.querySelector('[role=status]');
+      const previewLeg=panel.querySelector('[data-leg]');
+      let locked=true;
+      const draft=readStops(saved), buttons=[];
+      const add=panel.querySelector('[data-add]');
+      const remove=panel.querySelector('[data-delete]');
+      const serialize=()=>({version:2,replacedIds:[...excludedScans(draft)],stops:draft.map(({source,id,at})=>({
+        source,id,sourceId:source===null?null:original[source],
+        anchor:baseGround[at]?{x:baseGround[at].x,y:baseGround[at].y,z:baseGround[at].z||0}:null
+      }))});
+      let persisted=JSON.stringify(serialize());
+      let active=-1, viewed=null;
+      function lock(value){
+        locked=value;
+        document.body.classList.toggle('scan-editor-moving',locked);
+        previewLeg.disabled=locked || active<1 || draft[active-1]?.id===null;
+        for(const button of [...buttons,save,cancel])button.disabled=locked;
+        update.disabled=locked || !viewed || viewed===draft[active]?.id;
+        remove.disabled=locked || active<=0 || active>=draft.length-1;
+        add.disabled=locked || !viewed || active>=draft.length-1 || draft.some(stop=>stop.id===null);
+      }
+      async function visit(id){
+        viewed=null;lock(true);status.textContent='Moving to scan…';
+        try{
+          await sdk.Sweep.moveTo(id,{transition:'transition.instant'});
+          viewed=id;status.textContent='Viewing scan '+id;
+        }catch(error){status.textContent=error.message || 'Could not open this scan.';}
+        finally{lock(false);}
+      }
+      function choose(index){
+        active=index;
+        buttons.forEach((button,i)=>{button.setAttribute('aria-pressed',String(i===index));button.style.background=i===index?'#dceaff':'';});
+        if(draft[index].id===null){status.textContent='Move to the scan for Point '+(index+1)+', then update it.';lock(false);return;}
+        return visit(draft[index].id);
+      }
+      function reorder(from,to){
+        if(locked || from===to || Math.min(from,to)<1 || Math.max(from,to)>=draft.length-1)return;
+        const selected=draft[active];
+        draft.splice(to,0,draft.splice(from,1)[0]);
+        active=draft.indexOf(selected);renderStops();lock(false);
+      }
+      function renderStops(){
+        list.replaceChildren();buttons.length=0;
+        draft.forEach((stop,i)=>{
+          const row=document.createElement('div'),button=document.createElement('button');
+          row.dataset.stopIndex=i;row.style.cssText='display:flex;align-items:center';
+          button.textContent='Point '+(i+1)+' · '+(stop.id??'Choose scan');
+          button.style.cssText='flex:1;text-align:left;padding:5px';
+          button.style.background=i===active?'#dceaff':'';
+          button.setAttribute('aria-pressed',String(i===active));
+          button.onclick=()=>choose(i);buttons.push(button);row.append(button);
+          if(i>0 && i<draft.length-1){
+            const handle=document.createElement('button');
+            handle.textContent='☰';handle.title='Drag to reorder, or use the up and down arrow keys';
+            handle.setAttribute('aria-label','Reorder point '+(i+1));
+            handle.style.cssText='touch-action:none;cursor:grab;padding:6px';
+            let target=i;
+            handle.onpointerdown=e=>{
+              if(locked || e.button!==0)return;
+              target=i;handle.setPointerCapture(e.pointerId);
+            };
+            handle.onpointermove=e=>{
+              if(!handle.hasPointerCapture(e.pointerId))return;
+              const bounds=list.getBoundingClientRect();
+              if(e.clientY<bounds.top+18)list.scrollTop-=12;
+              if(e.clientY>bounds.bottom-18)list.scrollTop+=12;
+              const over=document.elementFromPoint(e.clientX,e.clientY)?.closest('[data-stop-index]');
+              if(over && list.contains(over)){
+                target=Math.max(1,Math.min(draft.length-2,+over.dataset.stopIndex));
+                status.textContent='Drop at point '+(target+1);
+              }
+            };
+            handle.onpointerup=e=>{if(handle.hasPointerCapture(e.pointerId))reorder(i,target);};
+            handle.onkeydown=e=>{
+              if(!['ArrowUp','ArrowDown'].includes(e.key))return;
+              e.preventDefault();const to=i+(e.key==='ArrowUp'?-1:1);reorder(i,to);
+              list.children[to]?.querySelector('[aria-label^="Reorder"]')?.focus();
+            };
+            row.append(handle);
+          }
+          list.append(row);
+        });
+      }
+      async function persist(){
+        if(draft.some(stop=>stop.id===null))throw Error('Choose a scan for the new point first.');
+        const copy=serialize(), value=JSON.stringify(copy);
+        if(value===persisted)return;
+        const {saveRouteScans}=await import('/scanpoint-save.js');
+        await saveRouteScans(slug,key,copy,route.routing_profile==='step_free'||route._stepFree?'step_free':'default');
+        saved=copy;persisted=value;
+        if(window.WFNav)window.WFNav.routeScanCopies={...window.WFNav.routeScanCopies,[key]:copy};
+      }
+      async function saveChange(message){
+        lock(true);status.textContent='Saving…';
+        try{await persist();status.textContent=message;}
+        catch(error){status.textContent='Not saved: '+error.message+' Retry with Save and preview.';}
+        finally{lock(false);}
+      }
+      remove.onclick=async()=>{
+        if(remove.disabled)return;
+        const [removed]=draft.splice(active,1);
+        if(removed.id!=null)replaced.add(String(removed.id));
+        if(removed.source!=null)replaced.add(original[removed.source]);
+        syncExcludedMarkers();
+        renderStops();
+        await visit(draft[active].id);
+        await saveChange('Scanpoint deleted.');
+      };
+      add.onclick=async()=>{
+        if(add.disabled)return;
+        const id=draft.some(stop=>stop.id===viewed)?null:viewed;
+        const at=cameraAnchor(viewed,draft[active].at);
+        active++;
+        draft.splice(active,0,{source:null,id,at});
+        renderStops();lock(false);
+        if(id!==null)await saveChange('Saved point '+(active+1)+' · '+id);
+        else status.textContent='Point '+(active+1)+' inserted. Move to its scan and click Update this scan point.';
+      };
+      renderStops();
+      const subscription=sdk.Sweep.current.subscribe(scan=>{
+        if(locked || active<0 || scan?.id==null)return;
+        viewed=String(scan.id);
+        status.textContent='Viewing scan '+viewed;
+        lock(false);
+      });
+      update.onclick=async()=>{
+        if(!viewed || !byId.has(viewed))return;
+        const stop=draft[active];
+        if(draft.some((other,i)=>i!==active && other.id===viewed)){status.textContent='That scan is already a stop. Move to another scan.';return;}
+        if(stop.source===null)stop.at=cameraAnchor(viewed,stop.at);
+        if(stop.id!=null && stop.id!==viewed) replaced.add(String(stop.id));
+        stop.id=viewed;
+        syncExcludedMarkers();
+        renderStops();
+        await saveChange('Saved point '+(active+1)+' · '+viewed);
+      };
+      previewLeg.onclick=async()=>{
+        const index=active,target=viewed || draft[index].id,from=index-1;
+        if(from<0)return;
+        const stops=draft.map((stop,i)=>i===index?{...stop,id:target}:stop);
+        const {ordered,ground}=buildPreview(stops), ids=stops.map(stop=>stop.id);
+        const options=navmeLegOptions(index,{fromIndex:from,transition:'fly'},ids,ordered,ground);
+        viewed=null;lock(true);status.textContent='Previewing point '+index+' → '+(index+1);
+        try{
+          await sdk.Sweep.moveTo(ids[from],{transition:'instant'});
+          await faceElevatorEntry(options,()=>panel.isConnected,null);
+          await sdk.Sweep.moveTo(target,options);
+          viewed=target;status.textContent='Viewing scan '+target;
+        }catch(error){status.textContent=error.message || 'Could not preview this leg.';}
+        finally{lock(false);}
+      };
+      const selectionFrame=document.getElementById('mpFrame');
+      function syncExcludedMarkers(){
+        if(selectionFrame) selectionFrame.dataset.replacedScans=JSON.stringify([...excludedScans(draft)]);
+      }
+      syncExcludedMarkers();
+      selectionFrame?.classList.add('scanpoint-picker');
+      document.body.classList.add('scan-editor-open');
+      document.body.append(panel);
+      await new Promise(resolve=>{
+        save.onclick=async()=>{
+          if(!update.disabled){status.textContent='Click Update this scan point to use the scan you are viewing.';return;}
+          lock(true);
+          try{
+            await persist();
+            resolve();
+          }catch(error){status.textContent=error.message;lock(false);}
+        };
+        cancel.onclick=resolve;
+        choose(0);
+      });
+      subscription.cancel();
+      if(selectionFrame) delete selectionFrame.dataset.replacedScans;
+      selectionFrame?.classList.remove('scanpoint-picker');
+      document.body.classList.remove('scan-editor-open','scan-editor-moving');
+      panel.remove();
+    }
+    if(Object.keys(saved).length){
+      const {ordered,ground}=buildPreview(readStops(saved));
+      nodes.splice(0,nodes.length,...ordered);
+      tourGroundPath=ground;
+    }
   }
 
   // When route.sweep_ids is empty but route.navPath exists:
@@ -1660,7 +1888,7 @@ function wfDbg(level, source, message, meta) {
       const ground = tourGroundPath[old.routeIndex];
       if (ground) ground.scanId = sw.sid;
     }
-    await editPreviewScans(nodes,rtSweeps,route);
+    await editPreviewScans(nodes,rtSweeps,route,sdk);
     const ids = nodes.map(n => n.id);
     sweepIds = ids;
     sweepNodes = nodes;
@@ -2971,7 +3199,7 @@ function wfDbg(level, source, message, meta) {
     catch (e) { console.warn("NavMe destination facing failed", e); }
   }
 
-  function navmeLegOptions(i, options) {
+  function navmeLegOptions(i, options, ids=sweepIds, nodes=sweepNodes, ground=tourGroundPath) {
     if (!navmeTourUrl) return options;
     options={...options,guidanceIndex:i};
     // During the preview introduction stepI already names the next stop.
@@ -2979,10 +3207,10 @@ function wfDbg(level, source, message, meta) {
     if(playing && previewBudget?.legs[i])options={...options,
       previewFlightMs:previewBudget.legs[i].moveMs,previewTurnMs:previewBudget.legs[i].turnMs};
     if (from === i) return options;
-    const path = from < i ? sweepIds.slice(from,i+1) : sweepIds.slice(i,from+1).reverse();
-    const a = sweepNodes[from]?.routeIndex, b = sweepNodes[i]?.routeIndex;
-    if (!tourGroundPath.length || a == null || b == null) return {...options, path};
-    const visits=tourGroundPath.slice(Math.min(a,b),Math.max(a,b)+1);
+    const path = from < i ? ids.slice(from,i+1) : ids.slice(i,from+1).reverse();
+    const a = nodes[from]?.routeIndex, b = nodes[i]?.routeIndex;
+    if (!ground.length || a == null || b == null) return {...options, path};
+    const visits=ground.slice(Math.min(a,b),Math.max(a,b)+1);
     if(a>b)visits.reverse();
     const elevatorLinks = window.WFNavmeshRoute?.getElevatorLinks?.() || [];
     const near = (p,q) => Math.hypot(p.x-q.x,p.y+q.z,p.z-q.y)<.65;
