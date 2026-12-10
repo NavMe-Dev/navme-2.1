@@ -1,15 +1,19 @@
 <!doctype html>
 <html><head><meta charset="utf-8"><title>UNCC Main Campus – Offline Tour</title><link rel="icon" href="data:,">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<meta name="theme-color" content="#111111">
+<!-- Hide embedded-only chrome before external player scripts or styles load. -->
+<script>if(new URLSearchParams(location.search).get('ui')==='0')document.documentElement.classList.add('navme-embed-ui');</script>
+<style>html.navme-embed-ui #hud,html.navme-embed-ui #map,html.navme-embed-ui #modes,html.navme-embed-ui #fpctl,html.navme-embed-ui #caption,html.navme-embed-ui #measinfo,html.navme-embed-ui #tags,html.navme-embed-ui #tagpop,html.navme-embed-ui #voice,html.navme-embed-ui #btrim,html.navme-embed-ui #trimpanel{display:none!important}</style>
+<meta name="theme-color" content="#000000">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="mobile-web-app-capable" content="yes">
 <link rel="stylesheet" href="https://navme-maps.onrender.com/maps/uncc-main-campus/vendor/pannellum.css"><link rel="stylesheet" href="https://navme-maps.onrender.com/maps/uncc-main-campus/player.css?v=20261204routeflight17">
+<style>html, body { background: #000 !important; background-color: #000 !important; }</style>
 <!-- The parent viewer's target button owns overview / panorama switching. -->
 <style>#modes{display:none!important}</style>
 </head><body>
 <div id="inside" class="layer"><div id="pano"></div><canvas id="ov"></canvas><div id="tags"></div></div>
-<div id="dh" class="layer off"><div id="dhlabels"></div><div id="loading">Loading dollhouse…</div></div>
+<div id="dh" class="layer off"><div id="dhlabels"></div><div style="display:none !important" id="loading" role="status" aria-live="polite"><div class="navme-loading-orbit" aria-hidden="true"><i></i><i></i><i></i></div><strong>Preparing the campus map</strong><small>NavMe is loading buildings and accessible paths in the background</small></div></div>
 <div id="fp" class="layer off"><div id="fpctl"><label>Floor <select id="fp-floor" aria-label="Floor plan level"></select></label><label><input type="checkbox" id="fpscan" checked> scan points</label><label><input type="checkbox" id="fplabels" checked> labels</label></div></div>
 <div id="hud"><b>UNCC Main Campus</b> · <span class="room" id="hroom">–</span><span id="hposwrap"> · <span id="hpos"></span></span></div>
 <div id="measinfo"></div>

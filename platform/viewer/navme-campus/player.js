@@ -119,6 +119,7 @@ function ring(P,n,r,B,style){
   if(style.fill){ctx.fillStyle=style.fill;ctx.fill();}
   ctx.lineWidth=style.w||2;ctx.strokeStyle=style.stroke;ctx.stroke();}
 function drawOverlay(){
+  scanHits=[];
   const dpr=window.devicePixelRatio||1,W=ov.clientWidth,H=ov.clientHeight;
   if(ov.width!==Math.round(W*dpr)||ov.height!==Math.round(H*dpr)){ov.width=Math.round(W*dpr);ov.height=Math.round(H*dpr);}
   ctx.setTransform(dpr,0,0,dpr,0,0);ctx.clearRect(0,0,W,H);
@@ -140,15 +141,13 @@ function drawOverlay(){
   // Small rings at the actual neighbouring scan positions.
   scanHits=[];
   const editing=pickingScan();
-  const candidates=editing ? editableScans() : NB[cur]||[];
-  for(const id of candidates){const s=S[id];if(!s||id===cur||(!editing&&Math.abs(s.floor-S[cur].floor)>.7))continue;
-    const P=[s.x,s.y,s.floor+.04],q=project(P,B);if(!q||q[0]<0||q[0]>W||q[1]<0||q[1]>H||(!editing&&!seen(P)))continue;
+  const candidates=editing ? editableScans() : nearbyFloorScans();
+  for(const id of candidates){const s=S[id];if(!s||id===cur||(!editing&&Math.abs(s.z-S[cur].z)>=1.5))continue;
+    const P=[s.x,s.y,scanRingHeight(s)],q=project(P,B);if(!q||q[0]<0||q[0]>W||q[1]<0||q[1]>H||(Dl&&!seen(P)))continue;
     if(editing){
-      ctx.beginPath();ctx.arc(q[0],q[1],8,0,2*Math.PI);
-      ctx.fillStyle='#1769c2';ctx.fill();ctx.strokeStyle='white';ctx.lineWidth=2;ctx.stroke();
-      ctx.textAlign='center';ctx.textBaseline='bottom';ctx.lineWidth=3;ctx.strokeStyle='#17202a';
-      ctx.strokeText(String(id),q[0],q[1]-10);
-      ctx.fillStyle='white';ctx.fillText(String(id),q[0],q[1]-10);
+      const radius=Math.min(.18,Math.max(.09,8*q[2]/B.f));
+      ring(P,[0,0,1],radius,B,{stroke:'rgba(0,0,0,.55)',w:4});
+      ring(P,[0,0,1],radius,B,{stroke:'rgba(255,255,255,.98)',w:2});
       scanHits.push({id,x:q[0],y:q[1]});
       continue;
     }
@@ -168,7 +167,7 @@ function drawOverlay(){
 let tagsVisible=!EMBED;const tagScreen={};const tagEls={};
 const TAG_KEY='navme.tags.v1:'+location.pathname;
 function persistTags(){try{localStorage.setItem(TAG_KEY,JSON.stringify(OB['tag.data'].get().filter(t=>!String(t.id).startsWith('category:'))))}catch(e){}}
-function setTags(list,persist=true){OB['tag.data'].set(list);if(persist)persistTags();renderTagEls();fpUpdateTags();dh&&dh.setTags(list);}
+function setTags(list,persist=true){OB['tag.data'].set(list);if(persist)persistTags();renderTagEls();fpUpdateTags();dh&&dh.setTags(overviewMarkers||list);}
 function renderTagEls(){const box=$('#tags');const ids=new Set(OB['tag.data'].get().map(t=>t.id));
   for(const id in tagEls)if(!ids.has(id)){tagEls[id].remove();delete tagEls[id];}
   for(const t of OB['tag.data'].get()){let el=tagEls[t.id];if(!el){el=document.createElement('div');el.className='tagpin';el.innerHTML='<span class="tt"></span>';
@@ -428,18 +427,18 @@ async function goTo1(id,opts={}){
     if(path&&path.length>1){let releaseSurface,turn;try{
       const surface=await ensureSurfaceTravel();
       const cameraPath=flightCameraPath(path,opts.scanStops).map(surface.capturePose);
-      const a=cameraPath[0],b=cameraPath[1],flightYaw=opts.elevatorRide?worldYaw(yaw0,prev):Math.atan2(-(b.y-a.y),b.x-a.x)*180/Math.PI;
+      const a=cameraPath[0],b=cameraPath[1],flightYaw=(opts.elevatorRide||opts.lockHeading)?worldYaw(yaw0,prev):Math.atan2(-(b.y-a.y),b.x-a.x)*180/Math.PI;
       const scanEye=s=>(Number.isFinite(s.z)?s.z:(Number.isFinite(s.floor)?s.floor:0));
-      const flightPitch=opts.elevatorRide?p0:Math.atan2(scanEye(b)-scanEye(a),Math.hypot(b.x-a.x,b.y-a.y))*180/Math.PI;
+      const flightPitch=(opts.elevatorRide||opts.lockHeading)?p0:Math.atan2(scanEye(b)-scanEye(a),Math.hypot(b.x-a.x,b.y-a.y))*180/Math.PI;
       const endA=cameraPath.at(-2),endB=cameraPath.at(-1);
-      const endYaw=opts.elevatorRide?flightYaw:Math.atan2(-(endB.y-endA.y),endB.x-endA.x)*180/Math.PI;
-      const endPitch=opts.elevatorRide?flightPitch:Math.atan2(scanEye(endB)-scanEye(endA),Math.hypot(endB.x-endA.x,endB.y-endA.y))*180/Math.PI;
+      const endYaw=(opts.elevatorRide||opts.lockHeading)?flightYaw:Math.atan2(-(endB.y-endA.y),endB.x-endA.x)*180/Math.PI;
+      const endPitch=(opts.elevatorRide||opts.lockHeading)?flightPitch:Math.atan2(scanEye(endB)-scanEye(endA),Math.hypot(endB.x-endA.x,endB.y-endA.y))*180/Math.PI;
       // Turn in the panorama while stationary, then translate through the panorama-projected surfaces.
       turn=API.Camera.rotateTo(panoYaw(flightYaw,prev),flightPitch,{speed:opts.previewTurnMs ?? 450});
       turn.catch(()=>{}); // Surface preparation and the stationary turn run concurrently.
       st.mode='textured-flight';st.travelWorldYaw=flightYaw;
       const localYaw=panoYaw(endYaw,id);let destinationReady;
-      releaseSurface=await surface.flyRoute(path,{yaw:flightYaw,pitch:flightPitch,hfov:h0,cameraPath,turn,durationMs:opts.previewFlightMs,lockHeading:!!opts.elevatorRide},T,st,()=>{
+      releaseSurface=await surface.flyRoute(path,{yaw:flightYaw,pitch:flightPitch,hfov:h0,cameraPath,turn,durationMs:opts.previewFlightMs,lockHeading:!!(opts.elevatorRide||opts.lockHeading)},T,st,()=>{
         // Prepare the destination behind the opaque mesh while the flight is moving.
         destinationReady=new Promise(res=>{moving={id,res};setTimeout(()=>{if(moving&&moving.id===id){moving=null;res(id);}},15000);viewer.loadScene('s'+id,endPitch,localYaw,h0);})
           .then(()=>waitDrawn(0,10000)).then(()=>raf2());
@@ -545,47 +544,161 @@ function sweepInCone(dir,maxAng){
     if(score<bs){bs=score;best=s.id;}
   }
   return best;}
+let ringSweep=-1,ringIds=[];
+function nearbyFloorScans(){
+  if(ringSweep!==cur){
+    const current=S[cur];
+    ringIds=S.filter(s=>s.id!==cur&&Math.abs(s.z-current.z)<1.5)
+      .map(s=>({id:s.id,d:Math.hypot(s.x-current.x,s.y-current.y,s.z-current.z)}))
+      .filter(s=>s.d>.4&&s.d<10).sort((a,b)=>a.d-b.d).slice(0,8).map(s=>s.id);
+    ringSweep=cur;
+  }
+  return ringIds;
+}
+function scanRingHeight(scan){
+  const depth=depthLo.get(scan.id);
+  const below=depth && sampleDepth(depth,[0,0,-1]);
+  if(below>0.3 && below<3)return scan.z-below+0.04;
+  if(Number.isFinite(scan.floor) && scan.floor<scan.z-0.3)return scan.floor+0.04;
+  const currentDepth=depthLo.get(cur);
+  const eyeHeight=currentDepth && sampleDepth(currentDepth,[0,0,-1]);
+  return scan.z-(eyeHeight>0.3 && eyeHeight<3?eyeHeight:1.3)+0.04;
+}
 function pickingScan(){return window.frameElement?.classList.contains('scanpoint-picker');}
-let candidateSweep=-1,candidateDepth=null,candidateIds=[],candidateExclusions='';
+let candidateSweep=-1,candidateDepth=null,candidateIds=[],candidateExclusions='',candidateScope='';
 function editableScans(){
   const depth=depthLo.get(cur);
   const exclusions=window.frameElement?.dataset.replacedScans || '[]';
-  if(candidateSweep!==cur || candidateDepth!==depth || exclusions!==candidateExclusions){
-    candidateExclusions=exclusions;
+  const scope=pickingScan() ? (window.frameElement?.dataset.scanScope || 'nearby') : 'browse';
+  if(candidateSweep!==cur || candidateDepth!==depth || exclusions!==candidateExclusions || scope!==candidateScope){
+    candidateExclusions=exclusions;candidateScope=scope;
     const hidden=new Set(JSON.parse(exclusions));
     const neighbors=new Set(NB[cur]||[]);
-    candidateIds=S.filter(s=>s.id!==cur && !hidden.has(String(s.id)) && !hidden.has('s'+s.id) && !hidden.has(String(s.matterport_id)) && (neighbors.has(s.id) ||
-      (Math.abs(s.floor-S[cur].floor)<=0.7 && visibleFromCur(s)))).map(s=>s.id);
+    candidateIds=S.filter(s=>s.id!==cur && !hidden.has(String(s.id)) && !hidden.has('s'+s.id) && !hidden.has(String(s.matterport_id)) && ((scope!=='browse' && Math.abs(s.floor-S[cur].floor)<=3 && Math.abs(s.z-S[cur].z)<=3 && Math.hypot(s.x-S[cur].x,s.y-S[cur].y)<=8 && visibleFromCur(s)) ||
+      (scope==='browse' && (neighbors.has(s.id) || (Math.abs(s.floor-S[cur].floor)<=0.7 && visibleFromCur(s)))))).map(s=>s.id);
+    if(scope!=='browse'){
+      candidateIds.sort((a,b)=>Math.hypot(S[a].x-S[cur].x,S[a].y-S[cur].y)-Math.hypot(S[b].x-S[cur].x,S[b].y-S[cur].y));
+      // Keep nearby candidates in every direction, not just the closest one.
+    }
     candidateSweep=cur;candidateDepth=depth;
   }
   return candidateIds;
 }
-function scanAtSurface(point){
+// Directions are relative to the camera, independent of scan panorama yaw.
+function adjacentInDirection(candidates, origin, direction){
+  let best=null,score=Infinity;
+  for(const scan of candidates){
+    const dx=scan.x-origin.x,dy=scan.y-origin.y,distance=Math.hypot(dx,dy);
+    if(distance<0.05)continue;
+    const alignment=(dx*direction[0]+dy*direction[1])/distance;
+    if(alignment<Math.cos(50*D2R))continue;
+    const rank=distance*(1+2*(1-alignment));
+    if(rank<score){score=rank;best=scan.id;}
+  }
+  return best;
+}
+// When the local rings offer no match, search the connected same-level scans
+// without a distance cap. Keep removed/replaced scans out of the entire path.
+function distantEditStep(direction){
+  const origin=S[cur];
+  const hidden=new Set(JSON.parse(window.frameElement?.dataset.replacedScans||'[]'));
+  const allowed=scan=>scan && !hidden.has(String(scan.id)) && !hidden.has('s'+scan.id) && !hidden.has(String(scan.matterport_id)) && Math.abs(scan.z-origin.z)<=3 && Math.abs(scan.floor-origin.floor)<=3;
+  const queue=[cur],parents=new Map([[cur,null]]);
+  for(let i=0;i<queue.length;i++){
+    for(const next of NB[queue[i]]||[]){
+      if(!parents.has(next)&&allowed(S[next])){parents.set(next,queue[i]);queue.push(next);}
+    }
+  }
+  const id=adjacentInDirection(queue.slice(1).map(id=>S[id]),origin,direction);
+  if(id==null){
+    // Sparse scan exports can omit links across a doorway or raised landing.
+    // Allow a nearby panorama pick, but never fabricate a flight through geometry.
+    const nearby=S.filter(scan=>scan.id!==cur && allowed(scan) && Math.hypot(scan.x-origin.x,scan.y-origin.y)<=25);
+    const spatialId=adjacentInDirection(nearby,origin,direction);
+    return spatialId==null?null:{id:spatialId,unlinked:true};
+  }
+  const path=[];for(let n=id;n!=null;n=parents.get(n))path.push(n);
+  return {id,path:path.reverse()};
+}
+let editStepBusy=false;
+async function moveEditDirection(direction){
+  if(!pickingScan()||!viewer||cur<0||mode!==MODES.INSIDE||transitioning||editStepBusy)return;
+  const yaw=worldYaw(viewer.getYaw()),pitch=viewer.getPitch();
+  const offset={up:0,down:180,left:-90,right:90}[direction];
+  const heading=dirYP(yaw+offset,0);
+  let id=adjacentInDirection(editableScans().map(id=>S[id]),S[cur],heading);
+  const distant=id==null?distantEditStep(heading):null;
+  if(distant)id=distant.id;
+  const status=document.getElementById('scan-direction-status');
+  if(id==null){if(status)status.textContent='No available scan in that direction';return;}
+  if(status)status.textContent='';
+  editStepBusy=true;
+  try{await goTo(id,{transition:distant?.unlinked?'fade':'fly',scanPick:true,lockHeading:true,path:distant?.path,worldRotation:{x:pitch,y:yaw}});}
+  catch(error){if(status)status.textContent='Unable to open scan. Try again.';console.warn('Scan step failed',error);}
+  finally{editStepBusy=false;}
+}
+function initScanDirections(){
+  const panel=document.createElement('div');panel.id='scan-directions';
+  panel.style.cssText='position:fixed;right:12px;bottom:80px;z-index:1000;display:none;grid-template-columns:repeat(3,44px);gap:3px;pointer-events:auto';
+  for(const [direction,label,cell] of [['up','↑','1 / 2'],['left','←','2 / 1'],['down','↓','2 / 2'],['right','→','2 / 3']]){
+    const button=document.createElement('button');button.type='button';button.textContent=label;
+    button.title=button.ariaLabel='Move '+({up:'forward',down:'backward',left:'left',right:'right'}[direction])+' to adjacent scan';
+    button.style.cssText='grid-area:'+cell+';width:44px;height:44px;border:1px solid #ccd3dd;border-radius:12px;background:white;color:#1769df;font-size:24px;touch-action:manipulation;cursor:pointer';
+    button.addEventListener('click',()=>moveEditDirection(direction));panel.append(button);
+  }
+  const status=document.createElement('div');status.id='scan-direction-status';status.setAttribute('role','status');
+  status.style.cssText='grid-column:1 / -1;font:12px system-ui;color:white;text-shadow:0 1px 3px black';panel.append(status);document.body.append(panel);
+  const sync=()=>{panel.style.display=pickingScan()&&mode===MODES.INSIDE?'grid':'none';};
+  if(window.frameElement)new MutationObserver(sync).observe(window.frameElement,{attributes:true,attributeFilter:['class']});
+  OB['mode.current'].sub(sync);sync();
+}
+function scanAtSurface(point, candidates=editableScans()){
   if(!point || cur<0)return null;
   let nearest=null,distance=Infinity;
-  for(const id of editableScans()){
+  for(const id of candidates){
     const s=S[id],d=Math.hypot(s.x-point[0],s.y-point[1],s.floor-point[2]);
     if(d<distance){nearest=id;distance=d;}
   }
   return nearest;
+}
+function scanAtClick(sx,sy){
+  const view=basis();
+  const visible=editableScans().map(id=>{
+    const scan=S[id];
+    const q=project([scan.x,scan.y,scanRingHeight(scan)],view);
+    return q && q[0]>=0 && q[0]<=view.W && q[1]>=0 && q[1]<=view.H
+      ? {id,x:q[0],y:q[1],distance:Math.hypot(q[0]-sx,q[1]-sy)} : null;
+  }).filter(Boolean).sort((a,b)=>a.distance-b.distance);
+  if(visible[0]?.distance<=18)return visible[0].id;
+  let point=hover?.position;
+  if(!point){
+    const ray=unproject(sx,sy,view),origin=cam();
+    const t=(S[cur].floor-origin[2])/ray[2];
+    if(ray[2]<-0.01 && t>0 && t<40) point=add(origin,mul(ray,t));
+  }
+  return scanAtSurface(point,visible.map(scan=>scan.id)) ?? visible[0]?.id ?? null;
 }
 function handlePanoTap(sx,sy){
   mouse=[sx,sy];updateHover();
   if(measureMode){if(hover)measureClick(hover.position);return;}
   if(tagPlacement){if(hover){const cb=tagPlacement;tagPlacement=null;cb(hover);}return;}
   closeTag();
-  const hit=scanHits.map(h=>({...h,d:Math.hypot(h.x-sx,h.y-sy)})).filter(h=>h.d<=18).sort((a,b)=>a.d-b.d)[0];
+  if(transitioning)return;
   if(pickingScan()){
-    if(transitioning)return;
-    const nearestMarker=scanHits.reduce((best,h)=>
-      !best || Math.hypot(h.x-sx,h.y-sy)<Math.hypot(best.x-sx,best.y-sy)?h:best,null);
-    const selected=hit?.id ?? scanAtSurface(hover?.position) ?? nearestMarker?.id;
-    if(selected!=null && selected!==cur)navOnce(selected,{transition:'instant',scanPick:true});
+    drawOverlay();
+    const ringHit=scanHits.find(hit=>Math.hypot(hit.x-sx,hit.y-sy)<=18);
+    const selected=ringHit?.id ?? scanAtClick(sx,sy);
+    if(selected!=null)navOnce(selected,{transition:'fly',scanPick:true});
     return;
   }
-  let id=hit?hit.id:(hover?sweepForPoint(hover.position):null);
-  if(id==null)id=sweepInCone(unproject(sx,sy),40);
-  if(id!=null)navOnce(id);}
+  drawOverlay();
+  const ringHit=scanHits.find(hit=>Math.hypot(hit.x-sx,hit.y-sy)<=18);
+  const selected=ringHit?.id ?? scanAtClick(sx,sy);
+  if(selected!=null && selected!==cur){
+    const a=S[cur],b=S[selected],near=Math.hypot(a.x-b.x,a.y-b.y,a.z-b.z)<=10;
+    navOnce(selected,{transition:near?'fly':'instant',scanPick:true});
+  }
+}
 function nearestSweepWorld(view,cx,cy,radius){
   if(!view||!view.svg||!view.g)return null;
   const ctm=view.g.getScreenCTM();if(!ctm)return null;
@@ -610,6 +723,7 @@ function bindSvgTap(view,opts){
   host.addEventListener('touchend',up,{passive:true});host.addEventListener('touchcancel',()=>{g=null;},{passive:true});
 }
 function initInput(){
+  initScanDirections();
   document.addEventListener('touchmove',e=>{if(!e.cancelable)return;if(e.target.closest('#trimpanel,#tagpop,select,input,textarea,a'))return;if(e.target.closest('#pano,#dh,#fp,#map,canvas,svg'))return;e.preventDefault();},{passive:false});
   let lastTap=0;document.addEventListener('touchend',e=>{const t=Date.now();if(t-lastTap<300&&!e.target.closest('input,select,textarea,button,a,#tagpop')){e.preventDefault();}lastTap=t;},{passive:false});
 
@@ -647,11 +761,15 @@ function initInput(){
   el.addEventListener('gesturestart',()=>{if(g)g.pinch=true;dragging=true;},true);
   el.addEventListener('pointerleave',()=>{if(g)return;mouse=null;hover=null;dirty=true;OB['pointer.intersection'].set(null);});
   window.addEventListener('keydown',e=>{if(mode!==MODES.INSIDE||e.target.tagName==='INPUT'||e.target.tagName==='TEXTAREA')return;
+    if(pickingScan()){
+      const direction={ArrowUp:'up',w:'up',ArrowDown:'down',s:'down',ArrowLeft:'left',a:'left',ArrowRight:'right',d:'right'}[e.key];
+      if(direction){e.preventDefault();e.stopImmediatePropagation();if(!e.repeat)moveEditDirection(direction);return;}
+    }
     if(e.key==='ArrowUp'||e.key==='w'){moveDirectional(1);e.preventDefault();}
     else if(e.key==='ArrowDown'||e.key==='s'){moveDirectional(-1);e.preventDefault();}
     else if(e.key==='ArrowLeft'||e.key==='a'){viewer.setYaw(viewer.getYaw()-20,300);e.preventDefault();}
     else if(e.key==='ArrowRight'||e.key==='d'){viewer.setYaw(viewer.getYaw()+20,300);e.preventDefault();}
-    else if(e.key==='Escape'){measureStart=null;tagPlacement=null;dirty=true;}});
+    else if(e.key==='Escape'){measureStart=null;tagPlacement=null;dirty=true;}},true);
   el.addEventListener('dblclick',e=>{if(pickingScan()||!hover||measureMode)return;viewer.lookAt(pitchOf(sub(hover.position,cam())),panoYaw(yawOf(sub(hover.position,cam()))),Math.max(30,viewer.getHfov()/2),500);});
 }
 let tagPlacement=null;
@@ -755,6 +873,17 @@ function setLabelsVisible(v){labelsVisible=!!v;if(fpv)fpv.lg.style.display=v?'':
 
 /* ---------- dollhouse (three.js module, lazy) ---------- */
 let dh=null,dhLoading=null,dhEntering=false;
+// No POI markers until the visitor selects a category.
+let overviewMarkers=[];
+window.navmeOverviewMode=()=>mode===MODES.DOLLHOUSE && !!dh;
+window.navmeOverviewViewport=rect=>{
+  if(mode===MODES.DOLLHOUSE)dh?.fitViewport?.(rect);
+};
+window.navmeOverviewMarkers=markers=>{
+  overviewMarkers=markers;
+  if(dh)dh.setTags(markers);
+};
+
 function snapshotDh(){if(!dh||!dh.renderer)return false;const gl=dh.renderer.domElement;if(!gl||!gl.width)return false;
   const c=xfCanvas();if(c.width!==gl.width||c.height!==gl.height){c.width=gl.width;c.height=gl.height;}
   xfx.drawImage(gl,0,0,c.width,c.height);c.style.transition='none';c.style.transform='none';c.style.opacity='1';return true;}
@@ -764,7 +893,9 @@ async function enterWalkthroughFromDollhouse(id,info={}){id=+id;if(!(id>=0&&id<S
     emit('dollhouse.pick',{sweep:id,point,source:info.source||'click',hitType:info.hitType||info.type||'sweep',screen:info.screen||null});
     const ms=reduceMotion.matches?0:(info.flyMs!=null?+info.flyMs:800);
     const desired=info.worldRotation || (info.rotation?{...info.rotation,y:worldYaw(info.rotation.y??viewer.getYaw(),id)}:null);
-    if(dh.flyToSweep)await dh.flyToSweep(id,{ms,handoff:true,hfov:viewer.getHfov(),worldRotation:desired});
+    // Warm the panorama while the overview is still visible; hand off before entering coarse geometry.
+    prefetchView(id,panoYaw(desired?.y??worldYaw(viewer.getYaw()),id),desired?.x??0,viewer.getHfov());
+    if(dh.flyToSweep)await dh.flyToSweep(id,{ms:ms*.65,stopProgress:.55,handoff:true,hfov:viewer.getHfov(),worldRotation:desired});
     const dhRot=dh.viewRotation?dh.viewRotation():undefined;
     const rot=dhRot?{...dhRot,y:panoYaw(dhRot.y,id)}:undefined;
     const snap=snapshotDh();
@@ -780,7 +911,7 @@ function ensureSurfaceTravel(){
 function ensureDollhouse(){if(dh)return Promise.resolve(dh);if(dhLoading)return dhLoading;
   const dhFile=/^dh[2345]$/.test(Q.get('dh')||'')?Q.get('dh'):undefined;
   dhLoading=import('./dollhouse.js?v=campus-overview1').then(mod=>mod.createDollhouse($('#dh'),{assetUrl:A,M,S,ROOMS,PLAN,dhFile,mobile:IS_MOBILE,touch:IS_TOUCH,onSweep:(id,info)=>enterWalkthroughFromDollhouse(id,Object.assign({source:'click'},info||{})),
-    onTag:id=>String(id).startsWith('category:')?emit('category.select',{id:String(id).slice(9)}):navigateTag(id),onTrimDrawn:b=>{trimAdd([Object.assign(b,{label:'Trim '+(OB['trim.data'].get().length+1)})]);}})).then(d=>{dh=d;d.setCurrent(cur);d.setTags(OB['tag.data'].get());d.setLabelsVisible(labelsVisible);
+    onTag:id=>String(id).startsWith('category:overviewpoi:')?window.parent.dispatchEvent(new CustomEvent('navme-overview-poi',{detail:String(id).slice(21)})):String(id).startsWith('category:')?emit('category.select',{id:String(id).slice(9)}):navigateTag(id),onTrimDrawn:b=>{trimAdd([Object.assign(b,{label:'Trim '+(OB['trim.data'].get().length+1)})]);}})).then(d=>{dh=d;d.setCurrent(cur);d.setTags(overviewMarkers||OB['tag.data'].get());d.setLabelsVisible(labelsVisible);
     d.setTrims(OB['trim.data'].get(),trimUI);$('#loading').style.display='none';return d;});
   return dhLoading;}
 
@@ -966,7 +1097,7 @@ let lastPose='';
 let lastSurfaceBroadcast=0;
 function loop(){requestAnimationFrame(loop);if(!viewer||cur<0)return;
   if(surfacePose){const now=performance.now();if(now-lastSurfaceBroadcast>=(IS_MOBILE?100:50)){lastSurfaceBroadcast=now;OB['camera.pose'].set(surfacePose);emit('camera.move',surfacePose);}return;}
-  const key=viewer.getYaw().toFixed(2)+':'+viewer.getPitch().toFixed(2)+':'+viewer.getHfov().toFixed(1)+':'+cur+':'+mode+':'+Boolean(pickingScan())+':'+(pickingScan()?window.frameElement.dataset.replacedScans:'');
+  const key=viewer.getYaw().toFixed(2)+':'+viewer.getPitch().toFixed(2)+':'+viewer.getHfov().toFixed(1)+':'+cur+':'+mode+':'+Boolean(pickingScan())+':'+(pickingScan()?window.frameElement.dataset.replacedScans+':'+window.frameElement.dataset.scanScope:'');
   if(key!==lastPose){lastPose=key;const s=S[cur];const pose={sweep:cur,mode,position:{x:s.x,y:s.y,z:s.z},rotation:{x:+viewer.getPitch().toFixed(2),y:+viewer.getYaw().toFixed(2)},worldRotation:{x:+viewer.getPitch().toFixed(2),y:+worldYaw(viewer.getYaw(),cur).toFixed(2)},hfov:+viewer.getHfov().toFixed(1)};
     OB['camera.pose'].set(pose);emit('camera.move',pose);dirty=true;wedgeUpdate(mini,2.2);if(mode===MODES.FLOORPLAN)wedgeUpdate(fpv,2.5);
     if(mouse&&!dragging&&mode===MODES.INSIDE)updateHover();}

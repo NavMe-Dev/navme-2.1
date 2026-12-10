@@ -198,7 +198,7 @@ function wfDbg(level, source, message, meta) {
         </header>
         <div class="mp-status" id="mpStatus" hidden></div>
         <div class="mp-frame-wrap">
-          <iframe id="mpFrame" title="Matterport digital twin" allow="xr-spatial-tracking;gyroscope;accelerometer;autoplay;fullscreen;clipboard-write" allowfullscreen webkitallowfullscreen mozallowfullscreen referrerpolicy="no-referrer-when-downgrade"></iframe>
+          <iframe id="mpFrame" title="Matterport digital twin" allow="xr-spatial-tracking;gyroscope;accelerometer;autoplay;fullscreen;clipboard-write" webkitallowfullscreen mozallowfullscreen referrerpolicy="no-referrer-when-downgrade"></iframe>
           <div id="mpBgLoading" class="mp-bg-loading" hidden><div class="mp-bg-spinner" aria-hidden="true"></div><div id="mpBgLoadingText"></div></div>
           <div id="mpDirArrow" class="mp-dir-arrow" hidden aria-hidden="true"><div class="mp-dir-arr" aria-hidden="true">➤</div></div>
           <div id="mpDistHud" class="mp-dist-hud" hidden aria-hidden="true"><span class="mp-dist-val" id="mpDistRem">—</span><span class="mp-dist-leg" id="mpDistLegRow" hidden><span class="mp-dist-sep" aria-hidden="true">·</span><span class="mp-dist-leg-val" id="mpDistLeg">—</span></span></div>
@@ -315,17 +315,32 @@ function wfDbg(level, source, message, meta) {
         const d=Math.hypot(p.x-q.x,p.y-q.y,(p.z||0)-(q.z||0));
         if(d<error){error=d;best=j;}
       }
-      cursor=best;actions.push({step,at:distances[best]});
+      // An elevator instruction spans the ride, not just its entry point.
+      // Ground-path coordinates are Z-up. Retain the action until the last
+      // vertical vertex before walking away from the landing.
+      let end=best;
+      if(step.type==='elevator'){
+        let direction=0;
+        for(let j=best+1;j<path.length;j++){
+          const a=path[j-1],b=path[j];
+          const rise=(b.z||0)-(a.z||0);
+          if(Math.hypot(b.x-path[best].x,b.y-path[best].y)>1.5 ||
+            Math.abs(rise)<.05 || (direction && Math.sign(rise)!==direction))break;
+          direction=Math.sign(rise);end=j;
+        }
+      }
+      cursor=best;actions.push({step,at:distances[best],end:distances[end]});
     }
     const arrived=isLast || index>=sweepNodes.length-1;
-    const upcoming=actions.filter(a=>a.at>=at-.3);
+    const upcoming=actions.filter(a=>a.at>=at-.3 ||
+      (a.step.type==='elevator' && a.end>a.at && at<a.end-.05));
     const action=upcoming[0],next=upcoming[1];
     const remaining=arrived?0:Math.max(0,total-at);
     const seconds=arrived?0:(routeWalkingSeconds!=null && total>0
       ?routeWalkingSeconds*remaining/total:remaining/1.35);
     return {arrived,remaining,seconds,distance:arrived?0:Math.max(0,(action?.at??total)-at),
       text:arrived?'You have arrived':(action?.step.text||'Continue to destination'),
-      icon:arrived?'location_on':(action?.step.icon||'straight'),
+      icon:arrived?'location_on':(action?.step.type==='elevator'?'elevator':action?.step.icon||'straight'),
       then:arrived?null:next?.step};
   }
 
@@ -454,7 +469,8 @@ function wfDbg(level, source, message, meta) {
     try {
       const url = new URL(String(value || ""));
       const match = url.pathname.match(/^\/maps\/([a-z0-9]+(?:-[a-z0-9]+)*)\/?$/i);
-      if (url.origin !== "https://navme-maps.onrender.com" || !match || match[1] !== buildingSlug) return "";
+      const expected = buildingSlug === "gcu" ? "gcu-omr" : buildingSlug;
+      if (url.origin !== "https://navme-maps.onrender.com" || !match || match[1] !== expected) return "";
       return url.origin + "/maps/" + match[1] + "/";
     } catch (_) { return ""; }
   }
@@ -606,7 +622,17 @@ function wfDbg(level, source, message, meta) {
 
     const buildingSlug = String((window.WF?.building?.slug || window.WF?.cfg?.slug || window.WF_CONFIG?.building || "")).trim();
     const requestedProvider = new URLSearchParams(location.search).get("tourProvider");
-    const linkedTourUrl = forceMatterport || (requestedProvider === "matterport" && !isIOSClient()) ? "" : await resolveNavmeTourUrl(buildingSlug);
+    // An explicit NavMe request must not wait on the optional Supabase media
+    // lookup. That lookup can be slow/unavailable on a local or mobile
+    // connection, leaving the page-level splash waiting forever even though
+    // the published map URL is deterministic.
+    const navmeMapSlug = buildingSlug === "gcu" ? "gcu-omr" : buildingSlug;
+    const explicitNavmeUrl = requestedProvider === "navme" && navmeMapSlug
+      ? "https://navme-maps.onrender.com/maps/" + encodeURIComponent(navmeMapSlug) + "/"
+      : "";
+    const linkedTourUrl = forceMatterport || (requestedProvider === "matterport" && !isIOSClient())
+      ? ""
+      : (explicitNavmeUrl || await resolveNavmeTourUrl(buildingSlug));
     if (linkedTourUrl) return { modelId, applicationKey:"", tourUrl:linkedTourUrl };
 
     // Fire the prototype config fetch and the platform endpoint fetch together — step 2
@@ -1076,17 +1102,29 @@ function wfDbg(level, source, message, meta) {
   }
 
   function rtFramedSweep(rtSweeps, anchor, look) {
-    const nearest = rtNearestSweep(rtSweeps, anchor);
+    // POI markers can sit slightly above or below the landing's camera height.
+    // Prefer that local level before the general ground-to-camera height range,
+    // which otherwise rejects a nearby landing and selects a higher stair scan.
+    const localLevel = rtSweeps.filter(sw => Math.abs(sw.position.y-anchor.y) <= 0.8
+      && Math.hypot(sw.position.x-anchor.x, sw.position.z-anchor.z) <= 3);
+    const nearest = localLevel.length
+      ? localLevel.reduce((best, sw) => !best ||
+          Math.hypot(sw.position.x-anchor.x, sw.position.z-anchor.z) <
+          Math.hypot(best.position.x-anchor.x, best.position.z-anchor.z) ? sw : best, null)
+      : rtNearestSweep(rtSweeps, anchor);
     if (!nearest || !look) return nearest;
     const distance = p => Math.hypot(p.position.x-look.x, p.position.z-look.z);
-    if (distance(nearest) >= 2.4) return nearest;
-    const linked = new Set(nearest.neighbours || []);
+    // Keep an already usable close view. Only step back when almost on the POI.
+    if (distance(nearest) >= 1.2) return nearest;
+    const linked = new Set((nearest.neighbours || []).map(String));
     let best = nearest, bestScore = Infinity;
     for (const sw of rtSweeps) {
-      if (!linked.has(sw.sid) || Math.abs(sw.position.y-anchor.y) > 0.8) continue;
+      if (!linked.has(String(sw.sid)) || Math.abs(sw.position.y-nearest.position.y) > 0.8) continue;
       const d = distance(sw);
-      if (d < 2.4 || d > 5.5) continue;
-      const score = Math.abs(d-3.5) + Math.hypot(sw.position.x-nearest.position.x, sw.position.z-nearest.position.z)*0.05;
+      const step = Math.hypot(sw.position.x-nearest.position.x, sw.position.z-nearest.position.z);
+      // A small local stand-back, never a distant scan across the room.
+      if (d < 1.2 || d > 3 || step > 2.5) continue;
+      const score = Math.abs(d-1.8) + step*0.2;
       if (score < bestScore) { best = sw; bestScore = score; }
     }
     return best;
@@ -1613,15 +1651,18 @@ function wfDbg(level, source, message, meta) {
       return ids;
     }
     function buildPreview(stops){
-      const excluded = excludedScans(stops);
       const ground=[], ordered=[];
       stops.forEach(({source,id,at},i)=>{
         if(i && Number.isInteger(at)){
           const prev=stops[i-1].at, dir=Math.sign(at-prev);
           if(Number.isInteger(prev) && dir)for(let j=prev+dir;j!==at;j+=dir){
             const point={...baseGround[j]};
-            if(excluded.has(String(point.scanId))) delete point.scanId;
-            if(excluded.has(String(point.photoId))) delete point.photoId;
+            // Authored stops own panorama visits. Intermediate mesh vertices
+            // retain the walking path, never stale automatic camera stops.
+            delete point.scanId;
+            delete point.photoId;
+            point.pause=false;
+            delete point.holdMs;
             ground.push(point);
           }
         }
@@ -1638,7 +1679,7 @@ function wfDbg(level, source, message, meta) {
       const panel=document.createElement('aside');
       panel.setAttribute('aria-label','Preview scanpoints');
       panel.style.cssText='position:fixed;left:max(8px,env(safe-area-inset-left));top:18%;z-index:2147483646;width:min(205px,65vw);max-height:66dvh;display:flex;flex-direction:column;gap:6px;padding:10px;background:white;color:#172033;border-radius:12px;box-shadow:0 3px 18px #0004;font:14px system-ui';
-      panel.innerHTML='<strong>Scanpoints · '+(profile==='step_free'?'Without stairs / elevator':'Stairs allowed')+'</strong><div data-list style="overflow:auto;max-height:30dvh"></div><small>Drag to look around. Tap a scan ring to move there.</small><button data-leg>Preview from previous point</button><button data-update>Update this scan point</button><button data-add>Add scan point</button><button data-delete>Delete selected point</button><small role="status"></small><button data-save>Save and preview</button><button data-cancel>Use saved stops</button>';
+      panel.innerHTML='<strong>Scanpoints · '+(profile==='step_free'?'Without stairs / elevator':'Stairs allowed')+'</strong><small>Nearest same-floor scan ring</small><label>Scan ID<input data-scan-search list="editorScanIds" placeholder="Search scan ID" style="width:100%;box-sizing:border-box;font-size:16px"></label><datalist id="editorScanIds"></datalist><button data-open-scan>Move to scan</button><div data-list style="overflow:auto;max-height:30dvh"></div><small>Drag to look around. Tap a scan ring to move there.</small><button data-leg>Preview from previous point</button><button data-update>Update this scan point</button><button data-add>Add scan point</button><button data-delete>Delete selected point</button><small role="status"></small><button data-save>Save and preview</button><button data-cancel>Use saved stops</button>';
       const list=panel.querySelector('[data-list]');
       const update=panel.querySelector('[data-update]'), save=panel.querySelector('[data-save]'), cancel=panel.querySelector('[data-cancel]'), status=panel.querySelector('[role=status]');
       const previewLeg=panel.querySelector('[data-leg]');
@@ -1646,6 +1687,20 @@ function wfDbg(level, source, message, meta) {
       const draft=readStops(saved), buttons=[];
       const add=panel.querySelector('[data-add]');
       const remove=panel.querySelector('[data-delete]');
+      const scanSearch=panel.querySelector('[data-scan-search]');
+      const openScan=panel.querySelector('[data-open-scan]');
+      const options=panel.querySelector('datalist');
+      for(const scan of scans){
+        const option=document.createElement('option');
+        option.value=String(scan.sid);
+        options.append(option);
+      }
+      openScan.onclick=()=>{
+        const id=scanSearch.value.trim();
+        if(locked)return;
+        if(!byId.has(id)){status.textContent='Choose a scan ID from the list.';return;}
+        visit(id);
+      };
       const serialize=()=>({version:2,replacedIds:[...excludedScans(draft)],stops:draft.map(({source,id,at})=>({
         source,id,sourceId:source===null?null:original[source],
         anchor:baseGround[at]?{x:baseGround[at].x,y:baseGround[at].y,z:baseGround[at].z||0}:null
@@ -1655,6 +1710,7 @@ function wfDbg(level, source, message, meta) {
       function lock(value){
         locked=value;
         document.body.classList.toggle('scan-editor-moving',locked);
+        openScan.disabled=locked;
         previewLeg.disabled=locked || active<1 || draft[active-1]?.id===null;
         for(const button of [...buttons,save,cancel])button.disabled=locked;
         update.disabled=locked || !viewed || viewed===draft[active]?.id;
@@ -1664,7 +1720,7 @@ function wfDbg(level, source, message, meta) {
       async function visit(id){
         viewed=null;lock(true);status.textContent='Moving to scan…';
         try{
-          await sdk.Sweep.moveTo(id,{transition:'transition.instant'});
+          await sdk.Sweep.moveTo(id,{transition:'transition.fly'});
           viewed=id;status.textContent='Viewing scan '+id;
         }catch(error){status.textContent=error.message || 'Could not open this scan.';}
         finally{lock(false);}
@@ -1795,6 +1851,7 @@ function wfDbg(level, source, message, meta) {
       function syncExcludedMarkers(){
         if(selectionFrame) selectionFrame.dataset.replacedScans=JSON.stringify([...excludedScans(draft)]);
       }
+      if(selectionFrame)selectionFrame.dataset.scanScope='nearby';
       syncExcludedMarkers();
       selectionFrame?.classList.add('scanpoint-picker');
       document.body.classList.add('scan-editor-open');
@@ -1812,7 +1869,7 @@ function wfDbg(level, source, message, meta) {
         choose(0);
       });
       subscription.cancel();
-      if(selectionFrame) delete selectionFrame.dataset.replacedScans;
+      if(selectionFrame){delete selectionFrame.dataset.replacedScans;delete selectionFrame.dataset.scanScope;}
       selectionFrame?.classList.remove('scanpoint-picker');
       document.body.classList.remove('scan-editor-open','scan-editor-moving');
       panel.remove();
@@ -4611,7 +4668,7 @@ function wfDbg(level, source, message, meta) {
       const inside = mode === "mode.inside" || mode === "inside";
       const key = inside ? "viewer.overview" : "viewer.startPreview";
       const label = previewLabel(key, inside ? "Overview" : "Walkthrough");
-      button.querySelector(".ms").textContent = inside ? "arrow_back" : "my_location";
+      button.querySelector(".ms").textContent = inside ? "view_in_ar" : "directions_walk";
       button.classList.toggle("on", inside);
       button.setAttribute("data-i18n-aria-label", key);
       button.setAttribute("aria-label", label);
@@ -4687,10 +4744,19 @@ function wfDbg(level, source, message, meta) {
       void warmMatterport(sourceId);
     }
     const tr = sdk.Sweep && sdk.Sweep.Transition;
-    // Direct POI selection does not need to load a corridor of travel geometry.
-    // Route previews still use their full photographic mesh transition.
-    const opts = { transition: navmeTourUrl ? "transition.fade" : ((tr && tr.FLY) || "transition.fly"), transitionTime: navmeTourUrl ? 350 : 1200 };
-    if(view.instant){opts.transition="transition.instant";opts.transitionTime=0;}
+    // Nearby POIs use the same photographic mesh flight as route preview.
+    // Long selections and route endpoint picks jump without a campus traversal.
+    const opts = { transition:(tr && tr.FLY)||"transition.fly", transitionTime:1200 };
+    let jump=!!view.instant;
+    if(navmeTourUrl&&!jump){
+      const pose=await sdk.Camera.getPose().catch(()=>null);
+      if(!current())return false;
+      if(pose?.position && !String(pose.mode||'').includes('dollhouse')){
+        const a=pose.position,b=sw.position;
+        jump=Math.hypot(a.x-b.x,a.y-b.y,a.z-b.z)>10;
+      }
+    }
+    if(jump){opts.transition="transition.instant";opts.transitionTime=0;}
     const separateTarget = face && ["x", "y", "z"].some(axis => +face[axis] !== +target[axis]);
     const savedRotation = navmeTourUrl && view.rotation;
     const rotation = savedRotation && Number.isFinite(savedRotation.pitch) && Number.isFinite(savedRotation.yaw)
@@ -4706,7 +4772,7 @@ function wfDbg(level, source, message, meta) {
       return false;
     }
     if (!current()) return false;
-    if (navmeTourUrl && rotation && !view.instant && sdk.Camera?.setRotation) {
+    if (navmeTourUrl && rotation && !jump && sdk.Camera?.setRotation) {
       try { await sdk.Camera.setRotation(rotation, {speed:650}); }
       catch (e) { console.warn("[MpBackground] POI arrival turn failed", e); }
       if (!current()) return false;
@@ -4838,18 +4904,22 @@ function wfDbg(level, source, message, meta) {
   }
   let cardPhotoQueue=Promise.resolve();
   const pendingCardPhotos=new Map();
-  function preparePoiCameraImage(poi){
+  function preparePoiCameraImage(poi, options = {}){
     if(!navmeTourUrl||!mpSdk||!poi)return Promise.resolve(null);
     const key=modelId+':'+String(poi.id),sdk=mpSdk,model=modelId;
     if(poiCameraImages.has(key))return Promise.resolve(poiCameraImages.get(key));
     if(pendingCardPhotos.has(key))return pendingCardPhotos.get(key);
+    const relevant=()=>sdk===mpSdk&&model===modelId&&!playing&&!previewPreparing&&(!options.isRelevant||options.isRelevant());
     const task=cardPhotoQueue.then(async()=>{
-      if(sdk!==mpSdk||model!==modelId||playing||previewPreparing)return null;
+      if(!relevant())return null;
+      // Give interaction and animation frames priority over background card photos.
+      await new Promise(resolve=>window.requestIdleCallback ? requestIdleCallback(resolve,{timeout:400}) : setTimeout(resolve,32));
+      if(!relevant())return null;
       let saved=capturedViewpoint(poi.camera_viewpoint);
       const cfg=window.WF?.cfg||{},slug=window.WF?.building?.slug||cfg.slug;
       if(slug){try{
         const base=(cfg.apiBase||window.WF_CONFIG?.apiBase||'/api/v1/public/').replace(/\/?$/,'/');
-        const response=await fetch(base+'buildings/'+encodeURIComponent(slug)+'/camera-viewpoints/'+encodeURIComponent(poi.id));
+        const response=await fetch(base+'buildings/'+encodeURIComponent(slug)+'/camera-viewpoints/'+encodeURIComponent(poi.id),{signal:AbortSignal.timeout(1500)});
         if(response.ok){const data=await response.json();if(data.status==='saved'&&data.model_id===model&&String(data.location_id)===String(poi.id))saved=capturedViewpoint(data.viewpoint);}
       }catch(_){}}
       if(saved?.model_id!==model)saved=null;
@@ -4858,7 +4928,7 @@ function wfDbg(level, source, message, meta) {
       const sweeps=await rtReadSweeps(sdk);
       const preferred=saved?.camera_position;
       const scan=preferred?rtNearestSweep(sweeps,{x:preferred.x,y:target.y,z:preferred.z}):rtFramedSweep(sweeps,target,face);
-      if(!scan||sdk!==mpSdk||playing||previewPreparing)return null;
+      if(!scan||!relevant())return null;
       const rotation=saved?{x:saved.camera_rotation.pitch,y:saved.camera_rotation.yaw}:facingRotationNavme(scan.position,face);
       if(!rotation)return null;
       const pose=await sdk.Camera.getPose({thumbnail:{scan:Number(scan.sid),yaw:-90-rotation.y,pitch:rotation.x}});

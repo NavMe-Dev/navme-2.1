@@ -2,6 +2,7 @@
 // ceiling cut, scan floor texture + architectural plan lines underneath, progressive chunk loading,
 // decluttered room labels, clickable sweep markers and tags. Falls back to legacy dollhouse.bin if dh2.json is missing.
 import * as THREE from './vendor/three.module.min.js';
+import {frameCampusOverview} from './campus-geometry.js';
 import {loadCampusOverview} from './campus-overview.js';
 import {OrbitControls} from './vendor/OrbitControls.js';
 async function inflate(buf){const ds=new DecompressionStream('deflate');return new Uint8Array(await new Response(new Blob([buf]).stream().pipeThrough(ds)).arrayBuffer());}
@@ -45,7 +46,25 @@ export async function createDollhouse(host,{assetUrl,M,S,ROOMS,PLAN,onSweep,onTa
   const renderer=new THREE.WebGLRenderer({antialias:!mobileDH,preserveDrawingBuffer:true,powerPreference:mobileDH?'low-power':'high-performance'});renderer.setPixelRatio(Math.min(mobileDH?1.25:2, window.__navmeDpr||devicePixelRatio));
   renderer.domElement.style.touchAction='none';
   host.insertBefore(renderer.domElement,host.firstChild);
-  const scene=new THREE.Scene();scene.background=new THREE.Color(0x15171b);
+  const scene=new THREE.Scene();
+  // Keep the overview visually tied to the host application's theme.  The
+  // viewer can be embedded in the dashboard or standalone map, so read the
+  // shared theme attribute/variables and react when the user toggles theme.
+  const themeBackground=()=>{
+    const root=document.documentElement, css=getComputedStyle(root);
+    const theme=root.dataset.theme||'';
+    const custom=css.getPropertyValue('--dollhouse-bg').trim();
+    const token=custom||css.getPropertyValue('--bg-app-gradient').trim();
+    const dark=theme==='dark'||document.body.classList.contains('dark')||(!theme&&!document.body.classList.contains('light'));
+    const color=/^(#|rgb|hsl|oklch|color\()/i.test(token)?token:(dark?'#000000':'#eef4fb');
+    return color;
+  };
+  const syncTheme=()=>{try{scene.background=new THREE.Color(themeBackground());}catch(_){scene.background=new THREE.Color(0x000000);}};
+  syncTheme();
+  window.addEventListener('navme-theme-change',syncTheme);
+  const themeObserver=new MutationObserver(syncTheme);
+  themeObserver.observe(document.documentElement,{attributes:true,attributeFilter:['data-theme','style','class']});
+  themeObserver.observe(document.body,{attributes:true,attributeFilter:['class','style']});
   const cam=new THREE.PerspectiveCamera(45,1,0.1,3000);cam.up.set(0,0,1);
   const ctl=new OrbitControls(cam,renderer.domElement);ctl.enableDamping=true;ctl.maxPolarAngle=Math.PI*0.47;ctl.screenSpacePanning=!!mobile;ctl.zoomToCursor=!mobile;ctl.enablePan=true;
   const floorLevels=[];
@@ -71,7 +90,7 @@ export async function createDollhouse(host,{assetUrl,M,S,ROOMS,PLAN,onSweep,onTa
   if(overview){
     stats.file='campus-overview';stats.firstChunkMs=Math.round(performance.now()-t0);
     bb.copy(overview.bounds);rest=overview.ready;
-    scene.background.set('#172622');cam.fov=64;cam.updateProjectionMatrix();
+    cam.fov=64;cam.updateProjectionMatrix();
   }else if(info){
     // Slightly larger splats close small gaps between sampled cloud points on
     // touch devices while retaining the source colour and normal detail.
@@ -136,9 +155,17 @@ export async function createDollhouse(host,{assetUrl,M,S,ROOMS,PLAN,onSweep,onTa
     return{el,r,pri:(r.scanned?1e6:0)+(r.sf||0),p:new THREE.Vector3(r.label[0],r.label[1],floorZ+0.2),w:0,h:0};}).sort((a,b)=>b.pri-a.pri);
   let labelsOn=true,visible=false,hovered=-1,current=-1,lastKey='',flying=false;
   // default camera: oblique view from the south fitted to the model
-  function home(){
+  function snapHome(){
+    const poiLabels=labels.filter(label=>label.numbered);
+    if(poiLabels.length){
+      const area=new THREE.Box3();
+      poiLabels.forEach(label=>area.expandByPoint(label.p));
+      area.expandByScalar(10);
+      frameCampusOverview(cam,ctl,area,[area]);
+      return;
+    }
     if(overview && allFloors){overview.home(cam,ctl);return;}
-    const asp=Math.max(0.5,host.clientWidth/Math.max(1,host.clientHeight));const tilt=38*Math.PI/180;
+    const asp=Math.max(0.5,host.clientWidth/Math.max(1,host.clientHeight));const tilt=89.9*Math.PI/180;
     const local=allFloors?S:S.filter(s=>Math.abs(s.floor-floorZ)<0.75);
     const xs=local.map(s=>s.x),ys=local.map(s=>s.y);
     const minX=xs.length?Math.min(...xs):c.x-sz.x/2,maxX=xs.length?Math.max(...xs):c.x+sz.x/2;
@@ -150,6 +177,15 @@ export async function createDollhouse(host,{assetUrl,M,S,ROOMS,PLAN,onSweep,onTa
     const half=Math.max((maxX-minX)/asp,(maxY-minY)*1.25,(maxZ-minZ)*1.4,20)*0.5;
     const dist=half/Math.tan(cam.fov*Math.PI/360)*1.2;
     ctl.target.set(cx,cy,midZ);cam.position.set(cx,cy-Math.sin(tilt)*dist,midZ+Math.cos(tilt)*dist);ctl.update();}
+  let homeMotion=null,viewportMotion=null;
+  function home(animate=false,duration=700){
+    const start=cam.position.clone(),target=ctl.target.clone(),q=cam.quaternion.clone();
+    homeMotion=null;snapHome();
+    if(!animate||!visible||matchMedia('(prefers-reduced-motion: reduce)').matches)return;
+    homeMotion={start,target,q,end:cam.position.clone(),endTarget:ctl.target.clone(),endQ:cam.quaternion.clone(),duration,at:performance.now()};
+    cam.position.copy(start);ctl.target.copy(target);cam.quaternion.copy(q);
+  }
+  ctl.addEventListener('start',()=>{homeMotion=null;});
   const ray=new THREE.Raycaster();const v2=new THREE.Vector2();const proj=new THREE.Vector3();
   const fplane=new THREE.Plane(new THREE.Vector3(0,0,1),-floorZ);const hitP=new THREE.Vector3();
   function inPoly(x,y,poly){let n=0;for(let i=0,j=poly.length-1;i<poly.length;j=i++){const yi=poly[i][1],yj=poly[j][1],xi=poly[i][0],xj=poly[j][0];
@@ -168,7 +204,7 @@ export async function createDollhouse(host,{assetUrl,M,S,ROOMS,PLAN,onSweep,onTa
   function eventRect(e){const r=renderer.domElement.getBoundingClientRect();return{r,nx:(e.clientX-r.left)/Math.max(1,r.width),ny:(e.clientY-r.top)/Math.max(1,r.height)};}
   function pick(e,hover=false){const {r,nx,ny}=eventRect(e);v2.set(nx*2-1,-(ny*2-1));ray.setFromCamera(v2,cam);
     const screen={x:e.clientX,y:e.clientY,nx,ny};
-    const mh=(ray.intersectObject(hits)[0]||ray.intersectObject(marks)[0]);
+    const mh=null;
     if(mh&&mh.instanceId!=null){const s=S[mh.instanceId];return{type:'sweep',hitType:'marker',id:mh.instanceId,point:{x:s.x,y:s.y,z:s.floor},screen};}
     const th=ray.intersectObjects(tagGroup.children)[0];
     if(th)return{type:'tag',hitType:'tag',id:th.object.userData.id,point:{x:th.point.x,y:th.point.y,z:th.point.z},screen};
@@ -240,7 +276,11 @@ export async function createDollhouse(host,{assetUrl,M,S,ROOMS,PLAN,onSweep,onTa
   renderer.domElement.addEventListener('touchend',endTap,{passive:true});
   renderer.domElement.addEventListener('touchcancel',()=>{down=null;},{passive:true});
   renderer.domElement.addEventListener('gesturestart',()=>{down=null;});
-  function resize(){const w=host.clientWidth,h=host.clientHeight;if(!w||!h)return;renderer.setSize(w,h);cam.aspect=w/h;cam.updateProjectionMatrix();
+  let renderWidth=0,renderHeight=0,renderDpr=0;
+  function resize(){const w=host.clientWidth,h=host.clientHeight;if(!w||!h)return;
+    const dpr=renderer.getPixelRatio();
+    if(w!==renderWidth||h!==renderHeight||dpr!==renderDpr){renderer.setSize(w,h);renderWidth=w;renderHeight=h;renderDpr=dpr;}
+    cam.aspect=w/h;cam.updateProjectionMatrix();
     uni.uScale.value=h*renderer.getPixelRatio()/(2*Math.tan(cam.fov*Math.PI/360));lastKey='';}
   let ctxLost=false;
   renderer.domElement.addEventListener('webglcontextlost',e=>{e.preventDefault();ctxLost=true;visible=false;const el=host.querySelector('#loading');if(el){el.style.display='flex';el.textContent='Restoring dollhouse…';}});
@@ -253,10 +293,21 @@ export async function createDollhouse(host,{assetUrl,M,S,ROOMS,PLAN,onSweep,onTa
       const d=cam.position.distanceTo(L.p);if(!L.r.scanned&&d>Math.max(22,camD*0.45)){el.style.display='none';continue;}
       tmp.copy(L.p).project(cam);if(!(tmp.z<1&&tmp.x>-1.05&&tmp.x<1.05&&tmp.y>-1.05&&tmp.y<1.05)){el.style.display='none';continue;}
       const x=(tmp.x+1)/2*w,y=(1-tmp.y)/2*h;if(!L.w){el.style.display='block';L.w=el.offsetWidth+6;L.h=el.offsetHeight+4;}
-      const R=[x-L.w/2,y-L.h/2,x+L.w/2,y+L.h/2];if(placed.some(q=>R[0]<q[2]&&R[2]>q[0]&&R[1]<q[3]&&R[3]>q[1])){el.style.display='none';continue;}
+      const R=[x-L.w/2,y-L.h/2,x+L.w/2,y+L.h/2];if(!L.numbered && placed.some(q=>R[0]<q[2]&&R[2]>q[0]&&R[1]<q[3]&&R[3]>q[1])){el.style.display='none';continue;}
       placed.push(R);el.style.display='block';el.style.left=x+'px';el.style.top=y+'px';}}
   let frameId=0;
-  function frame(){if(!visible)return;frameId=requestAnimationFrame(frame);if(!flying)ctl.update();renderer.render(scene,cam);
+  function frame(){if(!visible)return;frameId=requestAnimationFrame(frame);if(!flying){
+      if(viewportMotion){
+        const a=viewportMotion,t=Math.min(1,(performance.now()-a.at)/a.duration),u=t*t*(3-2*t);
+        const rect={};for(const k of ['left','top','width','height'])rect[k]=a.start[k]+(a.end[k]-a.start[k])*u;
+        applyViewport(rect);
+        if(t===1)viewportMotion=null;
+      }
+      if(homeMotion){const a=homeMotion,t=Math.min(1,(performance.now()-a.at)/(a.duration||700)),u=t*t*(3-2*t);
+        cam.position.lerpVectors(a.start,a.end,u);ctl.target.lerpVectors(a.target,a.endTarget,u);cam.quaternion.slerpQuaternions(a.q,a.endQ,u);
+        if(t===1){homeMotion=null;ctl.update();}
+      }else ctl.update();
+    }marks.visible=false;curMark.visible=false;hoverDisc.visible=false;renderer.render(scene,cam);
     const key=cam.position.toArray().map(v=>v.toFixed(2)).join()+labelsOn;if(key!==lastKey){lastKey=key;layoutLabels();}}
   function easeInOut(t){return t<0.5?2*t*t:1-Math.pow(-2*t+2,2)/2;}
   function viewRotation(){const d=ctl.target.clone().sub(cam.position);const L=Math.hypot(d.x,d.y,d.z)||1;
@@ -267,7 +318,7 @@ export async function createDollhouse(host,{assetUrl,M,S,ROOMS,PLAN,onSweep,onTa
   }
   async function flyToSweep(id,opts={}){
     id=+id;if(!(id>=0&&id<S.length))throw new Error('unknown sweep '+id);
-    finishEntry();
+    homeMotion=null;viewportMotion=null;finishEntry();
     const scan=S[id],eye=new THREE.Vector3(scan.x,scan.y,scan.z);
     const start=cam.position.clone(),startTarget=ctl.target.clone();
     const startQ=cam.quaternion.clone(),startFov=cam.fov;
@@ -293,12 +344,13 @@ export async function createDollhouse(host,{assetUrl,M,S,ROOMS,PLAN,onSweep,onTa
     await new Promise(resolve=>{
       function step(now){
         const t=ms?Math.min(1,(now-started)/ms):1;
-        const u=t*t*t*(t*(6*t-15)+10);
+        const progress=t*Math.max(.1,Math.min(1,opts.stopProgress??1));
+        const u=progress*progress*progress*(progress*(6*progress-15)+10);
         cam.position.lerpVectors(start,eye,u);
         cam.quaternion.slerpQuaternions(startQ,endQ,u);
         cam.fov=startFov+(endFov-startFov)*u;cam.updateProjectionMatrix();
         if(t<1)requestAnimationFrame(step);
-        else{ctl.target.copy(endTarget);renderer.render(scene,cam);resolve();}
+        else{ctl.target.copy(cam.position).add(new THREE.Vector3(0,0,-1).applyQuaternion(cam.quaternion));renderer.render(scene,cam);resolve();}
       }
       step(started);
     });
@@ -387,7 +439,26 @@ export async function createDollhouse(host,{assetUrl,M,S,ROOMS,PLAN,onSweep,onTa
   function getHitOptions(){return{screenRadius:hitOpts.screenRadius,touchScreenRadius:hitOpts.touchScreenRadius,clickToWalkthrough:!!hitOpts.clickToWalkthrough};}
   let firstShow=true;
   window.__dh={cam,ctl,marks,hits,S,home,stats,pick,pickAt,flyToSweep,viewRotation,setMarkerSize,getMarkerSize,setHitOptions,getHitOptions,renderer};
+  function applyViewport(rect){
+    Object.assign(host.style,{left:rect.left+'px',top:rect.top+'px',right:'auto',bottom:'auto',width:rect.width+'px',height:rect.height+'px'});
+    resize();
+  }
+  let viewportBounds='';
   return{
+    fitViewport(rect){
+      const key=[rect.left,rect.top,rect.width,rect.height].map(Math.round).join(',');
+      if(key===viewportBounds || flying)return;
+      const start={left:host.offsetLeft,top:host.offsetTop,width:host.clientWidth,height:host.clientHeight};
+      const animate=!!viewportBounds && visible && !matchMedia('(prefers-reduced-motion: reduce)').matches;
+      viewportBounds=key;viewportMotion=null;
+      applyViewport(rect);
+      home(animate,320);
+      if(animate){
+        viewportMotion={start,end:{...rect},at:performance.now(),duration:320};
+        applyViewport(start);
+      }
+      lastKey='';
+    },
     show(){if(visible)return;visible=true;resize();if(firstShow && overview)home();firstShow=false;lastKey='';frame();},
     hide(){visible=false;cancelAnimationFrame(frameId);},
     setCurrent(id){if(current>=0)marks.setColorAt(current,new THREE.Color(0xffffff));current=id;if(id>=0){marks.setColorAt(id,new THREE.Color(0xe53935));const s=S[id];curMark.position.set(s.x,s.y,s.floor+0.6);
@@ -400,9 +471,16 @@ export async function createDollhouse(host,{assetUrl,M,S,ROOMS,PLAN,onSweep,onTa
         const icon=categoryIcon(t.icon);icon.style.color=t.color||'#8ab4f8';el.appendChild(icon);
         const name=document.createElement('span');name.textContent=t.label;el.appendChild(name);
         el.style.cssText='display:flex;align-items:center;gap:7px;pointer-events:auto;border:1px solid #ffffff66;border-radius:18px;background:#18222deb;color:white;padding:8px 12px;font:600 12px system-ui;cursor:pointer;';
+        if(t.numbered){
+          el.textContent=t.label;
+          el.title=t.name;
+          el.setAttribute('aria-label',t.label+' '+t.name);
+          el.style.cssText='pointer-events:auto;border:2px solid white;border-radius:50%;background:'+t.color+';color:white;width:32px;height:32px;padding:0;font:700 13px system-ui;cursor:pointer;box-shadow:0 2px 5px #0005';
+        }
         el.onclick=e=>{e.stopPropagation();onTag(t.id);};lh.appendChild(el);
-        labels.unshift({el,r:{scanned:true},category:true,p:new THREE.Vector3(a.x,a.y,a.z),w:0,h:0});
+        labels.unshift({el,r:{scanned:true},category:true,numbered:!!t.numbered,p:new THREE.Vector3(a.x,a.y,a.z),w:0,h:0});
       }
+      if(visible&&!flying)home(true);
       lastKey='';for(const m of tagGroup.children){m.geometry.dispose();m.material.dispose();}tagGroup.clear();for(const t of tags){const a=t.anchorPosition;const m=new THREE.Mesh(new THREE.SphereGeometry(0.18,16,12),new THREE.MeshBasicMaterial({color:t.color||'#1e88e5'}));
       m.position.set(a.x,a.y,a.z);m.userData.id=t.id;tagGroup.add(m);}},
     setLabelsVisible(v){labelsOn=!!v;lastKey='';},

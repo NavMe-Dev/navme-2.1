@@ -969,3 +969,257 @@ body.scan-editor-open #mpOverlay { z-index:2147483644!important; pointer-events:
 body.scan-editor-open #mpOverlay .mp-frame-wrap > :not(#mpFrame) { pointer-events:none!important }
 body.scan-editor-open #mpFrame { pointer-events:auto!important }
 body.scan-editor-open.scan-editor-moving #mpFrame { pointer-events:none!important }
+
+/* Compact visitor panels. Mobile inputs stay at 16px to avoid iOS focus zoom. */
+body:not(.large){--panelW:360px}
+body:not(.large) .sheetbody{padding:8px 12px 12px}
+body:not(.large) h1.pname{font-size:18px;font-weight:500}
+body:not(.large) .prow{font-size:12px;margin-bottom:6px}
+body:not(.large) .actions{gap:6px;margin:8px 0}
+body:not(.large) .pill{font-size:13px;padding:7px 10px}
+body:not(.large) .pill .ms{font-size:19px}
+body:not(.large) .photo{max-height:160px;aspect-ratio:2.15;object-fit:cover;border-radius:9px;margin:6px 0}
+body:not(.large) .facts li{padding:8px 0;gap:8px;font-size:13px}
+body:not(.large) .chip{height:30px;padding:0 9px!important;font-size:12px}
+body:not(.large) .journey-panel{padding:8px;margin:6px 0}
+body:not(.large) .journey-heading{margin-bottom:8px}
+body:not(.large) .journey-heading h1{font-size:16px}
+body:not(.large) .route-guidance-main{padding:9px 11px;gap:8px}
+body:not(.large) .guidance-action{font-size:14px}
+.poi-description{margin:8px 0;padding:8px 10px;border-radius:9px;background:var(--bg2);font-size:13px;line-height:1.45}
+.poi-description summary{cursor:pointer;font-weight:500}
+.poi-description p{white-space:pre-wrap;overflow-wrap:anywhere;margin:6px 0 0;max-height:160px;overflow:auto}
+body.large .poi-description{font-size:17px}
+@media(max-width:767px){
+  body:not(.large) .sheetbody{padding-bottom:max(12px,env(safe-area-inset-bottom))}
+  .ui input,.ui textarea,.ui select{font-size:16px!important}
+  body:not(.large) .actions .pill{min-height:44px;box-sizing:border-box}
+}
+
+.department-count{display:block;font-size:11px;color:var(--txt2);margin-top:2px}.department-note{font-size:12px;line-height:1.4;margin:4px 0 10px}
+
+
+@media (prefers-reduced-transparency: reduce) {
+}
+
+
+#overviewDirectory{position:fixed;z-index:30;left:max(12px,env(safe-area-inset-left));top:116px;bottom:20px;width:clamp(260px,25vw,330px);display:flex;flex-direction:column;box-sizing:border-box;border:1px solid var(--line);border-radius:18px;background:var(--bg);color:var(--txt);box-shadow:var(--sh1);overflow:hidden;font:13px/1.4 system-ui}
+#overviewDirectory[hidden]{display:none}
+.overview-header{display:flex;align-items:center;gap:10px;padding:12px 14px;border-bottom:1px solid var(--line);flex-shrink:0}
+.overview-header>div{flex:1}.overview-header strong{display:block;font-size:15px}.overview-header small{display:block;color:var(--txt2);font-size:12px}
+#overviewDirectory button{font:inherit;cursor:pointer;color:inherit}
+.overview-collapse{display:grid;place-items:center;background:transparent;border:0;border-radius:50%;width:44px;height:44px}
+.overview-content{display:flex;flex-direction:column;min-height:0;padding:10px;gap:10px;overflow:auto}
+.overview-filter{display:block;font-size:12px;color:var(--txt2)}
+.overview-filter select{display:block;width:100%;min-height:44px;font-size:16px;padding:8px;border:1px solid var(--line);border-radius:10px;background:var(--bg);color:var(--txt);box-sizing:border-box}
+.overview-categories{max-height:180px;overflow:auto;flex-shrink:0}
+.overview-categories button,.overview-places button{display:flex;align-items:center;gap:8px;width:100%;min-height:44px;background:transparent;border:0;border-radius:10px;text-align:left;padding:8px}
+.overview-categories button[aria-pressed=true],.overview-places button:hover{background:var(--line)}
+.overview-categories i{width:10px;height:10px;border-radius:50%;flex-shrink:0}
+.overview-categories span,.overview-places button>span:first-of-type{flex:1;overflow-wrap:anywhere}
+.overview-categories small{color:var(--txt2)}
+.overview-places{overflow:auto;min-height:0;border-top:1px solid var(--line);padding-top:6px}
+.overview-places b{display:grid;place-items:center;min-width:30px;height:30px;border-radius:50%;color:white}
+#overviewDirectory button:focus-visible,#overviewDirectory select:focus-visible{outline:2px solid #1769c2;outline-offset:-2px}
+#overviewDirectory.collapsed{bottom:auto}#overviewDirectory.collapsed .overview-content{display:none}
+body.overview-directory-visible #sheet{visibility:hidden;pointer-events:none}
+@media(max-width:767px){
+ #overviewDirectory{left:max(8px,env(safe-area-inset-left));right:max(8px,env(safe-area-inset-right));top:auto;bottom:max(8px,env(safe-area-inset-bottom));width:auto;max-height:42dvh;border-radius:20px}
+ #overviewDirectory.collapsed{bottom:max(8px,env(safe-area-inset-bottom))}
+ .overview-header{padding:6px 12px}.overview-content{padding:8px 12px;gap:8px}.overview-categories{display:none}
+ .overview-places{max-height:19dvh;display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:4px}
+ .overview-places button{font-size:12px}.overview-places button>.ms{display:none}
+}
+@media(max-width:360px){.overview-places{grid-template-columns:1fr}}
+@media(max-height:500px) and (min-width:768px){#overviewDirectory{top:92px;bottom:8px}.overview-categories{max-height:70px}}
+
+
+/* Compact layout with category-first overview navigation. */
+body:not(.large){--panelW:320px}
+body:not(.large) .sheetbody{padding:8px 10px}
+body:not(.large) h1.pname{font-size:16px}
+body:not(.large) .actions{gap:5px;margin:6px 0}
+body:not(.large) .pill{font-size:12px;padding:6px 9px}
+body:not(.large) .pill .ms{font-size:17px}
+body:not(.large) .photo{max-height:132px;margin:5px 0}
+body:not(.large) .facts li{padding:6px 0;font-size:12px}
+body:not(.large) .chip{font-size:11px;height:28px;padding:0 8px!important}
+body:not(.large) .journey-panel{padding:6px;margin:4px 0}
+body:not(.large) .route-guidance-main{padding:7px 9px;gap:6px}
+body:not(.large) .guidance-action{font-size:13px}
+body:not(.large) .poi-description{font-size:12px;padding:7px 8px}
+#overviewDirectory{width:clamp(240px,22vw,290px);font-size:12px}
+.overview-header{padding:7px 10px;gap:7px}
+.overview-header strong{font-size:14px}.overview-header small{font-size:11px}
+.overview-content{padding:6px;gap:5px}
+.overview-categories{max-height:none;overflow:auto;flex-shrink:1}
+.overview-categories[hidden],.overview-places[hidden]{display:none!important}
+.overview-categories button,.overview-places button{min-height:36px;padding:6px;gap:7px}
+.overview-places b{min-width:25px;height:25px;font-size:12px}
+.overview-back{display:flex;align-items:center;gap:5px;background:transparent;border:0;padding:6px;text-align:left;min-height:36px}
+.overview-back .ms{font-size:18px}
+@media(max-width:767px){
+ #overviewDirectory{width:auto;max-height:36dvh}
+ .overview-categories{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:3px}
+ .overview-categories button{font-size:12px;min-height:44px}
+ .overview-places button,.overview-back{min-height:44px}
+ body:not(.large) .actions .pill{min-height:44px}
+}
+@media(max-width:360px){.overview-categories{grid-template-columns:1fr}}
+
+.overview-header{padding:3px 9px;gap:6px}
+.overview-header strong{font-size:12px;line-height:1.3}
+.overview-header>.ms{font-size:17px}
+.overview-collapse{display:flex;align-items:center;justify-content:center;gap:4px;width:auto;min-width:52px;height:36px;padding:0 4px;flex-shrink:0}
+.overview-collapse .ms{font-size:19px}
+.overview-count{font-size:11px;font-weight:600;color:var(--txt2)}
+@media(pointer:coarse){.overview-collapse{min-height:44px}}
+
+body.mp-bg-mode:not(.large) .actions-row1{gap:5px;padding:2px 0 6px}
+body.mp-bg-mode:not(.large) .actions-row1 .pill-sm{
+  box-sizing:border-box;height:34px;min-height:34px;font-size:12px;
+  gap:4px;padding:0 7px!important;line-height:1.2;
+}
+body.mp-bg-mode:not(.large) .actions-row1 .pill-sm .ms{font-size:16px;flex-shrink:0}
+body.mp-bg-mode:not(.large) .actions-row1 .pill-icon{width:32px;min-width:32px;padding:0!important}
+@media(pointer:coarse){
+  body.mp-bg-mode:not(.large) .actions-row1 .pill-sm{height:40px;min-height:40px}
+  body.mp-bg-mode:not(.large) .actions-row1 .pill-icon{width:36px;min-width:36px}
+}
+
+/* Compact route fields; retain 16px text to avoid iPhone focus zoom. */
+body:not(.large) .dirbox{padding:6px;border-radius:12px}
+body:not(.large) .dirbox .dirfields{gap:4px}
+body:not(.large) .dirbox .dfield{height:34px;min-height:34px;gap:6px;padding:0}
+body:not(.large) .dirbox .dfield input{height:34px;padding:4px 7px;font-size:16px!important;line-height:1.25;border-radius:7px}
+body:not(.large) .dirbox .dfield>.ms{width:18px;font-size:16px}
+body:not(.large) .dirbox .from-field::after{left:8px;top:26px;height:16px}
+body:not(.large) .dirbox .dir-side-btns{gap:4px;padding-top:0}
+body:not(.large) .dirbox .dir-side-btns .ib{width:34px;height:34px;min-height:34px}
+body:not(.large) .dirbox .dir-side-btns .ms{font-size:20px}
+body:not(.large) .dirbox #btnDirBack{margin-top:19px;width:28px}
+@media(pointer:coarse){
+ body:not(.large) .dirbox .dfield,body:not(.large) .dirbox .dfield input{height:36px;min-height:36px}
+ body:not(.large) .dirbox .dirfields{gap:8px}
+ body:not(.large) .dirbox .dir-side-btns{gap:0}
+ body:not(.large) .dirbox .dir-side-btns .ib{width:44px;height:44px;min-height:44px}
+ body:not(.large) .dirbox .from-field::after{top:27px;height:22px}
+}
+
+/* Render route text at 14px while retaining a 16px input font for iOS focus. */
+body:not(.large) .dirbox .dfield{display:grid;grid-template-columns:18px minmax(0,1fr);column-gap:6px}
+body:not(.large) .dirbox .dfield input{
+ grid-column:2;grid-row:1;justify-self:start;width:114.285714%;max-width:none;
+ height:38.857143px;min-height:38.857143px;font-size:16px!important;
+ transform:scale(.875);transform-origin:left center;
+}
+[dir=rtl] body:not(.large) .dirbox .dfield input,body[dir=rtl]:not(.large) .dirbox .dfield input{transform-origin:right center}
+@media(pointer:coarse){
+ body:not(.large) .dirbox .dfield input{height:41.142857px;min-height:41.142857px}
+}
+
+/* Compact mobile route summary: keep the map visible; expand for instructions. */
+@media(max-width:767px){
+ body:not(.large) .dirbox{padding:4px 6px}
+ body:not(.large) .dirbox .dirfields{gap:3px}
+ body:not(.large) .dirbox .dfield{height:32px;min-height:32px}
+ body:not(.large) .dirbox .dfield input{height:36.571429px;min-height:36.571429px;font-size:16px!important}
+ body:not(.large) .dirbox .dir-side-btns .ib{width:32px;height:32px;min-height:32px}
+ body:not(.large) .dirbox .from-field::after{top:25px;height:12px}
+ body:not(.large) .dirbox #btnDirBack{margin-top:17px}
+ body:not(.large) .ui .dir-add-destination{min-height:26px;margin:1px 32px 0 28px;gap:6px;font-size:12px}
+ body:not(.large) .dir-add-destination .ms{font-size:18px}
+ body:not(.large).dir .chips{gap:5px;padding:4px 2px}
+ body:not(.large).dir .chip{height:28px;padding:0 8px!important;font-size:11px}
+ body:not(.large) .sheet.route-summary .handle{padding:5px 0 3px}
+ body:not(.large) .sheet.route-summary .sheetbody{padding:0 10px max(6px,env(safe-area-inset-bottom,0px));display:grid;grid-template-columns:auto minmax(0,1fr);align-content:start;column-gap:8px}
+ body:not(.large) .route-summary .route-mode-tabs{grid-column:1;margin:0!important;padding:0;border:0;gap:3px}
+ body:not(.large) .ui .route-summary .route-profile{min-width:48px;min-height:34px;padding:0 3px;gap:0}
+ body:not(.large) .route-summary .route-profile>.ms{width:30px;height:20px;font-size:18px}
+ body:not(.large) .route-summary .route-mode-time{font-size:10px}
+ body:not(.large) .route-summary .route-head{grid-column:2;align-items:center;justify-content:flex-end;padding-right:26px;min-width:0}
+ body:not(.large) .route-summary .route-head .big{font-size:19px}
+ body:not(.large) .route-summary[data-state="peek"] .route-head .badge{display:none}
+ body:not(.large) .route-summary .route-head .muted{font-size:10px}
+ body:not(.large) .route-summary .sheetbody>.muted{grid-column:1/-1;font-size:11px;line-height:16px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+ body:not(.large) .route-summary .sheet-close{top:9px;right:4px;width:30px;height:30px}
+ body:not(.large) .route-summary .sheet-close .ms{font-size:20px}
+ body:not(.large) .route-summary .route-actions-primary{grid-column:1/-1;display:grid;gap:4px;padding:3px 0 2px;grid-template-columns:minmax(0,1fr) minmax(0,1fr) 32px}
+ body:not(.large) .route-summary .route-actions-primary .pill-sm{height:30px;min-height:30px;font-size:12px;gap:4px;padding:0 6px!important}
+ body:not(.large) .route-summary .route-actions-primary .route-action-wide{height:26px;min-height:26px}
+ body:not(.large) .route-summary .route-actions-primary .route-share{width:30px;height:30px}
+ body:not(.large) .route-summary .route-actions-secondary,body:not(.large) .route-summary .steps{grid-column:1/-1}
+ body:not(.large) .route-summary .route-actions-secondary{padding:0;gap:4px}
+ body:not(.large) .route-summary[data-state="peek"] .steps{margin-top:12px}
+}
+
+/* Category views use real, lazy-loaded campus photography. */
+.overview-categories{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;align-content:start;grid-auto-rows:max-content}
+#overviewDirectory .overview-category-card{display:flex;flex-direction:column;align-items:stretch;gap:0;padding:0;min-width:0;min-height:114px;height:auto;border:1px solid var(--line);border-radius:10px;overflow:hidden;background:var(--bg)}
+.overview-card-photo{position:relative;display:grid;place-items:center;width:100%;height:auto;aspect-ratio:4 / 3;flex:none!important;overflow:hidden;background:var(--bg2);color:var(--txt2)}
+.overview-card-photo>.ms{font-size:26px;flex:none}
+.overview-card-photo img{position:absolute;inset:0;width:100%;height:100%;object-fit:cover}
+.overview-card-photo img[hidden]{display:none}
+.overview-card-copy{display:flex;align-items:center;gap:5px;padding:7px;min-height:36px;box-sizing:border-box;flex:none!important}
+.overview-card-copy>span{font-size:11px;font-weight:600;line-height:1.3;min-width:0}
+.overview-card-copy small{font-size:10px;flex:none}
+.overview-card-copy i{width:7px;height:7px;flex:none}
+
+/* POI detail photos: one taller main view and a separate swipeable gallery. */
+body .sheetbody [data-poi-camera-photo] .poi-main-photo{display:block;width:100%;height:auto;max-height:none;aspect-ratio:4 / 3;object-fit:cover;border-radius:10px;margin:8px 0}
+.poi-photo-cards{display:flex;gap:8px;overflow-x:auto;overflow-y:hidden;scroll-snap-type:x proximity;overscroll-behavior-x:contain;touch-action:pan-x pan-y;padding:0 0 6px;margin-bottom:6px;scrollbar-width:thin}
+.poi-photo-card{flex:0 0 42%;min-width:110px;max-width:170px;margin:0;border-radius:9px;overflow:hidden;background:var(--bg2);scroll-snap-align:start;border:1px solid var(--line)}
+.poi-photo-card img{display:block;width:100%;height:auto;aspect-ratio:4 / 3;object-fit:cover}
+.poi-photo-cards:focus-visible{outline:2px solid var(--blue);outline-offset:2px}
+
+/* Explore drawer and its controls share the same measured top edge. */
+.overview-handle{display:none}
+@media(max-width:767px){
+ #overviewDirectory{max-height:82dvh}
+ #overviewDirectory .overview-handle{display:flex;justify-content:center;align-items:center;flex:none;width:100%;height:22px;min-height:22px;padding:0;border:0;background:transparent;touch-action:none;cursor:ns-resize}
+ .overview-handle>span{display:block;width:36px;height:4px;border-radius:3px;background:var(--line)}
+ #overviewDirectory .overview-content{flex:1;min-height:0}
+ body.overview-directory-visible .ctrls.cbot{bottom:var(--overview-controls-bottom,calc(36dvh + 16px));gap:6px;transition:none}
+ body.overview-dragging{user-select:none;-webkit-user-select:none}
+}
+
+/* One compact route-action row, with AR beside Walkthrough. */
+body:not(.large) .route-summary .actions.route-actions-primary{display:grid;grid-template-columns:minmax(0,.85fr) minmax(0,1.15fr) minmax(0,1fr) 32px;align-items:center;gap:4px;min-height:44px;box-sizing:border-box;overflow:visible;margin:2px 0;padding:4px 0}
+body:not(.large) .route-summary .route-actions-primary .pill-sm{width:100%;height:36px;min-height:36px;font-size:11px;gap:3px;padding:0 4px!important;grid-column:auto;box-sizing:border-box;justify-content:center}
+body:not(.large) .route-summary .route-actions-primary .pill-sm .ms{font-size:15px}
+body:not(.large) .route-summary .route-actions-primary .walkthrough-footsteps{width:15px;height:15px}
+body:not(.large) .route-summary .route-actions-primary .route-share{width:32px;height:36px;min-height:36px;margin:0;box-sizing:border-box}
+
+@media(max-width:767px){
+ #overviewDirectory .overview-places{max-height:none;flex:1;align-content:start;grid-auto-rows:max-content}
+ #overviewDirectory .overview-categories{flex:1}
+ #overviewDirectory{transition:height .28s cubic-bezier(.2,.8,.2,1)}
+ body.overview-dragging #overviewDirectory{transition:none}
+}
+@media(prefers-reduced-motion:reduce){#overviewDirectory{transition:none}}
+
+@media(max-width:767px){
+ body:not(.large) .sheet.route-summary .sheetbody{grid-auto-rows:max-content;min-height:0}
+}
+
+/* Give route entry and summary room to breathe on phones. */
+@media(max-width:767px){
+ body:not(.large) .dirbox{padding:8px}
+ body:not(.large) .dirbox .dirfields{gap:6px}
+ body:not(.large) .dirbox .dfield{height:38px;min-height:38px}
+ body:not(.large) .dirbox .dfield input{height:43.428571px;min-height:43.428571px;font-size:16px!important}
+ body:not(.large) .dirbox .dir-side-btns{gap:6px}
+ body:not(.large) .dirbox .dir-side-btns .ib{width:38px;height:38px;min-height:38px}
+ body:not(.large) .dirbox .from-field::after{top:29px;height:19px}
+ body:not(.large) .dirbox #btnDirBack{margin-top:23px}
+ body:not(.large) .ui .dir-add-destination{min-height:32px;margin-top:4px;font-size:13px}
+ body:not(.large).dir .chips{padding:6px 2px;gap:6px}
+ body:not(.large).dir .chip{height:30px;padding:0 10px!important}
+ body:not(.large) .sheet.route-summary .sheetbody{padding:5px 10px max(10px,env(safe-area-inset-bottom,0px));row-gap:4px}
+ body:not(.large) .ui .route-summary .route-profile{min-height:40px;gap:3px}
+ body:not(.large) .route-summary .actions.route-actions-primary{margin:4px 0;min-height:46px}
+ body:not(.large) .sheet.route-summary .handle{padding:7px 0 5px}
+}
+
+/* Navigation and arrival banners use equal safe-area margins. */
+.route-guidance{left:max(10px,env(safe-area-inset-left,0px));right:max(10px,env(safe-area-inset-right,0px));width:auto;max-width:none}
