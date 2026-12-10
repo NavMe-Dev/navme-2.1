@@ -263,14 +263,23 @@ function snapshot(){const r=viewer.getRenderer();if(!r)return false;const gl=r.g
   r.render(viewer.getPitch()*D2R,viewer.getYaw()*D2R,viewer.getHfov()*D2R); // the drawing buffer is valid until this task ends
   xfx.drawImage(gl,0,0,c.width,c.height);c.style.transition='none';c.style.transformOrigin='50% 50%';c.style.transform='none';c.style.opacity='1';return true;}
 const FACE_ORDER=['f','r','b','l','u','d'];
-function loadFaceImg(url){return new Promise(res=>{const i=new Image();i.crossOrigin='anonymous';i.decoding='async';i.onload=()=>res(i);i.onerror=()=>res(null);i.src=url;});}
-async function loadPreviewFaces(id,ms){
+const previewFaceCache=new Map();
+function loadFaceImg(url){return new Promise(res=>{const i=new Image();let settled=false;
+  const finish=value=>{if(settled)return;settled=true;clearTimeout(timer);i.onload=i.onerror=null;res(value);};
+  const timer=setTimeout(()=>finish(null),12000);
+  i.crossOrigin='anonymous';i.decoding='async';i.onload=()=>finish(i);i.onerror=()=>finish(null);i.src=url;
+});}
+async function loadPreviewFaces(id){
+  if(previewFaceCache.has(id))return previewFaceCache.get(id);
   const base=A('tiles/'+pad(id));
-  const L1=Promise.all(FACE_ORDER.map(f=>loadFaceImg(`${base}/1/${f}0_0.webp`)));
-  const faces=await Promise.race([L1,new Promise(r=>setTimeout(()=>r(null),ms||900))]);
-  if(faces&&faces.some(Boolean))return faces;
-  const fb=await Promise.all(FACE_ORDER.map(f=>loadFaceImg(`${base}/1/${f}0_0.webp`)));
-  return fb.some(Boolean)?fb:null;}
+  const promise=Promise.all(FACE_ORDER.map(f=>loadFaceImg(`${base}/1/${f}0_0.webp`))).then(faces=>{
+    if(!faces.every(Boolean))previewFaceCache.delete(id);
+    return faces.some(Boolean)?faces:null;
+  });
+  previewFaceCache.set(id,promise);
+  while(previewFaceCache.size>((IS_MOBILE||LOW_MEM)?3:6))previewFaceCache.delete(previewFaceCache.keys().next().value);
+  return promise;
+}
 function sampleCube(faces,bufs,d){
   const ax=Math.abs(d[0]),ay=Math.abs(d[1]),az=Math.abs(d[2]);let f,z,u,v;
   if(ax>=ay&&ax>=az){if(d[0]>0){f=0;z=d[0];u=-d[1];v=d[2];}else{f=2;z=-d[0];u=d[1];v=d[2];}}
@@ -280,7 +289,7 @@ function sampleCube(faces,bufs,d){
   let pu=(u/z*0.5+0.5)*(b.w-1),pv=((1-v/z)*0.5)*(b.h-1);
   pu=Math.max(0,Math.min(b.w-1,pu));pv=Math.max(0,Math.min(b.h-1,pv));
   const x=pu|0,y=pv|0,i=(y*b.w+x)*4;return [b.data[i],b.data[i+1],b.data[i+2]];}
-function drawPreview(c,faces,yaw,pitch,hfov){
+async function drawPreview(c,faces,yaw,pitch,hfov){
   if(!faces||!faces.some(Boolean)||!c)return false;
   const bufs=faces.map(im=>{if(!im)return null;const cv=document.createElement('canvas');cv.width=im.naturalWidth||im.width;cv.height=im.naturalHeight||im.height;const g=cv.getContext('2d');g.drawImage(im,0,0);try{return{w:cv.width,h:cv.height,data:g.getImageData(0,0,cv.width,cv.height).data};}catch(e){return null;}});
   if(!bufs.some(Boolean))return false;
@@ -290,7 +299,7 @@ function drawPreview(c,faces,yaw,pitch,hfov){
   const tx=Math.tan(hfov*D2R/2),ty=tx*H/W;
   const tw=Math.max(160,Math.min(640,W>>1)),th=Math.max(90,Math.round(tw*H/W));
   const tmp=document.createElement('canvas');tmp.width=tw;tmp.height=th;const tctx=tmp.getContext('2d');const id=tctx.createImageData(tw,th),data=id.data;
-  for(let j=0;j<th;j++){const ny=1-(2*(j+0.5)/th);
+  for(let j=0;j<th;j++){if(j && j%16===0)await new Promise(resolve=>setTimeout(resolve,0));const ny=1-(2*(j+0.5)/th);
     for(let i=0;i<tw;i++){const nx=2*(i+0.5)/tw-1;const dx=F[0]+R[0]*nx*tx+U[0]*ny*ty,dy=F[1]+R[1]*nx*tx+U[1]*ny*ty,dz=F[2]+R[2]*nx*tx+U[2]*ny*ty;
       const rgb=sampleCube(faces,bufs,[dx,dy,dz]),o=4*(j*tw+i);data[o]=rgb[0];data[o+1]=rgb[1];data[o+2]=rgb[2];data[o+3]=255;}}
   tctx.putImageData(id,0,0);xfx.imageSmoothingEnabled=true;xfx.drawImage(tmp,0,0,W,H);
@@ -377,7 +386,7 @@ function flightCameraPath(ids,scanStops){
 }
 async function goTo1(id,opts={}){
   id=+id;if(!(id>=0&&id<S.length))throw new Error('unknown sweep '+id);
-  if(mode===MODES.DOLLHOUSE&&!opts.fromDollhouse)
+  if(mode===MODES.DOLLHOUSE&&!opts.fromDollhouse&&!['instant','transition.instant'].includes(opts.transition))
     return enterWalkthroughFromDollhouse(id,{...opts,queued:true});
   let kind=String(opts.transition||'fly').replace(/^transition\./,'');
   kind=kind==='instant'||reduceMotion.matches?'instant':kind==='fade'?'fade':'fly';
@@ -404,7 +413,7 @@ async function goTo1(id,opts={}){
     if(opts.fromDollhouse&&opts.dhSnap){st.preview=true;st.mode='dollhouse-fly';setMode(MODES.INSIDE,{transition:'instant'});if(kind==='fly')kind='fade';st.kind=kind;}
     else{const facesP=loadPreviewFaces(id,800);
     if(c.width<16){const r=viewer.getRenderer(),gl=r&&r.getCanvas();if(gl&&gl.width){c.width=gl.width;c.height=gl.height;}else{const dpr=window.__navmeDpr||1;c.width=Math.max(16,Math.round((c.clientWidth||innerWidth)*dpr));c.height=Math.max(16,Math.round((c.clientHeight||innerHeight)*dpr));}}
-    const faces=await facesP;st.preview=drawPreview(c,faces,yaw,pitch,hf);
+    const faces=await facesP;st.preview=await drawPreview(c,faces,yaw,pitch,hf);
     setMode(MODES.INSIDE,{transition:'instant'});if(kind==='fly')kind='fade';st.kind=kind;}}
   let done=false;
   if(kind==='fly'&&!fromOther&&cur>=0&&T>0){

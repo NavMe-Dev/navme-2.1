@@ -130,7 +130,7 @@
     function ensureNavmesh(profile = 'default') {
       if (!window.WFNav) return null;
       if (navPromise && requestedProfile === profile) return navPromise;
-      if (!navPromise && WFNav.navmeshReady(profile)) return Promise.resolve();
+      // Resolve the active upload for each new route, reusing its binary if unchanged.
       if (warmTimer) { clearTimeout(warmTimer); warmTimer = null; }
       requestedProfile = profile;
       // Serialize imports: Recast owns one mesh, so overlapping loads must not
@@ -247,7 +247,7 @@
         from = { name: "My location", sdk: { x: lastLoc.x, y: fm.elevation || 0, z: -lastLoc.y } };
       }
       if (!from || !to) return null;
-      if ((!WFNav.navmeshReady(profile) || navPromise) && !opts._waited) {
+      if (!opts._waited) {
         const p = ensureNavmesh(profile);
         if (p) {
           const el=$("routeSummary"); if(el) el.textContent="Preparing the navigation route…";

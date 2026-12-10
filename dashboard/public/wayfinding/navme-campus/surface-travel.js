@@ -140,12 +140,13 @@ export async function createSurfaceTravel({host,assetUrl,S,mobile,onPose,preferP
       const packed=new Uint16Array(buffer,0,positions.length);
       for(let axis=0;axis<3;axis++){
         const scale=(tile.max[axis]-tile.min[axis])/65535;
-        for(let i=axis;i<positions.length;i+=3)positions[i]=tile.min[axis]+scale*packed[i];
+        for(let i=axis;i<positions.length;i+=3){positions[i]=tile.min[axis]+scale*packed[i];if(i>axis&&(i-axis)%49152===0){await new Promise(resolve=>setTimeout(resolve,0));if(!current())return;}}
       }
     }else{
       const raw=new Float32Array(buffer);
       for(let i=0,j=0;i<positions.length;i+=3,j+=5){
         positions[i]=raw[j];positions[i+1]=raw[j+1];positions[i+2]=raw[j+2];
+        if(i>0&&i%49152===0){await new Promise(resolve=>setTimeout(resolve,0));if(!current())return;}
       }
     }
     const geometry=new THREE.BufferGeometry();

@@ -37,7 +37,7 @@
     if (navMesh && navKey === (key || url)) return navMesh;
     if (!initPromise) initPromise = rt().init();
     await initPromise;
-    var res = await fetch(url);
+    var res = await fetch(url, {cache: "no-store"});
     if (!res.ok) throw new Error("navmesh download failed (" + res.status + ")");
     var bytes = new Uint8Array(await res.arrayBuffer());
     if (bytes[0] === 0x1f && bytes[1] === 0x8b) {

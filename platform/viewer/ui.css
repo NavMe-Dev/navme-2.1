@@ -405,7 +405,6 @@ body.dir .ctop{top:182px}
 .sheet[data-state=full]~.cbot{display:none}
 @media (max-width:767px){.zoomg{display:none!important}body.dir .pop{top:182px}body.nav .ctop{top:120px}}
 .zoomg{display:none!important}
-body.mp-sheet-shift .mp-frame-wrap{transform:translateY(-14vh);transition:transform .22s ease}
 @media (min-width:768px){.ctop{top:12px!important;right:12px}.pop{top:12px!important;bottom:auto!important;right:66px}}
 
 /* ---------- Matterport Tour interior overlay ---------- */

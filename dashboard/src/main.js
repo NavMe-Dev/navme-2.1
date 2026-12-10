@@ -3312,6 +3312,20 @@ function bootEditor(container) {
 
       statusBar.show(t('main.session.loading3dViewer'), 'loading');
       formUI.hide();
+      if (new URLSearchParams(location.search).get('editor') === 'navmesh') {
+        const host = document.createElement('main');
+        host.setAttribute('aria-label','MultiSet map');
+        host.style.cssText='position:fixed;inset:0;z-index:999;background:#18202b;overflow:hidden';
+        document.body.append(host);
+        initScene(host);
+        applySceneTheme(getTheme());
+        const { mountNavmeshEditor } = await import('./ui/navmesh-editor.js');
+        mountNavmeshEditor(loadRawMapMesh(token, creds.mapCode, createMapLoadCallbacks({statusBar,isActive:()=>host.isConnected})).then(result => {
+          if (!result.ok) throw Error(result.error || 'MultiSet map could not load.');
+          scheduleFrameCameraToMap();
+        }));
+        return;
+      }
       dashboard.show();
       initScene(dashboard.viewport);
       applySceneTheme(getTheme());

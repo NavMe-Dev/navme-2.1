@@ -97,7 +97,7 @@
     try {
       const sbUrl = "https://somapziltsuylyaudxex.supabase.co/rest/v1";
       const sbKey = "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6InNvbWFwemlsdHN1eWx5YXVkeGV4Iiwicm9sZSI6ImFub24iLCJpYXQiOjE3OTYxODk1NzgsImV4cCI6MjExMTc2NTU3OH0.4Ewy_MQDJ5Ms0IyQQ68H5K9Ik4riazHq5e-XhOLT_rY";
-      window.WF_SUPABASE = { url: sbUrl, anonKey: sbKey };
+      window.WF_SUPABASE = { url: sbUrl, anonKey: sbKey, navmeshProject: "Uncc_Navme", buildingSlug: "uncc-main-campus" };
       const hdrs = { apikey: sbKey, Authorization: "Bearer " + sbKey };
       const [catsRes, poisRes, linksRes, facRes] = await Promise.all([
         fetch(sbUrl + "/navme_categories?select=*&order=sort_order.asc,name.asc", { headers: hdrs }),

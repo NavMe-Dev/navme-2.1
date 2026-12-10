@@ -4687,7 +4687,10 @@ function wfDbg(level, source, message, meta) {
       void warmMatterport(sourceId);
     }
     const tr = sdk.Sweep && sdk.Sweep.Transition;
-    const opts = { transition: (tr && tr.FLY) || "transition.fly", transitionTime: 1200 };
+    // Direct POI selection does not need to load a corridor of travel geometry.
+    // Route previews still use their full photographic mesh transition.
+    const opts = { transition: navmeTourUrl ? "transition.fade" : ((tr && tr.FLY) || "transition.fly"), transitionTime: navmeTourUrl ? 350 : 1200 };
+    if(view.instant){opts.transition="transition.instant";opts.transitionTime=0;}
     const separateTarget = face && ["x", "y", "z"].some(axis => +face[axis] !== +target[axis]);
     const savedRotation = navmeTourUrl && view.rotation;
     const rotation = savedRotation && Number.isFinite(savedRotation.pitch) && Number.isFinite(savedRotation.yaw)
@@ -4703,7 +4706,7 @@ function wfDbg(level, source, message, meta) {
       return false;
     }
     if (!current()) return false;
-    if (navmeTourUrl && rotation && sdk.Camera?.setRotation) {
+    if (navmeTourUrl && rotation && !view.instant && sdk.Camera?.setRotation) {
       try { await sdk.Camera.setRotation(rotation, {speed:650}); }
       catch (e) { console.warn("[MpBackground] POI arrival turn failed", e); }
       if (!current()) return false;
@@ -4717,7 +4720,7 @@ function wfDbg(level, source, message, meta) {
     }
     return true;
   }
-  async function restoreScanPoint(target, rotation) {
+  async function restoreScanPoint(target, rotation, options = {}) {
     if (!mpSdk || !target || target.x == null || target.y == null) return false;
     const sdk = mpSdk, sweeps = await rtReadSweeps(sdk);
     const sw = (target.scanId!=null && sweeps.find(s=>String(s.sid)===String(target.scanId)))
@@ -4725,6 +4728,7 @@ function wfDbg(level, source, message, meta) {
     if (!sw || !sdk.Sweep?.moveTo) return false;
     const tr = sdk.Sweep.Transition;
     const opts = { transition: (tr && (tr.FLY || tr.INSTANT)) || "transition.fly", transitionTime: 1200 };
+    if(options.instant){opts.transition="transition.instant";opts.transitionTime=0;}
     if (rotation && Number.isFinite(rotation.x) && Number.isFinite(rotation.y)) opts.rotation = { x: rotation.x, y: rotation.y };
     await sdk.Sweep.moveTo(sw.sid, opts).catch(() => false);
     return true;
@@ -4892,7 +4896,7 @@ function wfDbg(level, source, message, meta) {
         try {
           const response = await fetch(apiBase + "buildings/" + encodeURIComponent(slug)
             + "/camera-viewpoints/" + encodeURIComponent(String(poi.id)), {
-              cache:"no-store",headers:{Accept:"application/json"}
+              cache:"no-store",headers:{Accept:"application/json"},signal:AbortSignal.timeout(1500)
             });
           if (!current()) return false;
           if (response.ok) {
@@ -4908,18 +4912,24 @@ function wfDbg(level, source, message, meta) {
       if (!current()) return false;
       const view = saved && saved.model_id === activeModel
         ? {preferredPosition:saved.camera_position,rotation:saved.camera_rotation} : {};
-      const focused = await focusAt(point, face, gen, view);
+      const focused = await focusAt(point, face, gen, {...view,instant:!!options?.instant});
       if (focused && saved) rememberSavedPoiView(poi, saved, activeModel);
       if (focused && current()) {
         // Remember the view actually shown by NavMe, including its stand-back
         // scan and computed facing angle when no authored viewpoint exists.
-        const pose = await sdk.Camera.getPose({capture:true}).catch(() => null);
-        if(current() && typeof pose?.image==='string' && /^data:image\/jpeg;base64,/.test(pose.image) && pose.image.length<512*1024){
-          const key=activeModel+':'+String(poi.id);
-          poiCameraImages.delete(key);poiCameraImages.set(key,pose.image);
-          while(poiCameraImages.size>32)poiCameraImages.delete(poiCameraImages.keys().next().value);
-          window.dispatchEvent(new CustomEvent('wf-poi-camera-image',{detail:{id:String(poi.id)}}));
-        }
+        const pose = await sdk.Camera.getPose().catch(() => null);
+        const captureWhenIdle=async()=>{
+          if(!current())return;
+          const imagePose=await sdk.Camera.getPose({capture:true}).catch(()=>null);
+          if(current() && typeof imagePose?.image==='string' && /^data:image\/jpeg;base64,/.test(imagePose.image) && imagePose.image.length<512*1024){
+            const key=activeModel+':'+String(poi.id);
+            poiCameraImages.delete(key);poiCameraImages.set(key,imagePose.image);
+            while(poiCameraImages.size>32)poiCameraImages.delete(poiCameraImages.keys().next().value);
+            window.dispatchEvent(new CustomEvent('wf-poi-camera-image',{detail:{id:String(poi.id)}}));
+          }
+        };
+        if(window.requestIdleCallback)requestIdleCallback(captureWhenIdle,{timeout:1500});
+        else setTimeout(captureWhenIdle,250);
         const sweeps = await rtReadSweeps(sdk);
         const scan = pose?.position ? rtNearestSweep(sweeps, pose.position) : null;
         if (current() && scan && pose.rotation) savedPoiViews.set(String(poi.id), {

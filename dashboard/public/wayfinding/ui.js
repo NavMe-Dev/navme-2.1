@@ -115,12 +115,12 @@ function wfDbg(level, source, message, meta) {
     if (!p || p === "me") return;
     if (which === "to") {
       const face = p.rotation || ((p.expected_x != null) ? { x: p.expected_x, y: p.expected_y, z: p.expected_z } : { x: p.x, y: p.y, z: p.z });
-      if (p.is_scan_point && window.MpPreview.restoreScanPoint) window.MpPreview.restoreScanPoint(p, p.rotation);
-      else if (window.MpPreview.focusPoi) window.MpPreview.focusPoi(p, { legacyFace: face });
-      else window.MpPreview.focusAt({ x: p.x, y: p.y, z: p.z }, face);
+      if (p.is_scan_point && window.MpPreview.restoreScanPoint) window.MpPreview.restoreScanPoint(p, p.rotation, {instant:true});
+      else if (window.MpPreview.focusPoi) window.MpPreview.focusPoi(p, { legacyFace: face, instant:true });
+      else window.MpPreview.focusAt({ x: p.x, y: p.y, z: p.z }, face, undefined, {instant:true});
     } else {
-      if (window.MpPreview.focusPoi) window.MpPreview.focusPoi(p, { legacyFace: null });
-      else window.MpPreview.focusAt({ x: p.x, y: p.y, z: p.z }, null);
+      if (window.MpPreview.focusPoi) window.MpPreview.focusPoi(p, { legacyFace: null, instant:true });
+      else window.MpPreview.focusAt({ x: p.x, y: p.y, z: p.z }, null, undefined, {instant:true});
     }
   }
 
@@ -793,7 +793,6 @@ function wfDbg(level, source, message, meta) {
           if (input) directionCategories[input.id] = catKey;
           closeAc();
           syncCategoryButtons(catKey);
-          document.body.classList.add("mp-sheet-shift");
           if (catKey === ALL_CAT) {
             showCategoryDirectory("half");
           } else {
@@ -863,7 +862,6 @@ function wfDbg(level, source, message, meta) {
     const title = (CHIPS().find(x => x[0] === c) || [, c])[1];
     S.categoryPoiIds = memberIds ? items.map(p => String(p.id)) : null;
     S.mode = "list"; showCategoryList(items, title, "peek");
-    document.body.classList.add("mp-sheet-shift");
     if (items.length) {
       const fl = items.map(p => p.floor); const F = fl.includes(wf.currentFloor()) ? wf.currentFloor() : fl[0]; wf.setFloor(F);
       fitLonLat(items.map(p => p.lonlat), 1.8);
@@ -1672,11 +1670,11 @@ function wfDbg(level, source, message, meta) {
     };
     if ($("fromQ")) {
       $("fromQ").addEventListener("focus", () => mark("from"));
-      $("fromQ").addEventListener("click", () => mark("from"));
+      $("fromQ").addEventListener("click", () => { mark("from"); mpFocusSelection("from"); });
     }
     if ($("toQ")) {
       $("toQ").addEventListener("focus", () => mark("to"));
-      $("toQ").addEventListener("click", () => mark("to"));
+      $("toQ").addEventListener("click", () => { mark("to"); mpFocusSelection("to"); });
     }
   }
   bindDirFieldFocus();
@@ -2880,7 +2878,6 @@ function wfDbg(level, source, message, meta) {
     window.addEventListener("resize", () => { if (!sh.hidden) setSheetState(sh.dataset.state || "peek"); });
   }
   function closeSheet() {
-    document.body.classList.remove("mp-sheet-shift");
     const sh = $("sheet");
     sh.hidden = true;
     sh.style.height = "";
