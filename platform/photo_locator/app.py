@@ -14,10 +14,8 @@ from server import Locator, MAX_BODY
 
 app = Flask(__name__)
 app.config['MAX_CONTENT_LENGTH'] = MAX_BODY
-locator = Locator(Path(os.environ.get('PHOTO_INDEX_PATH', 'photo-index.npz')))
-building = os.environ['PHOTO_BUILDING']
-if locator.building != building:
-    raise RuntimeError('Index campus does not match PHOTO_BUILDING')
+from shared import CampusPool
+pool = CampusPool()
 origins = {v.strip() for v in os.environ['PHOTO_ALLOWED_ORIGINS'].split(',') if v.strip()}
 if not origins or '*' in origins:
     raise RuntimeError('Configure explicit allowed viewer origins')
@@ -25,7 +23,7 @@ visits, visits_lock = OrderedDict(), threading.Lock()
 
 @app.before_request
 def gate():
-    if request.path == '/health':
+    if request.path in ('/', '/health'):
         return None
     if request.headers.get('Origin') not in origins:
         return jsonify(success=False, message='Viewer origin is not allowed'), 403
@@ -54,17 +52,18 @@ def headers(response):
     response.headers['Cache-Control'] = 'no-store'
     return response
 
+@app.get('/')
 @app.get('/health')
 def health():
-    return jsonify(ready=True, building=building, faces=len(locator.refs))
+    return jsonify(ready=True, maps=list(pool.maps), active=pool.campus)
 
 @app.route('/localize', methods=['POST', 'OPTIONS'])
 def localize():
-    if not locator.lock.acquire(blocking=False):
+    if not pool.lock.acquire(blocking=False):
         return jsonify(success=False, message='Positioning is busy. Please retry shortly.'), 429
     try:
         data = request.get_json()
-        if not isinstance(data, dict) or data.get('building') != building:
+        if not isinstance(data, dict) or data.get('building') not in pool.maps:
             return jsonify(success=False, message='Wrong campus'), 400
         raw = base64.b64decode(data['image'], validate=True)
         with Image.open(io.BytesIO(raw)) as image:
@@ -73,8 +72,9 @@ def localize():
             image = ImageOps.exif_transpose(image)
             image.thumbnail((800, 800))
             gray = np.asarray(image.convert('L'))
+        locator = pool.get(data['building'])
         return jsonify(locator.match(gray))
     except Exception:
         return jsonify(success=False, message='Could not read this photo. Please try again.'), 400
     finally:
-        locator.lock.release()
+        pool.lock.release()

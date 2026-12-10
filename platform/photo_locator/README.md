@@ -26,21 +26,19 @@ python3 platform/photo_locator/server.py --build \
 
 `CAMPUS` is `gcu` or `uncc-main-campus`. The builder accepts `scans.json` or `meta.json`. When replacement panoramas include `registration.json`, it uses original mesh coordinates by scan ID. GCU has 990 scans; UNCC has 3,668.
 
-## Hosting after pushing
+## Shared hosting after pushing
 
-A Render static site cannot run the matcher. Create a **separate Python web service** for each campus using the exact build command, start command, environment values and health path in `deployment.json`. Select a compute plan with enough memory for that campus index; no service or paid plan is created by this file.
+Deploy **one free Python web service** from the GCU repository using `deployment.json`. Its `maps.json` registry includes GCU and UNCC, with separate index manifests from the existing NavMe 2.0 storage bucket. The build verifies the downloads and prepares disk-backed arrays plus a compact lookup index. At runtime it retains only one active campus matcher; requests specify the `building` slug. No app database settings change.
 
-The matching indexes have been uploaded to the existing NavMe 2.0 bucket (`kzpvhzyefdtrtidrbuxb`, `navme-maps-assets`). The build downloads the appropriate campus manifest and verifies every chunk's size and SHA-256 hash. No storage credential is required by the hosted app. No app database settings change.
+1. Push the shared-service commit manually. Render auto-deploys the linked `main` branch.
+2. Verify `/health` returns both campus slugs in `maps`.
+3. Set **both static sites'** `VITE_PHOTO_LOCATE_URL` to the actual shared service's `https://.../localize` URL and rebuild them.
+4. Add any custom frontend origins to `PHOTO_ALLOWED_ORIGINS`; wildcard origins are rejected.
+5. For a new map, generate and upload its index, add its slug/manifest URL to `maps.json` (or the `PHOTO_MAPS` JSON environment variable), and redeploy the matching service. Unknown slugs are rejected; the browser cannot supply arbitrary index URLs.
 
-Once the service is live:
+No index downloads or feature matching run in the phone's browser. Photos are processed in memory, request size/rate are bounded, and one job is admitted at a time. This free deployment is a trial: it can sleep after inactivity, first requests can time out during wake-up, and resource/concurrent-user performance must be measured on Render. Local timing is not a production guarantee.
 
-1. Verify `/health` reports `ready: true` and the correct campus.
-2. Set the **static site's** `VITE_PHOTO_LOCATE_URL` to that service's actual `https://.../localize` URL.
-3. Rebuild the static site. Its generated `wayfinding/photo-locator-config.js` contains that HTTPS URL.
-4. If using a custom domain, include its exact origin in the matcher's `PHOTO_ALLOWED_ORIGINS`. The service allows only the configured origins, limits request size and request rate, and admits one matching job at a time.
-5. Test a real on-site phone photo and verify the starting scan/floor before relying on it for navigation.
-
-Do not configure a hosted browser to use localhost. Without a deployed service and the static site's endpoint setting, hosted camera positioning remains unavailable; manual starting-point selection still works. A Git push alone does not provision this service.
+The generated matching data is ignored by Git. A static-site-only push cannot provision the Python service. If no HTTPS endpoint is configured, manual starting-point selection remains available.
 
 ## Validation
 

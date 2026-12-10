@@ -37,3 +37,5 @@ platform/viewer/*_navmesh.navmesh
 # OS
 .DS_Store
 Thumbs.db
+
+platform/photo_locator/indexes/

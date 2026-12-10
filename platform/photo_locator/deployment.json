@@ -1,18 +1,16 @@
 {
-  "name": "navme-photo-uncc",
+  "name": "navme-photo-locator",
   "runtime": "python",
   "branch": "main",
-  "buildCommand": "pip install -r platform/photo_locator/requirements.txt && python platform/photo_locator/artifact.py --index photo-index.npz",
+  "buildCommand": "pip install -r platform/photo_locator/requirements.txt && python platform/photo_locator/prepare_shared.py",
   "startCommand": "gunicorn --chdir platform/photo_locator --workers 1 --threads 4 --timeout 60 --bind 0.0.0.0:$PORT app:app",
   "healthCheckPath": "/health",
   "env": {
     "PYTHON_VERSION": "3.12.8",
-    "PHOTO_BUILDING": "uncc-main-campus",
-    "PHOTO_INDEX_PATH": "../../photo-index.npz",
-    "PHOTO_ALLOWED_ORIGINS": "https://wayfinding-dev.navme.space,https://navme-2-1.onrender.com",
-    "PHOTO_INDEX_MANIFEST_URL": "https://kzpvhzyefdtrtidrbuxb.supabase.co/storage/v1/object/public/navme-maps-assets/photo-locator/uncc/v1/manifest.json"
+    "PHOTO_ALLOWED_ORIGINS": "https://navme-2-1-gcu.onrender.com,https://wayfinding-dev.navme.space,https://navme-2-1.onrender.com"
   },
   "staticSiteEnv": {
     "VITE_PHOTO_LOCATE_URL": "<deployed-service-https-url>/localize"
-  }
+  },
+  "plan": "free"
 }
