@@ -331,7 +331,7 @@ body.mp-bg-mode .viewer-credit{bottom:calc(12px + env(safe-area-inset-bottom,0px
 .drawer{position:absolute;left:0;top:0;bottom:0;width:300px;max-width:85vw;background:var(--bg);z-index:60;box-shadow:var(--sh2);padding:12px 0;overflow:auto;animation:slin .2s;display:flex;flex-direction:column}
 @keyframes slin{from{transform:translateX(-100%)}to{transform:none}}
 .drawhead{display:flex;gap:12px;align-items:center;padding:8px 20px 16px;border-bottom:1px solid var(--line);margin-bottom:6px}
-.ditem{display:flex!important;align-items:center;gap:20px;width:100%;padding:12px 24px!important;text-align:left;box-sizing:border-box}
+.ditem{display:flex;align-items:center;gap:20px;width:100%;padding:12px 24px!important;text-align:left;box-sizing:border-box}
 .ditem:hover{background:var(--bg2)!important}.ditem .ms{color:var(--txt2)}
 .drawer hr{border:0;border-top:1px solid var(--line);margin:6px 0}
 .scrim{position:absolute;inset:0;background:rgba(0,0,0,.32);z-index:55}
@@ -1223,3 +1223,93 @@ body:not(.large) .route-summary .route-actions-primary .route-share{width:32px;h
 
 /* Navigation and arrival banners use equal safe-area margins. */
 .route-guidance{left:max(10px,env(safe-area-inset-left,0px));right:max(10px,env(safe-area-inset-right,0px));width:auto;max-width:none}
+
+/* Secondary panels match the compact campus UI without iPhone input zoom. */
+body.nav #btnAmenities,body.nav #btnMe,body.route-guidance-active #btnAmenities,body.route-guidance-active #btnMe{display:none!important}
+body:not(.large) .journey-ui{font-size:12px}
+body:not(.large) .journey-heading{gap:7px;margin-bottom:10px}
+body:not(.large) .journey-heading h1{font-size:16px}
+body:not(.large) .journey-heading p,body:not(.large) .journey-note{font-size:11px}
+body:not(.large) .journey-panel{padding:8px;gap:7px;margin:8px 0}
+body:not(.large) .journey-stop{padding:6px 0;gap:6px}
+body:not(.large) .journey-stop-name strong{font-size:12px}
+body:not(.large) .journey-stop-name>span{font-size:10px}
+body:not(.large) .journey-stop-controls button{width:30px;min-width:30px;height:34px;min-height:34px}
+body:not(.large) .journey-ui button{font-size:12px;min-height:36px}
+body:not(.large) .journey-ui input,body:not(.large) .journey-ui select{font-size:16px!important;min-height:38px;padding:6px 8px}
+body:not(.large) #accountSheet .loc-panel{width:min(360px,calc(100vw - 24px));padding:16px;box-sizing:border-box;border-radius:16px}
+body:not(.large) #accountSheet h2{font-size:17px;margin:0}
+body:not(.large) #accountSheet .viewer-account-form{gap:10px}
+body:not(.large) #accountSheet label,body:not(.large) #accountSheet .muted{font-size:12px}
+body:not(.large) #accountSheet input{font-size:16px;min-height:40px;padding:8px 10px}
+body:not(.large) #accountSheet .pill{height:36px;min-height:36px;font-size:12px;padding:0 14px!important}
+body:not(.large) #accountSheet .loc-actions{gap:8px;margin-top:6px}
+
+/* Fixed sheet controls with an independently scrolling details area. */
+body .sheetbody.has-pinned-actions{display:flex!important;flex-direction:column;overflow:hidden;min-height:0;gap:0;padding-bottom:0}
+.sheet-pinned{flex:0 0 auto;min-width:0;background:var(--bg);z-index:1}
+.sheet-scroll{flex:1 1 auto;min-height:0;overflow-y:auto;overflow-x:hidden;overscroll-behavior-y:contain;touch-action:pan-y;padding-bottom:max(10px,env(safe-area-inset-bottom,0px))}
+.sheet-scroll:focus-visible{outline:2px solid var(--blue);outline-offset:-2px}
+@media(max-width:767px){
+ body:not(.large) .route-summary .sheet-pinned{display:grid;grid-template-columns:auto minmax(0,1fr);align-content:start;column-gap:8px;row-gap:4px}
+ body:not(.large) .route-summary .sheet-pinned>.muted{grid-column:1/-1;font-size:11px;line-height:16px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+ body.overview-raised #btnAmenities,body.overview-raised #btnMe,body.overview-dragging #btnAmenities,body.overview-dragging #btnMe,body.detail-sheet-raised:not(.overview-directory-visible) #btnAmenities,body.detail-sheet-raised:not(.overview-directory-visible) #btnMe{display:none!important}
+}
+
+.account-phone-field{display:flex;flex-direction:column;gap:6px}
+.account-phone-row{display:flex;align-items:stretch;gap:6px;min-width:0}
+body:not(.large) #accountSheet .account-phone-row select{width:98px;flex:0 0 98px;min-width:0;font:inherit;font-size:16px;min-height:40px;padding:6px;border:1px solid var(--line);border-radius:9px;background:var(--bg);color:var(--txt)}
+body:not(.large) #accountSheet .account-phone-row input{min-width:0;flex:1;width:100%}
+
+/* Keep POI photography compact on phones, including short landscape screens. */
+@media(max-width:767px){
+ body .sheetbody [data-poi-camera-photo] .poi-main-photo{height:clamp(112px,22dvh,176px);max-height:176px;aspect-ratio:auto;object-fit:cover;object-position:center;margin:6px 0;border-radius:9px}
+ .poi-photo-cards{gap:6px;padding-bottom:4px;margin-bottom:4px}
+ .poi-photo-card{flex-basis:32%;min-width:92px;max-width:128px;border-radius:7px}
+ .poi-photo-card img{height:clamp(56px,10dvh,80px);aspect-ratio:auto;object-fit:cover}
+}
+
+/* Responsive secondary panels; larger text keeps the same layout safeguards. */
+body{--panel-font:13px;--panel-title:16px}
+body.large{--panel-font:16px;--panel-title:19px}
+body .drawer{width:min(300px,88vw);max-width:88vw;box-sizing:border-box;padding:10px 0 max(10px,env(safe-area-inset-bottom,0px))}
+body.large .drawer{width:min(340px,92vw);max-width:92vw}
+body .drawer .ditem{font-size:var(--panel-font);line-height:1.35;min-height:44px;height:auto;gap:12px;padding:9px 16px!important;white-space:normal}
+.drawer .ditem>.ms{flex:none;font-size:21px}
+.drawer .drawer-section{margin:14px 16px 4px}
+body .journey-ui{font-size:var(--panel-font)}
+body .journey-heading{gap:8px;margin-bottom:10px}
+body .journey-heading h1{font-size:var(--panel-title);overflow-wrap:anywhere}
+body .journey-heading p,body .journey-note,body .journey-field,body .journey-stop-name strong,body .journey-accessibility strong{font-size:var(--panel-font)}
+body .journey-panel{padding:8px;margin:8px 0}
+body .journey-ui button{font-size:var(--panel-font);min-height:40px;height:auto;white-space:normal}
+body .journey-ui .journey-primary,body .journey-ui .journey-secondary,body .journey-ui .journey-text-button{padding:8px 10px}
+body .journey-ui input,body .journey-ui select,body .journey-ui textarea{font-size:16px!important;min-height:40px}
+body.large .journey-ui input,body.large .journey-ui select,body.large .journey-ui textarea{font-size:18px!important}
+body .journey-stop{grid-template-columns:20px minmax(0,1fr);gap:6px;padding:6px 0}
+body .journey-stop-controls{grid-column:2;justify-content:flex-start;flex-wrap:wrap}
+body .journey-stop-controls button{width:40px;min-width:40px;min-height:40px;height:40px}
+body #accountSheet .loc-panel,body #savePlaceSheet .loc-panel{width:min(360px,calc(100vw - 24px));max-height:calc(100dvh - 24px);padding:16px;box-sizing:border-box;border-radius:16px}
+body #accountSheet h2,body #savePlaceSheet h2{font-size:var(--panel-title);margin:0;overflow-wrap:anywhere}
+body .viewer-account-form{gap:10px}
+body #accountSheet label,body #accountSheet .muted,body #savePlaceSheet label{font-size:var(--panel-font)}
+body #accountSheet input,body #savePlaceSheet input{min-width:0;font-size:16px;min-height:40px;padding:8px 10px}
+body #accountSheet .account-phone-row select{width:98px;flex:0 0 98px;min-width:0;font:inherit;font-size:16px;min-height:40px;padding:6px;border:1px solid var(--line);border-radius:9px;background:var(--bg);color:var(--txt)}
+body #accountSheet .account-phone-row input{min-width:0;flex:1;width:100%}
+body.large #accountSheet input,body.large #savePlaceSheet input{font-size:18px}
+body #accountSheet .pill,body #savePlaceSheet .pill{font-size:var(--panel-font);height:auto;min-height:40px;white-space:normal;padding:8px 14px!important}
+body .loc-actions{flex-wrap:wrap;gap:8px}
+body .saved-title-row{flex-wrap:wrap;gap:8px}
+body .saved-title-row .pname{font-size:var(--panel-title)}
+body .recent-text{min-width:0;overflow-wrap:anywhere;font-size:var(--panel-font)}
+body .recent-open{min-width:0}
+body.large .route-summary .actions.route-actions-primary{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:6px;grid-column:1/-1;margin:6px 0;padding:0;min-width:0}
+body.large .route-summary .route-actions-primary .pill-sm{width:100%;min-width:0;max-width:100%;height:auto;min-height:44px;box-sizing:border-box;font-size:16px;line-height:1.25;white-space:normal;overflow-wrap:anywhere;gap:5px;padding:8px!important;grid-column:auto;justify-content:center}
+body.large .route-summary .route-actions-primary .ms{flex:none;font-size:18px}
+body.large .route-summary .route-actions-primary .route-share{width:44px;min-height:44px;margin:0}
+body.large .route-summary .sheet-pinned{min-width:0;padding-right:0}
+body.large .route-summary .route-head{padding-right:30px;flex-wrap:wrap}
+body.large .route-summary .sheet-pinned>.muted{white-space:normal;overflow-wrap:anywhere;line-height:1.35}
+@media(min-width:768px){
+ body.large .route-summary .actions.route-actions-primary{grid-template-columns:minmax(0,1fr) minmax(0,1.2fr) minmax(0,1fr) 44px}
+}

@@ -140,6 +140,19 @@ function wfDbg(level, source, message, meta) {
   // ---------------- boot ----------------
   const boot = setInterval(() => { if (window.wf && window.wf.ready && window.wf.pois && window.wf.setStyle && window.wf.indoorReady) { clearInterval(boot); try { init(); } catch (e) { if (window.WFStartup) window.WFStartup.fail(); else throw e; } } }, 100);
 
+  function drawerTopLimit() {
+    let top = 8;
+    for (const id of ['top','weatherBadge']) {
+      const el = $(id); if (!el || !el.getClientRects().length || getComputedStyle(el).visibility==='hidden') continue;
+      const rect = el.getBoundingClientRect();
+      if (rect.height) top = Math.max(top, rect.bottom+8);
+    }
+    return top;
+  }
+  function drawerMaxHeight(element) {
+    const bottom = parseFloat(getComputedStyle(element).bottom) || 0;
+    return Math.max(32,innerHeight-drawerTopLimit()-bottom);
+  }
   function initOverviewDirectory() {
     let panel, frameWindow, activeKey = "", lastItems = "";
     let collapsed = false;
@@ -148,12 +161,13 @@ function wfDbg(level, source, message, meta) {
     let drawerDragging = false;
     function syncDrawerControls() {
       if (!panel || panel.hidden) return;
+      document.body.classList.toggle('overview-raised',!isDesk() && !collapsed && (drawerDragging || panel.getBoundingClientRect().height>innerHeight*.42));
       document.documentElement.style.setProperty('--overview-controls-bottom',
         Math.max(8, innerHeight - panel.getBoundingClientRect().top + 8) + 'px');
     }
     function layoutDrawer() {
       if (!panel) return;
-      panel.style.height = isDesk() || collapsed ? '' : Math.round(innerHeight * drawerFraction) + 'px';
+      panel.style.height = isDesk() || collapsed ? '' : Math.min(drawerMaxHeight(panel),Math.round(innerHeight * drawerFraction)) + 'px';
       syncDrawerControls();
     }
     function bindDrawerHandle() {
@@ -182,7 +196,7 @@ function wfDbg(level, source, message, meta) {
         if (Math.abs(delta) > 5) moved = true;
         if (!moved) return;
         panel.classList.remove('collapsed');
-        panel.style.height = Math.max(68,Math.min(innerHeight*.82,drag.height+delta))+'px';
+        panel.style.height = Math.max(68,Math.min(drawerMaxHeight(panel),drag.height+delta))+'px';
         syncDrawerControls();
       };
       const finish = event => {
@@ -199,6 +213,7 @@ function wfDbg(level, source, message, meta) {
       handle.onpointercancel = finish;
     }
     window.addEventListener('resize', layoutDrawer);
+    window.addEventListener('wf-drawer-limit', layoutDrawer);
 
     function categoryCard(key, label) {
       const members = POIS.filter(p => matchesCategory(p, key));
@@ -319,9 +334,9 @@ function wfDbg(level, source, message, meta) {
         document.body.append(panel);
         new ResizeObserver(syncDrawerControls).observe(panel);
       }
-      panel.hidden = !overview || document.body.classList.contains("scan-editor-open") || S.mode === "nav" || S.mode === "dir";
+      panel.hidden = !overview || document.body.classList.contains("scan-editor-open") || ["nav","dir","place","journey","meeting","saved"].includes(S.mode);
       document.body.classList.toggle("overview-directory-visible", !panel.hidden);
-      if (panel.hidden) return;
+      if (panel.hidden) { document.body.classList.remove('overview-raised'); return; }
       const key = CHIPS().map(category => category.join()).join("|") + POIS.map(poi => poi.id).join("|");
       if (frameWindow !== target || key !== lastItems) {
         frameWindow = target; lastItems = key; render();
@@ -1993,6 +2008,7 @@ function wfDbg(level, source, message, meta) {
     if (typeof window !== "undefined" && window.WFPlanViewer) window.dispatchEvent(new CustomEvent("wf-route-changed", {detail: r}));
     if (S.mode !== "dir" && S.mode !== "nav") return;   // routes triggered from the dev panel
     if (!r) {
+      if(journeyPreviewPending){journeyPreviewPending=false;if(journey)journey.autoPreview=false;window.MpPreview?.close?.();}
       S.route = null;
       if (reason === "mesh_unavailable") {
         setSheet(`<div class="warn" role="alert"><span class="ms">cloud_off</span><div><strong>Navigation map unavailable</strong><br>${esc(msg)}</div></div><div class="actions"><button class="pill primary" id="retryRoute">Try again</button></div>`, "peek");
@@ -2018,6 +2034,10 @@ function wfDbg(level, source, message, meta) {
         wf.nav.nodes = nodes;
         renderDirections(activeRoute);
       }).catch(() => {});
+    }
+    if (journeyPreviewPending && isJourneyLeg()) {
+      journeyPreviewPending=false;
+      if(journey.autoPreview)$("dTourMp")?.click();
     }
     if (pendingNav) { pendingNav = false; startNav(); }
   }
@@ -2215,7 +2235,7 @@ function wfDbg(level, source, message, meta) {
           ${r.stairs_rise_m > 0 ? `<span class="badge st"><span class="ms">stairs</span>${esc(t(usesFeet() ? "viewer.stairsRiseFeet" : "viewer.stairsRise", { m: (usesFeet() ? r.stairs_rise_m / 0.3048 : r.stairs_rise_m).toFixed(1) }))}</span>` : `<span class="badge sf"><span class="ms">accessible</span>${esc(t("viewer.stepFreeBadge"))}</span>`}
         </div>
       </div>
-      <div class="muted">${esc(nameOf(S.from))} → ${esc(nameOf(S.to))}${r.warn ? " · " + esc(r.warn) : ""}</div>
+      <div class="muted">${isJourneyLeg() ? `Leg ${journey.index+1} of ${journey.stops.length-1} · ` : ""}${esc(nameOf(S.from))} → ${esc(nameOf(S.to))}${r.warn ? " · " + esc(r.warn) : ""}</div>
       <div class="actions actions-row1 route-actions-primary">
         ${tm.embed_showcase ? `<button class="pill primary pill-sm" id="dTourMp"><span class="ms">play_circle</span>${esc(t("viewer.tourInterior") || "Preview")}</button>` : ""}
         <button class="pill ${tm.embed_showcase ? "" : "primary"} pill-sm" id="dStart">${isMpMode() ? `<svg class="walkthrough-footsteps" width="24" height="24" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true" focusable="false"><g transform="rotate(-18 6 12)"><ellipse cx="6" cy="9" rx="3" ry="5"/><rect x="3.8" y="15" width="4.4" height="4" rx="2"/></g><g transform="rotate(18 17 8)"><ellipse cx="17" cy="5" rx="3" ry="5"/><rect x="14.8" y="11" width="4.4" height="4" rx="2"/></g></svg>` : `<span class="ms fill">navigation</span>`}${esc(isMpMode() ? (t("viewer.startPreview") || "Walkthrough") : t("viewer.start"))}</button>
@@ -2276,6 +2296,7 @@ function wfDbg(level, source, message, meta) {
         toast(t("viewer.tourUnavailable") || "The indoor tour isn't available right now. Please try again later.");
         return;
       }
+      if (journey) journey.autoPreview=isJourneyLeg();
       if (window.MpPreview) window.MpPreview.open(mpRoutePayload());
       else toast(t("viewer.tourUnavailable"));
     };
@@ -3073,13 +3094,24 @@ function wfDbg(level, source, message, meta) {
     if (state === "peek" && $("sheet").classList.contains("route-summary") && !document.body.classList.contains("large")) {
       // Allow safe-area padding without clipping actions on iPhones.
       const safe = parseFloat(getComputedStyle($("sheetBody")).paddingBottom) || 6;
-      return Math.max(160 + Math.max(0, safe - 10), Math.round(window.innerHeight * .20));
+      return Math.min(drawerMaxHeight($("sheet")),Math.max(160 + Math.max(0, safe - 10), Math.round(window.innerHeight * .20)));
     }
-    const v = SHEET[state]; return v > 1 ? v : Math.round(window.innerHeight * v);
+    const v = SHEET[state]; return Math.min(drawerMaxHeight($("sheet")),v > 1 ? v : Math.round(window.innerHeight * v));
   }
   function setSheet(html, state) {
     $("sheet").classList.remove("category-list");
     $("sheetBody").innerHTML = html; $("sheetBody").scrollTop = 0;
+    const body = $("sheetBody"), actions = body.querySelector('.actions-row1');
+    body.classList.toggle('has-pinned-actions',!!actions);
+    if (actions && actions.parentElement===body) {
+      const pinned=document.createElement('div'), content=document.createElement('div');
+      pinned.className='sheet-pinned'; content.className='sheet-scroll'; content.tabIndex=0;
+      content.setAttribute('aria-label',body.querySelector('.route-mode-tabs')?'Route instructions':'Place details');
+      while(body.firstChild){const child=body.firstChild;pinned.append(child);if(child===actions)break;}
+      while(body.firstChild)content.append(body.firstChild);
+      body.append(pinned,content);
+    }
+
     $("sheet").classList.toggle("route-summary", !!$("sheetBody").querySelector(".route-mode-tabs"));
     $("sheet").classList.toggle("venue-info", !!$("sheetBody").querySelector(".venue-panel"));
     $("sheet").hidden = false;
@@ -3093,6 +3125,7 @@ function wfDbg(level, source, message, meta) {
     $("sheetHandle").setAttribute("aria-expanded",String(state!=="collapsed"));
     if (!isDesk()) { sh.style.height = sheetPx(state) + "px"; document.documentElement.style.setProperty("--sheetH", sheetPx(state) + "px"); }
     else { sh.style.height = ""; document.documentElement.style.removeProperty("--sheetH"); }
+    document.body.classList.toggle("detail-sheet-raised",!isDesk() && !sh.hidden && sheetPx(state)>innerHeight*.42);
     applyPadding();
   }
   function bindSheet() {
@@ -3102,7 +3135,7 @@ function wfDbg(level, source, message, meta) {
       ?setSheetState(sh.dataset.restoreState||"half")
       :setSheetState(order[(order.indexOf(sh.dataset.state)+1)%order.length]);
     h.addEventListener("pointerdown", (e) => { if (isDesk()) return; y0 = e.clientY; h0 = sh.getBoundingClientRect().height; sh.classList.add("dragging"); h.setPointerCapture(e.pointerId); });
-    h.addEventListener("pointermove", (e) => { if (y0 === null) return; const nh = Math.max(32, Math.min(window.innerHeight * 0.92, h0 + (y0 - e.clientY))); sh.style.height = nh + "px"; document.documentElement.style.setProperty("--sheetH", nh + "px"); });
+    h.addEventListener("pointermove", (e) => { if (y0 === null) return; const nh = Math.max(32, Math.min(drawerMaxHeight(sh), h0 + (y0 - e.clientY))); sh.style.height = nh + "px"; document.documentElement.style.setProperty("--sheetH", nh + "px"); document.body.classList.toggle("detail-sheet-raised",nh>innerHeight*.42); });
     h.addEventListener("pointerup", (e) => {
       if (y0 === null) return; sh.classList.remove("dragging");
       const dy = y0 - e.clientY; y0 = null;
@@ -3127,8 +3160,19 @@ function wfDbg(level, source, message, meta) {
       closeSheet();
     };
     window.addEventListener("resize", () => { if (!sh.hidden) setSheetState(sh.dataset.state || "peek"); });
+    let limitFrame=0;
+    const limitObserver=new ResizeObserver(()=>{
+      if(limitFrame)return;
+      limitFrame=requestAnimationFrame(()=>{limitFrame=0;
+        if(!sh.hidden&&!sh.classList.contains('dragging'))setSheetState(sh.dataset.state||'peek');
+        window.dispatchEvent(new Event('wf-drawer-limit'));
+      });
+    });
+    for(const id of ['top','weatherBadge'])if($(id))limitObserver.observe($(id));
+
   }
   function closeSheet() {
+    document.body.classList.remove("detail-sheet-raised");
     const sh = $("sheet");
     sh.hidden = true;
     sh.style.height = "";
@@ -3147,6 +3191,7 @@ function wfDbg(level, source, message, meta) {
   let drawerReturnFocus = null;
   const ACCOUNT_KEY = "navme_wayfinding_account";
   let accountCreateMode = false;
+  let accountContinuation = null, accountAttempt = 0;
   function accountSession() {
     try { return JSON.parse(localStorage.getItem(ACCOUNT_KEY) || "null"); } catch (_) { return null; }
   }
@@ -3159,50 +3204,77 @@ function wfDbg(level, source, message, meta) {
     const signout = $("viewerAccountSignOut");
     if (signout) signout.hidden = !session?.phone;
   }
-  function openAccountSheet() {
+  function openAccountSheet(afterSignIn) {
+    accountAttempt++; accountCreateMode = false;
+    accountContinuation = typeof afterSignIn === "function" ? afterSignIn : null;
+    $("accountPhone").readOnly = false;
+    $("accountCountry").disabled = false;
+    $("accountCountry").value = defaultPhoneCountry();
     const sheet = $("accountSheet"); if (!sheet) return;
     const session = accountSession();
     $("accountTitle").textContent = session?.phone ? "Your profile" : (accountCreateMode ? "Create a Wayfinding account" : "Sign in to Wayfinding");
     $("accountHint").textContent = session?.phone ? `Signed in as ${session.fullName || session.phone}. Your location is shared only when you choose Share my location.` : (accountCreateMode ? "Enter your name and phone number." : "Sign in with your phone number.");
     $("accountName").value = session?.fullName || "";
     $("accountPhone").value = session?.phone || "";
+    syncPhoneCountry();
     $("accountError").hidden = true;
     $("accountProfile").hidden = !session?.phone;
     $("accountProfileEmail").textContent = session?.fullName ? `${session.fullName} · ${session.phone}` : (session?.phone || "");
     $("accountForm").hidden = !!session?.phone;
     $("accountNameWrap").hidden = !accountCreateMode || !!session?.phone;
     $("accountName").required = accountCreateMode && !session?.phone;
-    $("accountSubmit").textContent = accountCreateMode ? "Create account" : "Sign in";
-    $("accountCreate").textContent = accountCreateMode ? "Already have an account? Sign in" : "Create an account";
+    $("accountSubmit").textContent = "Continue";
+    $("accountCreate").textContent = "Use another phone number";
+    $("accountCreate").hidden = true;
     sheet.hidden = false;
-    $("accountName").focus();
+    $("accountPhone").focus();
   }
-  function closeAccountSheet() { if ($("accountSheet")) $("accountSheet").hidden = true; }
+  function closeAccountSheet() { accountAttempt++; accountContinuation = null; if ($("accountSheet")) $("accountSheet").hidden = true; }
+  const PHONE_CODES = {US:'1',IN:'91',CA:'1',GB:'44',AE:'971',SG:'65',AU:'61',NZ:'64',DE:'49',FR:'33',IT:'39',SA:'966',JP:'81',CN:'86',ZA:'27',BR:'55',MX:'52'};
+  function defaultPhoneCountry() { return meetingBuilding()==='uncc-main-campus' ? 'US' : 'IN'; }
+  function accountPhoneNumber() {
+    const raw=String($("accountPhone").value||'').trim();
+    if(raw.startsWith('+'))return normalizePhoneInput(raw).normalized;
+    const country=$("accountCountry").value,code=PHONE_CODES[country];
+    if(!code)return '';
+    let digits=raw.replace(/\D/g,'');
+    if(code==='1' && digits.length===11 && digits.startsWith('1'))digits=digits.slice(1);
+    if(['GB','AE','AU','NZ','DE','FR','JP','ZA','IN'].includes(country))digits=digits.replace(/^0/,'');
+    return digits ? '+'+code+digits : '';
+  }
+  function syncPhoneCountry() {
+    const raw=$("accountPhone").value.trim();
+    if(!raw.startsWith('+'))return;
+    const digits=raw.replace(/\D/g,'');
+    const selected=$("accountCountry").value;
+    const country=PHONE_CODES[selected] && digits.startsWith(PHONE_CODES[selected]) ? selected
+      : Object.keys(PHONE_CODES).sort((a,b)=>PHONE_CODES[b].length-PHONE_CODES[a].length).find(key=>digits.startsWith(PHONE_CODES[key]));
+    if(country){$("accountCountry").value=country;$("accountPhone").value=digits.slice(PHONE_CODES[country].length);}
+    else $("accountCountry").value='OTHER';
+  }
   function normalizePhoneInput(value) {
     const raw = String(value || "").trim();
     const hasPlus = raw.startsWith("+");
-    const digits = raw.replace(/\D/g, "").slice(0, 15);
+    const digits = raw.replace(/\D/g, "");
     return { digits, normalized: (hasPlus ? "+" : "") + digits };
   }
   function formatPhoneInput(value) {
-    const { digits } = normalizePhoneInput(value);
-    if (!digits) return "";
-    // Keep the common US presentation shown in the design reference while
-    // leaving other countries in readable international groups.
-    if (digits.length === 11 && digits.startsWith("1")) return `+1 (${digits.slice(1, 4)}) ${digits.slice(4, 7)}-${digits.slice(7)}`;
-    if (digits.length === 10) return `${digits.slice(0, 3)} ${digits.slice(3, 6)} ${digits.slice(6)}`;
-    return digits.replace(/(\d{3})(?=\d)/g, "$1 ").trim();
+    // Keep edits and the cursor natural; normalization happens when submitting.
+    return String(value||'').replace(/[^+0-9() .-]/g,'');
   }
   function validatePhoneInput(showState = true) {
     const input = $("accountPhone"), hint = $("accountPhoneHint");
     if (!input) return false;
-    const { digits } = normalizePhoneInput(input.value);
-    const valid = digits.length >= 7 && digits.length <= 15;
+    const digits=accountPhoneNumber().replace(/\D/g,'');
+    const localDigits=input.value.replace(/\D/g,'');
+    const country=$("accountCountry").value;
+    const nationalLength=digits.length-(PHONE_CODES[country]?.length||0);
+    const valid=digits.length>=8 && digits.length<=15 && localDigits.length>=6 && (!["US","CA","IN"].includes(country)||nationalLength===10);
     if (showState) {
       input.classList.toggle("phone-invalid", !!digits && !valid);
       input.classList.toggle("phone-valid", valid);
       input.setAttribute("aria-invalid", valid ? "false" : "true");
-      if (hint) { hint.classList.toggle("invalid", !!digits && !valid); hint.textContent = valid ? "Phone number looks good." : (digits ? "Enter 7–15 digits, including country code if needed." : "Enter 7–15 digits, including country code if needed."); }
+      if (hint) { hint.classList.toggle("invalid", !!digits && !valid); hint.textContent = valid ? "Phone number looks good." : (country==='OTHER' ? "Enter the full number beginning with + and its country code." : ['US','CA','IN'].includes(country) ? "Enter your 10-digit phone number." : "Choose your country and enter a valid phone number."); }
     }
     return valid;
   }
@@ -3214,50 +3286,63 @@ function wfDbg(level, source, message, meta) {
   }
   async function signInViewerAccount(event) {
     event.preventDefault();
-    const name = $("accountName").value.trim();
-    const phone = normalizePhoneInput($("accountPhone").value).normalized;
-    const error = $("accountError"), submit = $("accountSubmit");
+    const name = $("accountName").value.trim(), phone = accountPhoneNumber();
+    const error = $("accountError"), submit = $("accountSubmit"), attempt = ++accountAttempt;
     error.hidden = true; submit.disabled = true;
     try {
-      if (!validatePhoneInput(true)) throw new Error("Enter a valid phone number with 7–15 digits.");
+      if (!validatePhoneInput(true)) throw new Error("Check the country code and phone number.");
       const sb = window.WF_SUPABASE;
       if (!sb) throw new Error("Account service is still loading. Try again.");
-      if (accountCreateMode) {
-        if (!name) throw new Error("Enter your name.");
-        const response = await fetch(`${sb.url}/rpc/wayfinding_register`, {
-          method: "POST", headers: { apikey: sb.anonKey, Authorization: `Bearer ${sb.anonKey}`, "Content-Type": "application/json" },
-          body: JSON.stringify({ p_name: name, p_phone: phone })
-        });
-        const rows = response.ok ? await response.json() : null;
-        const profile = Array.isArray(rows) ? rows[0] : rows;
-        if (!response.ok || !profile?.id) throw new Error("Could not create account. Check the name and phone number.");
-        localStorage.setItem(ACCOUNT_KEY, JSON.stringify({ fullName: profile.full_name, phone: profile.phone, userId: profile.id }));
-        accountCreateMode = false; setAccountUi();
-        const pendingAfterCreate = pendingSavePlace;
-        closeAccountSheet();
-        if (pendingAfterCreate) openSavePlace(pendingAfterCreate);
-        else toast("Account created.");
-        return;
-      }
-      const response = await fetch(`${sb.url}/rpc/wayfinding_login`, {
-        method: "POST", headers: { apikey: sb.anonKey, Authorization: `Bearer ${sb.anonKey}`, "Content-Type": "application/json" },
-        body: JSON.stringify({ p_phone: phone })
+      if (accountCreateMode && !name) throw new Error("Enter your name.");
+      let response = await fetch(`${sb.url}/rpc/${accountCreateMode ? 'wayfinding_register' : 'wayfinding_login'}`, {
+        method:"POST", headers:{apikey:sb.anonKey,Authorization:`Bearer ${sb.anonKey}`,"Content-Type":"application/json"},
+        body:JSON.stringify(accountCreateMode ? {p_name:name,p_phone:phone} : {p_phone:phone}), signal:AbortSignal.timeout(10000)
       });
-      const rows = response.ok ? await response.json() : null;
-      const profile = Array.isArray(rows) ? rows[0] : rows;
-      if (!profile?.id) throw new Error("No account found for this phone number. Choose Create an account first.");
-      localStorage.setItem(ACCOUNT_KEY, JSON.stringify({ fullName: profile.full_name, phone: profile.phone, userId: profile.id }));
-      setAccountUi();
-      const pendingAfterLogin = pendingSavePlace;
-      closeAccountSheet();
-      if (pendingAfterLogin) openSavePlace(pendingAfterLogin);
-      else toast("Signed in.");
+      if (attempt !== accountAttempt) return;
+      if (!response.ok) throw new Error(response.status===404 ? "Wayfinding accounts are not set up for this campus yet. Please contact the campus administrator." : "Account service is unavailable. Please try again.");
+      let rows = await response.json(), profile = Array.isArray(rows) ? rows[0] : rows;
+      // Preserve profiles created before the country selector stored canonical numbers.
+      if (!accountCreateMode && !profile?.id && $("accountCountry").value===defaultPhoneCountry()) {
+        const legacy = [...new Set([$("accountPhone").value.replace(/\D/g,''),phone.replace(/^\+/,'')])].filter(value=>value!==phone);
+        for(const candidate of legacy){
+          if(attempt!==accountAttempt)return;
+          response=await fetch(`${sb.url}/rpc/wayfinding_login`,{method:"POST",headers:{apikey:sb.anonKey,Authorization:`Bearer ${sb.anonKey}`,"Content-Type":"application/json"},body:JSON.stringify({p_phone:candidate}),signal:AbortSignal.timeout(10000)});
+          if(!response.ok)throw new Error("Account service is unavailable. Please try again.");
+          rows=await response.json();profile=Array.isArray(rows)?rows[0]:rows;
+          if(profile?.id)break;
+        }
+      }
+      if (attempt !== accountAttempt) return;
+      if (!profile?.id && !accountCreateMode) {
+        accountCreateMode = true;
+        $("accountTitle").textContent = "Welcome to Wayfinding";
+        $("accountHint").textContent = "You're new here. Enter your name to create your account.";
+        $("accountNameWrap").hidden = false; $("accountName").required = true;
+        $("accountPhone").readOnly = true; $("accountCountry").disabled = true; $("accountCreate").hidden = false;
+        submit.textContent = "Create account"; $("accountName").focus(); return;
+      }
+      if (!profile?.id) throw new Error("Could not create your account. Please try again.");
+      localStorage.setItem(ACCOUNT_KEY,JSON.stringify({fullName:profile.full_name,phone:profile.phone,userId:profile.id}));
+      const next = accountContinuation;
+      accountCreateMode = false; setAccountUi(); closeAccountSheet();
+      toast(`Welcome, ${profile.full_name || 'user'}!`);
+      if (next) next();
     } catch (err) {
-      error.textContent = String(err?.message || "Could not sign in."); error.hidden = false;
+      if (attempt === accountAttempt) { error.textContent = err?.name === 'TimeoutError' ? 'Account service took too long. Please try again.' : String(err?.message || 'Could not sign in.'); error.hidden = false; }
     } finally { submit.disabled = false; }
   }
   let journey = null;
   let journeyDraft = [];
+  let journeyPreviewPending = false;
+  function isJourneyLeg() { return !!journey && String(S.from?.id)===String(journey.stops[journey.index]?.id) && String(S.to?.id)===String(journey.stops[journey.index+1]?.id); }
+  window.addEventListener('wf-preview-closed', () => { journeyPreviewPending=false; if(journey)journey.autoPreview=false; });
+  window.addEventListener('wf-preview-complete', event => {
+    if (!journey?.autoPreview || !isJourneyLeg() || String(event.detail?.destinationPoiId)!==String(S.to?.id)) return;
+    if (journey.index+2 >= journey.stops.length) { journey.autoPreview=false; return; }
+    journey.index++; journeyPreviewPending=true;
+    setTimeout(() => { if(journeyPreviewPending)runJourneyLeg(); },0);
+  });
+
   function meetingBuilding() { return WF.building?.slug || WF.cfg?.slug || pageQuery().get('b') || ''; }
   function encodeMeetingPoint(point) {
     // Versioned, URL-safe binary: scan coordinates + view angle, followed by
@@ -3328,13 +3413,13 @@ function wfDbg(level, source, message, meta) {
   function runJourneyLeg() {
     if(!journey || !journey.stops[journey.index+1])return;
     S.from=journey.stops[journey.index];S.to=journey.stops[journey.index+1];S.stepFree=journey.stepFree;
-    openDirections();
+    S.route = null; openDirections();
   }
   function openJourneyPlanner() {
     const initial=[S.from,S.to].filter(p=>p && p!=='me');
     closeDirectionsIfOpen();
-    if(!journeyDraft.length && journey)journeyDraft=journey.stops.slice();
-    if(!journeyDraft.length)journeyDraft=initial;
+    S.mode = 'journey';
+    journeyDraft = journey && initial.length===2 && initial[0].id===journey.stops[journey.index]?.id && initial[1].id===journey.stops[journey.index+1]?.id ? journey.stops.slice() : initial;
     let stepFree=journey?.stepFree??S.stepFree;
     const places=journeyPlaces();
     const render=()=>{
@@ -3346,7 +3431,6 @@ function wfDbg(level, source, message, meta) {
           <div class="journey-stop-controls"><button data-journey-up="${i}" ${i===0?'disabled':''} aria-label="Move ${esc(p.name)} up"><span class="ms" aria-hidden="true">arrow_upward</span></button><button data-journey-down="${i}" ${i===journeyDraft.length-1?'disabled':''} aria-label="Move ${esc(p.name)} down"><span class="ms" aria-hidden="true">arrow_downward</span></button><button data-journey-remove="${i}" aria-label="Remove ${esc(p.name)}"><span class="ms" aria-hidden="true">close</span></button></div></li>`).join('')}</ol>
         ${!journeyDraft.length?'<div class="journey-empty"><span class="ms" aria-hidden="true">trip_origin</span>Choose a starting point, then add your destinations.</div>':''}
         <div class="journey-panel">
-          <label class="journey-field" for="journeySearch">${journeyDraft.length?'Add a stop':'Choose your starting point'}<input id="journeySearch" type="search" placeholder="Search campus locations" autocomplete="off"></label>
           <label class="journey-field" for="journeyPlace">Campus locations<select id="journeyPlace">${placeOptions(places)}</select></label>
           <div class="journey-button-row"><button class="journey-secondary" id="journeyAdd"><span class="ms" aria-hidden="true">add</span>${journeyDraft.length?'Add stop':'Set start'}</button><button class="journey-text-button" id="journeyCurrent"><span class="ms" aria-hidden="true">my_location</span>Current scanpoint</button></div>
         </div>
@@ -3356,12 +3440,6 @@ function wfDbg(level, source, message, meta) {
       const add=p=>{if(journeyDraft.length>=20){toast('Maximum 20 stops per journey.');return;}if(journeyDraft.at(-1)?.id===p.id){toast('Choose a different next stop.');return;}journeyDraft.push(p);render();};
       $('journeyAdd').onclick=()=>{const p=places.find(p=>String(p.id)===$('journeyPlace').value);if(p)add(p);};
       $('journeyStepFree').onchange=e=>{stepFree=e.target.checked;};
-      $('journeySearch').oninput=e=>{
-        const term=e.target.value.trim().toLocaleLowerCase();
-        const found=places.filter(p=>p.name.toLocaleLowerCase().includes(term));
-        $('journeyPlace').innerHTML=found.length?placeOptions(found):'<option value="">No matching locations</option>';
-        $('journeyAdd').disabled=!found.length;
-      };
       $('journeyCurrent').onclick=async()=>{try{add(await captureMeetingScan());}catch(error){toast(error.message);}};
       $('sheetBody').querySelectorAll('[data-journey-remove]').forEach(b=>b.onclick=()=>{journeyDraft.splice(+b.dataset.journeyRemove,1);render();});
       for(const [attribute,delta] of [['journeyUp',-1],['journeyDown',1]])$('sheetBody').querySelectorAll(attribute==='journeyUp'?'[data-journey-up]':'[data-journey-down]').forEach(b=>b.onclick=()=>{const i=+b.dataset[attribute],j=i+delta;if(j<0||j>=journeyDraft.length)return;[journeyDraft[i],journeyDraft[j]]=[journeyDraft[j],journeyDraft[i]];render();});
@@ -3375,7 +3453,7 @@ function wfDbg(level, source, message, meta) {
   }
   function legacyShareMyLocation() {
     const session = accountSession();
-    if (!session?.phone) { openAccountSheet(); return; }
+    if (!session?.phone) { openAccountSheet(legacyShareMyLocation); return; }
     if (!wf.lastLoc) { toast("Tap the location button first, then try again."); return; }
     const url = shareUrl({ kind: "view", includeMe: true });
     if (navigator.share && !isDesk()) navigator.share({ title: "My NavMe location", url }).catch(() => {});
@@ -3460,7 +3538,7 @@ function wfDbg(level, source, message, meta) {
     pendingSavePlace = p;
     if (!accountSession()?.phone) {
       closeSavePlace();
-      openAccountSheet();
+      openAccountSheet(() => openSavePlace(p, options));
       toast("Sign in before saving a place.");
       return;
     }
@@ -3480,7 +3558,7 @@ function wfDbg(level, source, message, meta) {
   function showSavedPlaces(state) {
     if (!accountSession()?.phone) {
       closeSheet();
-      openAccountSheet();
+      openAccountSheet(() => showSavedPlaces(state));
       toast("Sign in to view and save places.");
       return;
     }
@@ -3570,8 +3648,9 @@ function wfDbg(level, source, message, meta) {
       if (raw !== formatted) event.target.value = formatted;
       validatePhoneInput(true);
     });
-    $("accountPhone").addEventListener("blur", () => validatePhoneInput(true));
-    $("accountCreate").onclick = () => { accountCreateMode = !accountCreateMode; openAccountSheet(); };
+    $("accountCountry").onchange = () => validatePhoneInput(true);
+    $("accountPhone").addEventListener("blur", () => { syncPhoneCountry(); validatePhoneInput(true); });
+    $("accountCreate").onclick = () => { const next=accountContinuation; openAccountSheet(next); };
     $("accountSignOut").onclick = signOutViewerAccount;
     $("viewerAccountSignOut").onclick = signOutViewerAccount;
     $("accountProfileClose").onclick = closeAccountSheet;
