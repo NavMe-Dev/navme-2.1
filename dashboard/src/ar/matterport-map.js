@@ -1160,6 +1160,12 @@ function stopProgressPulse() {
 
 function startProgressPulse() {
   stopProgressPulse();
+  // NavMe Maps has its own cinematic handoff. Keep the iframe work running but
+  // do not expose the synthetic byte progress used by the Matterport fallback.
+  if (navmeTourActive) {
+    progressValue = 0;
+    return;
+  }
   progressValue = 6;
   setLoadingProgress(6, t('main.space3d.loading'));
   progressPulseTimer = setInterval(() => {
@@ -1175,6 +1181,15 @@ function startProgressPulse() {
  */
 function finishProgressThenHide() {
   stopProgressPulse();
+  if (navmeTourActive) {
+    return new Promise((resolve) => {
+      loadingCover?.classList.add('is-finishing');
+      window.setTimeout(() => {
+        setLoadingCover(false);
+        resolve();
+      }, 620);
+    });
+  }
   return new Promise((resolve) => {
     const start = performance.now();
     const from = Math.max(progressValue, 88);
@@ -1205,13 +1220,15 @@ function setLoadingCover(show) {
   }
   if (!loadingCover) return;
   if (show) {
-    loadingCover.classList.remove('is-hidden');
+    loadingCover.classList.remove('is-hidden', 'is-finishing');
+    loadingCover.classList.toggle('navme-map-loading', navmeTourActive);
     loadingCover.setAttribute('aria-hidden', 'false');
     document.body.classList.add('matterport-loading');
     startProgressPulse();
   } else {
     stopProgressPulse();
     loadingCover.classList.add('is-hidden');
+    loadingCover.classList.remove('navme-map-loading', 'is-finishing');
     loadingCover.setAttribute('aria-hidden', 'true');
     document.body.classList.remove('matterport-loading');
   }
@@ -1350,6 +1367,12 @@ export function ensureMatterportHost(viewportBody) {
       aria-hidden="true"
     >${iconClose()}</button>
     <div class="matterport-loading-cover" id="matterport-loading-cover" aria-hidden="false">
+      <div class="navme-map-arrival" aria-hidden="true">
+        <div class="navme-map-arrival-mark">⌂</div>
+        <div class="navme-map-arrival-orbit"><i></i><i></i><i></i></div>
+        <strong>Preparing your campus map</strong>
+        <small>NavMe is connecting buildings, places, and accessible paths in the background.</small>
+      </div>
       <div class="matterport-loading-panel float-glass">
         <div class="matterport-loading-row">
           <span class="matterport-loading-label">${t('main.space3d.loading')}</span>

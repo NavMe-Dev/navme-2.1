@@ -85,6 +85,8 @@
       box-sizing:border-box; opacity:1; transition:opacity .2s ease;
     }
     body.mp-bg-mode #mpBgLoading[hidden] { display:none !important; }
+    /* Open straight into the dollhouse; retain only actionable load errors. */
+    body.mp-bg-mode #mpBgLoading:not(.err) { display:none !important; }
     body.mp-bg-mode.mp-startup-intro #mpBgLoading:not(.err) { opacity:0; }
     body.mp-bg-mode.mp-startup-complete #mpBgLoading { opacity:0; pointer-events:none; }
     body.mp-bg-mode #mpBgLoading.err { pointer-events:auto; background:rgba(0,0,0,.75); }
@@ -125,32 +127,36 @@
       width:34px; height:34px; border-radius:50%; border:3px solid rgba(255,255,255,.22);
       border-top-color:#8ab4f8; animation:mpBgSpin .8s linear infinite;
     }
-    body.mp-bg-mode .navme-bg-splash-pct {
-      font-size:22px; font-weight:700; color:#8ab4f8; font-variant-numeric:tabular-nums;
-      letter-spacing:.02em;
+    /* The loader is intentionally ambient: it never exposes an invented byte or
+       percentage for the cross-origin Matterport iframe. */
+    body.mp-bg-mode .navme-bg-splash-orbit {
+      position:relative; width:92px; height:34px; display:flex; align-items:center;
+      justify-content:space-between; opacity:.9;
     }
+    body.mp-bg-mode .navme-bg-splash-orbit::before {
+      content:""; position:absolute; inset:8px 0; border:1px solid rgba(138,180,248,.26);
+      border-radius:999px; transform:rotate(-10deg); animation:mpBgOrbit 2.2s ease-in-out infinite;
+    }
+    body.mp-bg-mode .navme-bg-splash-orbit i {
+      position:relative; z-index:1; width:8px; height:8px; border-radius:50%;
+      background:#8ab4f8; box-shadow:0 0 12px rgba(138,180,248,.8); animation:mpBgPulse 1.4s ease-in-out infinite;
+    }
+    body.mp-bg-mode .navme-bg-splash-orbit i:nth-child(2){animation-delay:.18s;background:#7bdcb5}
+    body.mp-bg-mode .navme-bg-splash-orbit i:nth-child(3){animation-delay:.36s;background:#f6c86e}
+    body.mp-bg-mode .navme-bg-splash-fact { font-size:12.5px; color:rgba(232,234,237,.68); min-height:18px; }
     body.mp-bg-mode .navme-bg-splash-sub {
       font-size:12.5px; color:rgba(232,234,237,.65);
     }
     body.mp-bg-mode .navme-bg-splash-sub:empty { display:none; }
     body.mp-bg-mode .navme-bg-splash.is-err .navme-bg-splash-spinner,
-    body.mp-bg-mode .navme-bg-splash.is-err .navme-bg-splash-pct { display:none; }
+    body.mp-bg-mode .navme-bg-splash.is-err .navme-bg-splash-orbit { display:none; }
     body.mp-bg-mode .navme-bg-splash.is-err .navme-bg-splash-title { color:#f28b82; }
-    @media (prefers-reduced-motion:reduce) { body.mp-bg-mode .navme-bg-splash-spinner { animation:none; } }
+    @keyframes mpBgOrbit { 50% { transform:rotate(10deg) scaleX(1.08); opacity:.55; } }
+    @keyframes mpBgPulse { 50% { transform:translateY(-5px) scale(1.18); } }
+    @media (prefers-reduced-motion:reduce) { body.mp-bg-mode .navme-bg-splash-spinner, body.mp-bg-mode .navme-bg-splash-orbit::before, body.mp-bg-mode .navme-bg-splash-orbit i { animation:none; } }
   `;
   document.head.appendChild(style);
 
-  // Known connect-sequence milestones (see mp_preview.js's showBackground()) mapped to a
-  // rough completion percentage — Matterport gives no real byte-level progress for the
-  // iframe, so this is an honest best-effort indicator of "how far through the known
-  // steps", not a measured download percentage.
-  const STATUS_MILESTONES = [
-    { match: /loading digital twin/i, pct: 12 },
-    { match: /connecting to digital twin/i, pct: 45 },
-    { match: /waiting for twin to be ready/i, pct: 75 },
-    { match: /preparing your experience/i, pct: 92 },
-    { match: /tap enter/i, pct: 95 },
-  ];
   const DEFAULT_TITLE = "Loading Wayfinding";
 
   /** Re-skin #mpBgLoading once, the first time it exists — see the CSS block above. */
@@ -158,30 +164,29 @@
     if (!el || el.dataset.navmeEnhanced) return;
     el.dataset.navmeEnhanced = "1";
     const title = typeof DEFAULT_TITLE !== "undefined" ? DEFAULT_TITLE : "Loading Wayfinding";
-    const milestones = typeof STATUS_MILESTONES !== "undefined" ? STATUS_MILESTONES : [
-      { match: /loading digital twin/i, pct: 12 },
-      { match: /connecting to digital twin/i, pct: 45 },
-      { match: /waiting for twin to be ready/i, pct: 75 },
-      { match: /preparing your experience/i, pct: 92 },
-      { match: /tap enter/i, pct: 95 },
-    ];
     const textEl = el.querySelector("#mpBgLoadingText");
     const shell = document.createElement("div");
     shell.className = "navme-bg-splash";
     shell.innerHTML =
       '<img class="navme-bg-splash-logo" src="img/navme-logo.png" alt="" />' +
       '<div class="navme-bg-splash-title">' + title + "</div>" +
-      '<div class="navme-bg-splash-spinner" aria-hidden="true"></div>' +
-      '<div class="navme-bg-splash-pct">0%</div>' +
+      '<div class="navme-bg-splash-orbit" aria-hidden="true"><i></i><i></i><i></i></div>' +
+      '<div class="navme-bg-splash-fact" aria-live="polite"></div>' +
       '<div class="navme-bg-splash-sub"></div>';
     el.insertBefore(shell, el.firstChild);
 
     const titleEl = shell.querySelector(".navme-bg-splash-title");
-    const pctEl = shell.querySelector(".navme-bg-splash-pct");
+    const factEl = shell.querySelector(".navme-bg-splash-fact");
     const subEl = shell.querySelector(".navme-bg-splash-sub");
-    let shownPct = 0;
-    let targetPct = 0;
     let creepTimer = null;
+    const facts = [
+      "Preparing the campus map…",
+      "Finding buildings, rooms, and accessible paths…",
+      "Connecting your NavMe spatial experience…",
+      "Almost ready — setting the starting view…",
+    ];
+    let factIndex = 0;
+    let factTimer = null;
 
     function tick() {
       if (document.body.classList.contains("mp-startup-complete") || el.hidden) {
@@ -189,49 +194,35 @@
         creepTimer = null;
         return;
       }
-      const diff = targetPct - shownPct;
-      if (diff > 0.05) {
-        shownPct += Math.max(0.15, diff * 0.06);
-      } else {
-        const ceiling = targetPct >= 90 ? 95 : 90;
-        const creepDiff = ceiling - shownPct;
-        if (creepDiff > 0) {
-          shownPct += Math.min(0.025, creepDiff * 0.005 + 0.005);
-        }
-      }
-      shownPct = Math.min(shownPct, 99);
-      pctEl.textContent = Math.round(shownPct) + "%";
+      if (factEl) factEl.textContent = facts[factIndex % facts.length];
     }
 
     function startAnimation() {
-      if (!creepTimer) {
-        creepTimer = setInterval(tick, 25);
-      }
+      if (!creepTimer) creepTimer = setInterval(tick, 700);
+      if (!factTimer) factTimer = setInterval(() => { factIndex += 1; tick(); }, 3200);
     }
 
     function syncFromText() {
       if (document.body.classList.contains("mp-startup-complete") || el.hidden) {
         clearInterval(creepTimer);
         creepTimer = null;
+        clearInterval(factTimer);
+        factTimer = null;
         return;
       }
-      const msg = (textEl && textEl.textContent) || "";
       const isErr = el.classList.contains("err");
       shell.classList.toggle("is-err", isErr);
       if (isErr) {
         clearInterval(creepTimer);
         creepTimer = null;
+        clearInterval(factTimer);
+        factTimer = null;
         titleEl.textContent = "Unable to load NavMe";
         subEl.textContent = "We couldn't load your navigation experience. Please try again.";
         return;
       }
-      const hit = milestones.filter((m) => m.match.test(msg))[0];
-      const nextTarget = hit ? hit.pct : targetPct;
-      if (nextTarget > targetPct) {
-        targetPct = nextTarget;
-      }
       titleEl.textContent = title;
-      subEl.textContent = "";
+      subEl.textContent = "NavMe keeps loading in the background";
       startAnimation();
     }
     syncFromText();
@@ -288,10 +279,9 @@
         complete = true;
         trace("loading", {phase:"complete", generation});
         clearTimeout(watchdog);
-        const pctEl = el.querySelector(".navme-bg-splash-pct");
-        if (pctEl) pctEl.textContent = "100%";
         document.body.classList.add("mp-startup-complete");
         document.body.classList.remove("booting", "mp-startup-intro");
+        try { window.NavmeExperienceBoot?.finish(); } catch (_) {}
         const finish = () => {
           if (complete && !failed) el.hidden = true;
         };
@@ -350,12 +340,18 @@
         if (complete || failed) return;
         failed = true; clearTimeout(watchdog);
         trace("loading", {phase:"failed", generation, reason:"failure"});
+        // Fail open: the branded page splash must not remain over the viewer
+        // forever when the embedded tour/API is unavailable.
+        document.body.classList.remove("booting");
+        try { window.NavmeExperienceBoot?.finish(); } catch (_) {}
         render();
       },
       runtimeFailure(gen) {
         if (gen !== generation || failed) return;
         complete = false; failed = true; clearTimeout(watchdog);
         document.body.classList.remove("mp-startup-complete");
+        document.body.classList.remove("booting");
+        try { window.NavmeExperienceBoot?.finish(); } catch (_) {}
         trace("loading", {phase:"failed", generation, reason:"failure"});
         render();
       },

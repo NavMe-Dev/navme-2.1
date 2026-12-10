@@ -5482,6 +5482,41 @@ html[data-theme='dark'] .matterport-place-cancel {
   transition: width 0.12s linear;
 }
 
+/* NavMe Maps uses the same cinematic arrival handoff as the public experience.
+   It replaces synthetic progress with a tiny CSS-only campus animation while
+   the map iframe, panoramas, and navigation data continue loading. */
+.matterport-loading-cover.navme-map-loading {
+  background: #081521 !important;
+  color: #edf7ff;
+  transition: opacity .62s ease;
+}
+.matterport-loading-cover.navme-map-loading.is-finishing { opacity: 0; }
+.matterport-loading-cover.navme-map-loading .matterport-loading-panel { display: none !important; }
+.navme-map-arrival { display: none; }
+.matterport-loading-cover.navme-map-loading .navme-map-arrival {
+  display: flex; flex-direction: column; align-items: center; gap: 14px;
+  width: min(360px, 86vw); padding: 28px 30px; text-align: center;
+}
+.navme-map-arrival-mark {
+  width: 68px; height: 68px; display: grid; place-items: center; border-radius: 20px;
+  color: #8ab4f8; font: 700 34px/1 system-ui, sans-serif;
+  border: 1px solid #8ab4f855; background: #143347; box-shadow: 0 8px 24px #4dd7e355;
+  animation: navmeMapArrivalFloat 3s ease-in-out infinite;
+}
+.navme-map-arrival-orbit { position: relative; width: 112px; height: 38px; display: flex; align-items: center; justify-content: space-between; }
+.navme-map-arrival-orbit::before { content: ""; position: absolute; inset: 9px 0; border: 1px solid #8ab4f866; border-radius: 999px; transform: rotate(-10deg); animation: navmeMapArrivalOrbit 2.4s ease-in-out infinite; }
+.navme-map-arrival-orbit i { position: relative; width: 9px; height: 9px; border-radius: 50%; background: #8ab4f8; box-shadow: 0 0 16px #8ab4f8; animation: navmeMapArrivalPulse 1.5s ease-in-out infinite; }
+.navme-map-arrival-orbit i:nth-child(2) { animation-delay: .2s; background: #7bdcb5; box-shadow: 0 0 16px #7bdcb5; }
+.navme-map-arrival-orbit i:nth-child(3) { animation-delay: .4s; background: #f6c86e; box-shadow: 0 0 16px #f6c86e; }
+.navme-map-arrival strong { font: 600 18px/1.2 system-ui, sans-serif; }
+.navme-map-arrival small { max-width: 300px; color: #b7cbd5; font: 13px/1.45 system-ui, sans-serif; }
+@keyframes navmeMapArrivalFloat { 50% { transform: translateY(-5px); } }
+@keyframes navmeMapArrivalOrbit { 50% { transform: rotate(10deg) scaleX(1.08); opacity: .52; } }
+@keyframes navmeMapArrivalPulse { 50% { transform: translateY(-6px) scale(1.2); } }
+@media (prefers-reduced-motion: reduce) {
+  .navme-map-arrival-mark, .navme-map-arrival-orbit::before, .navme-map-arrival-orbit i { animation: none; }
+}
+
 /* Dark theme — same composition, inverted palette */
 html[data-theme='dark'] .matterport-loading-cover {
   background:

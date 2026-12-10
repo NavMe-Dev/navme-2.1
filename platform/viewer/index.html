@@ -18,6 +18,7 @@
 <link rel="icon" type="image/png" href="img/favicon.png">
 <link rel="apple-touch-icon" href="img/apple-touch-icon.png">
 
+
 <link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link rel="preconnect" href="https://my.matterport.com">
 <script>
@@ -47,6 +48,8 @@ window.WFQuery=function(){var q=new URLSearchParams(location.search),p=location.
 <script>if(WFQuery().get("mp")!=="1")document.write('<script src="https://js.arcgis.com/4.34/"><\/script>');</script>
 </head>
 <body class="booting">
+<script src="poi-description-drafts.js?v=20261208"></script>
+<script src="department-categories.js?v=20261208"></script>
 <div id="viewDiv" role="application" aria-label="Map" data-i18n-aria-label="viewer.map"></div>
 
 <div id="ui" class="ui">
@@ -352,7 +355,7 @@ window.WFQuery=function(){var q=new URLSearchParams(location.search),p=location.
       </header>
       <div class="mp-status" id="mpStatus" hidden></div>
       <div class="mp-frame-wrap">
-        <iframe id="mpFrame" title="Matterport digital twin" allow="xr-spatial-tracking;gyroscope;accelerometer;autoplay;fullscreen" allowfullscreen></iframe>
+        <iframe id="mpFrame" title="Matterport digital twin" allow="xr-spatial-tracking;gyroscope;accelerometer;autoplay;fullscreen"></iframe>
         <div id="mpBgLoading" class="mp-bg-loading" hidden><div class="mp-bg-spinner" aria-hidden="true"></div><div id="mpBgLoadingText"></div></div>
         <div id="mpDirArrow" class="mp-dir-arrow" hidden aria-hidden="true"><div class="mp-dir-arr" aria-hidden="true">➤</div></div>
         <div id="mpDistHud" class="mp-dist-hud" hidden aria-hidden="true"><span class="mp-dist-val" id="mpDistRem">—</span><span class="mp-dist-leg" id="mpDistLegRow" hidden><span class="mp-dist-sep" aria-hidden="true">·</span><span class="mp-dist-leg-val" id="mpDistLeg">—</span></span></div>

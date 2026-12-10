@@ -99,11 +99,16 @@
       const sbKey = "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6InNvbWFwemlsdHN1eWx5YXVkeGV4Iiwicm9sZSI6ImFub24iLCJpYXQiOjE3OTYxODk1NzgsImV4cCI6MjExMTc2NTU3OH0.4Ewy_MQDJ5Ms0IyQQ68H5K9Ik4riazHq5e-XhOLT_rY";
       window.WF_SUPABASE = { url: sbUrl, anonKey: sbKey, navmeshProject: "Uncc_Navme", buildingSlug: "uncc-main-campus" };
       const hdrs = { apikey: sbKey, Authorization: "Bearer " + sbKey };
+      // Always prefer the platform's building-scoped projection. Querying the
+      // duplicated project tables directly here returned every campus at once
+      // (GCU and UNCC share the same Dev project), which made GCU parse a large
+      // unrelated dataset and also mixed its categories and coordinates.
+      const scopedBase = apiBase + "dashboard/buildings/" + encodeURIComponent(selectedSlug || cfg.slug) + "/";
       const [catsRes, poisRes, linksRes, facRes] = await Promise.all([
-        fetch(sbUrl + "/navme_categories?select=*&order=sort_order.asc,name.asc", { headers: hdrs }),
-        fetch(sbUrl + "/navme_pois?select=*&order=poi_name.asc", { headers: hdrs }),
-        fetch(sbUrl + "/navme_poi_categories?select=poi_id,category_id,sort_order&order=sort_order.asc", { headers: hdrs }),
-        fetch(sbUrl + "/navme_facilities?select=*&is_active=eq.true&order=facility_name.asc", { headers: hdrs }),
+        fetch(scopedBase + "navme-categories", { headers: hdrs }),
+        fetch(scopedBase + "navme-pois", { headers: hdrs }),
+        Promise.resolve({ ok: true, json: async () => [] }),
+        fetch(scopedBase + "navme-facilities", { headers: hdrs }),
       ]);
       if (catsRes.ok && poisRes.ok) {
         const cats = await catsRes.json();
@@ -138,14 +143,15 @@
             categoryId: cid,
             category_ids: allCids,
             categories: [...allCids, ...allCnames],
-            category_type: p.category_type || "",
-            floor: p.floor_name || "", floor_id: p.floor_id || defaultFloorId,
+            category_type: p.category_type || p.category || "",
+            floor: p.floor_name || p.floor || "", floor_id: p.floor_id || defaultFloorId,
             x: px, y: -pz, z: py,
             sdk: { x: px, y: py, z: pz },
             expected_x: ex, expected_y: -ez, expected_z: ey,
             pos_x: px, pos_y: py, pos_z: pz,
             expected_pos_x: ex, expected_pos_y: ey, expected_pos_z: ez,
-            description: p.description || ""
+            description: p.description || "",
+            camera_viewpoint: p.camera_viewpoint || null
           };
         });
         const facs = facRes.ok ? await facRes.json() : [];
@@ -279,6 +285,7 @@
   window.WF.ready.catch(async e => {
     rejectConfig(e);
     await domReady;
+    try { window.NavmeExperienceBoot?.finish(); } catch (_) {}
     console.error(e);
     if (window.WFStartup) { window.WFStartup.fail(); return; }
     const d = document.createElement("div");

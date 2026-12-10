@@ -1,18 +1,22 @@
 """FastAPI application. OpenAPI docs at /api/docs."""
 from pathlib import Path
 from contextlib import asynccontextmanager
+from urllib.parse import urlsplit
 import logging
 import re
 import threading
-from fastapi import FastAPI, Request, HTTPException
+import ipaddress
+from fastapi import FastAPI, Request, HTTPException, Body, Header
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.staticfiles import StaticFiles
 from fastapi.responses import FileResponse, JSONResponse, RedirectResponse
-from sqlalchemy.exc import SQLAlchemyError
+from sqlalchemy.exc import ArgumentError, SQLAlchemyError
+from starlette.background import BackgroundTask
 from starlette.concurrency import run_in_threadpool
 from . import __version__
 from .config import get_settings
 from .routers import auth, public, admin, vps, scan_plans, floorplans, plan_navigation
+from .services.supabase_export import create_export_file
 
 
 def create_app() -> FastAPI:
@@ -46,6 +50,67 @@ def create_app() -> FastAPI:
     )
     for r in (auth.router, public.router, admin.files_router, admin.router, scan_plans.router, scan_plans.files_router, vps.router, plan_navigation.router, floorplans.router):
         app.include_router(r)
+
+    @app.post("/api/local/supabase-export", include_in_schema=False)
+    def local_supabase_export(
+        request: Request,
+        include_data: bool = Body(default=False, embed=True),
+        local_export_header: str = Header(default="", alias="X-Navme-Local-Export"),
+    ):
+        if not s.local_supabase_export_enabled or not s.supabase_export_database_url:
+            raise HTTPException(404, "Local Supabase export is not enabled.")
+        if local_export_header != "1":
+            raise HTTPException(403, "Local export request was not authorized.")
+        client_host = request.client.host if request.client else ""
+        try:
+            is_loopback = ipaddress.ip_address(client_host).is_loopback
+        except ValueError:
+            is_loopback = False
+        try:
+            origin = urlsplit(request.headers.get("origin", ""))
+            allowed_origin = (
+                origin.scheme == "http"
+                and origin.hostname in {"localhost", "127.0.0.1"}
+                and origin.port == 3001
+            )
+        except ValueError:
+            allowed_origin = False
+        local_host = request.url.hostname in {"localhost", "127.0.0.1"}
+        if not is_loopback or not local_host or not allowed_origin:
+            raise HTTPException(403, "Local Supabase export is only available from localhost Access.")
+
+        try:
+            path, filename = create_export_file(s.supabase_export_database_url, include_data)
+        except ValueError as error:
+            raise HTTPException(400, str(error)) from error
+        except ArgumentError as error:
+            raise HTTPException(
+                400,
+                "Invalid export connection URI; check the URI, Supabase host, and sslmode=require.",
+            ) from error
+        except SQLAlchemyError as error:
+            logging.getLogger(__name__).error(
+                "Local Supabase export database failure (%s)", type(error).__name__
+            )
+            raise HTTPException(503, "Could not read the configured Supabase database.") from error
+        except OSError as error:
+            logging.getLogger(__name__).error(
+                "Local Supabase export file failure (%s)", type(error).__name__
+            )
+            raise HTTPException(500, "Could not write the database export file.") from error
+        except Exception as error:
+            logging.getLogger(__name__).error(
+                "Local Supabase export failed (%s)", type(error).__name__
+            )
+            raise HTTPException(500, "Could not create the database export.") from error
+
+        return FileResponse(
+            path,
+            media_type="application/json",
+            filename=filename,
+            headers={"Cache-Control": "no-store"},
+            background=BackgroundTask(path.unlink, missing_ok=True),
+        )
 
     @app.exception_handler(SQLAlchemyError)
     async def database_unavailable(request: Request, exc: SQLAlchemyError):
@@ -89,7 +154,13 @@ def create_app() -> FastAPI:
             camera_put = (request.method == "PUT" and camera_match
                 and bool(getattr(s, "camera_viewpoint_database_url", ""))
                 and (camera_match.group(1) in camera_buildings or "*" in camera_buildings))
-            if not (query_post or viewpoint_put or camera_put):
+            local_supabase_export = (
+                request.method == "POST"
+                and request.url.path == "/api/local/supabase-export"
+                and s.local_supabase_export_enabled
+                and bool(s.supabase_export_database_url)
+            )
+            if not (query_post or viewpoint_put or camera_put or local_supabase_export):
                 return JSONResponse(status_code=503, content={"detail": "application is read-only"},
                                     headers={"Retry-After": "60"})
         from .services import debug_log as dbg

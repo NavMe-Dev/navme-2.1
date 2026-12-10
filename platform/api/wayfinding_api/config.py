@@ -54,6 +54,9 @@ class Settings(BaseSettings):
     wf_chat_rate_limit_per_min: int = 20
     supabase_url: str = ""
     supabase_anon_key: str = ""
+    # Local-only full schema/data export; never expose this database URL to a client.
+    supabase_export_database_url: str = ""
+    local_supabase_export_enabled: bool = False
     # Optional, read-only Studio metadata source for explicitly listed publications.
     # Storage, authentication and the application database keep their existing source.
     studio_supabase_url: str = ""

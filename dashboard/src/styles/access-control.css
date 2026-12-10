@@ -82,6 +82,12 @@
   text-decoration: none;
 }
 
+.access-export-trigger {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+
 .access-editor-link,
 .access-control-page .topbar-logout {
   display: inline-flex !important;
@@ -1510,6 +1516,69 @@ html[data-theme='dark'] .access-dialog::backdrop {
 .access-dialog-body {
   padding: var(--space-3) var(--space-4);
   overflow-y: auto;
+}
+
+.access-export-options {
+  display: grid;
+  gap: 10px;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+
+.access-export-options legend {
+  margin-bottom: 10px;
+  color: var(--text-1);
+  font-size: 13px;
+  font-weight: 700;
+}
+
+.access-export-option {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 12px;
+  border: 1px solid var(--glass-control-border);
+  border-radius: 12px;
+  cursor: pointer;
+}
+
+.access-export-option input {
+  flex: 0 0 auto;
+  margin: 3px 0 0;
+  accent-color: var(--accent);
+}
+
+.access-export-option span {
+  display: grid;
+  gap: 4px;
+}
+
+.access-export-option strong {
+  color: var(--text-1);
+  font-size: 12px;
+}
+
+.access-export-option small,
+.access-export-note,
+.access-export-status {
+  color: var(--text-3);
+  font-size: 11px;
+  line-height: 1.45;
+}
+
+.access-export-note {
+  margin: 14px 0 0;
+}
+
+.access-export-status {
+  min-height: 16px;
+  margin: 10px 0 0;
+  overflow-wrap: anywhere;
+}
+
+.access-export-status.is-error {
+  color: var(--red, #dc2626);
 }
 
 .access-form-group label {

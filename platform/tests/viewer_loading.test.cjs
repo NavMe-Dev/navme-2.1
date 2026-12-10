@@ -6,7 +6,7 @@ const vm = require('node:vm');
 const source = fs.readFileSync(path.join(__dirname, '../viewer/mp_app.js'), 'utf8');
 
 function runtime({rejectCore = false, holdFloors = false, rejectConfig = false, deriveBands = false,
-  poiDetails = {}, categoryDetails = {}, translations} = {}) {
+  poiDetails = {}, categoryDetails = {}, translations, rejectMesh = false} = {}) {
   let releaseMetadata, releaseFloors;
   const metadata = new Promise(resolve => { releaseMetadata = resolve; });
   const floors = new Promise(resolve => { releaseFloors = resolve; });
@@ -26,7 +26,7 @@ function runtime({rejectCore = false, holdFloors = false, rejectConfig = false, 
     WFNavmeshRoute: deriveBands ? {deriveLevels: () => [{lo: -1, hi: 1, mid: 0}]} : undefined,
     WFNav: {
       navmeshReady: () => navmeshReady,
-      initNavmesh: async (_slug, options) => { navmeshOptions = options; navmeshReady = true; },
+      initNavmesh: async (_slug, options) => { if (rejectMesh) throw new Error('API unavailable'); navmeshOptions = options; navmeshReady = true; },
       routeNavmesh: () => ({error: 'no route'}),
     },
     fetch: async url => {
@@ -47,6 +47,19 @@ function runtime({rejectCore = false, holdFloors = false, rejectConfig = false, 
     get navmeshOptions() { return navmeshOptions; }};
 }
 const tick = () => new Promise(resolve => setImmediate(resolve));
+
+test('failed mesh download reports loading failure instead of an impossible route', async () => {
+  const r = runtime({rejectMesh: true});
+  await tick();
+  let failure;
+  r.context.wf.onRoute = (...args) => { failure = args; };
+  r.context.wf.route('p1', 'p1');
+  await tick();
+  assert.equal(failure[0], null);
+  assert.equal(failure[2], 'mesh_unavailable');
+  assert.match(failure[1], /navigation map could not load/i);
+  r.releaseMetadata();
+});
 
 test('curated look target uses the model axis conversion without moving the route anchor', async () => {
   const r = runtime({poiDetails: {expected_pos_x: 0, expected_pos_y: 2.6, expected_pos_z: -8}});

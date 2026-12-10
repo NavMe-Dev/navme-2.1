@@ -75,6 +75,13 @@
     const { pois: rawPois, facilities: navmeFacilities, categories, stair_chains: stairs, georef } = viewerData;
     const navmePois = [...(rawPois || []), ...(Array.isArray(navmeFacilities) ? navmeFacilities : [])];
 
+    const additions=window.WF_LOCAL_POI_ADDITIONS;
+    if(additions?.building===slug()){
+      const union=navmePois.find(p=>String(p.id)==='601bb684-cc2a-49a4-9663-b1ec3d4ba8e8');
+      if(union){Object.assign(union,{name:'Parking Deck',names:null,category:'parking',category_name:'Parking'});}
+      for(const poi of additions.pois)if(!navmePois.some(p=>String(p.id)===poi.id))navmePois.push({...poi});
+    }
+
     const A = georef.model_to_epsg3857_affine;
     const det = A[0][0] * A[1][1] - A[0][1] * A[1][0];
     const modelToLL = (x, y) => {
@@ -240,9 +247,8 @@
       opts = opts || {};
       const ticket = opts._ticket || ++requestId;
       const profile = opts.stepFree ? 'step_free' : 'default';
-      // Saved scan points are runtime places, absent from the published POI index.
-      const to = byId[toKey] || (opts.toPlace?.id === toKey ? opts.toPlace : null);
-      let from = byId[fromKey] || (opts.fromPlace?.id === fromKey ? opts.fromPlace : null);
+      const to = byId[toKey];
+      let from = byId[fromKey];
       if (fromKey === "__loc" && lastLoc) {
         const fm = ordered.find(f => f.id === lastLoc.floor) || ordered[0] || { elevation: 0 };
         from = { name: "My location", sdk: { x: lastLoc.x, y: fm.elevation || 0, z: -lastLoc.y } };
@@ -255,6 +261,13 @@
           p.then(() => { if(ticket===requestId) route(fromKey,toKey,{...opts,_ticket:ticket,_waited:true}); });
           return null;
         }
+      }
+      if (!WFNav.navmeshReady(profile)) {
+        lastRoute = null;
+        window.wf.lastRoute = null;
+        const message = "The navigation map could not load. Please check your connection and try Directions again.";
+        if (window.wf.onRoute) window.wf.onRoute(null, message, "mesh_unavailable");
+        return null;
       }
       let r = null;
       if (WFNav.navmeshReady(profile) && from.sdk && to.sdk) {

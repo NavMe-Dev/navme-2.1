@@ -43,6 +43,17 @@ make onboard-greenland                                      # example building (
 scripts/dev_server.sh start                                  # http://127.0.0.1:8780  (viewer /, admin /admin/, API docs /api/docs)
 ```
 
+### Local Supabase JSON export from Spatial Studio
+
+The Access page can download a JSON schema snapshot, or a schema snapshot plus table rows, from a Supabase PostgreSQL database. This local-only feature is disabled by default. To enable it, add the following to `platform/.env` and restart the local API:
+
+```dotenv
+SUPABASE_EXPORT_DATABASE_URL=postgresql://postgres:<password>@db.<project-ref>.supabase.co:5432/postgres?sslmode=require
+LOCAL_SUPABASE_EXPORT_ENABLED=true
+```
+
+Keep the database URI only in `platform/.env`; never put it in a `VITE_` variable or commit it. The exporter only reads the `public` application schema, opens a read-only repeatable-read transaction, and only accepts browser requests from localhost Access. The “Structure + data” export contains every row in those tables, so treat that downloaded JSON as sensitive. Supabase-managed Auth and Storage records, Storage buckets/files, and Edge Functions are not included.
+
 ## Quickstart (Docker, single VM)
 
 ```bash

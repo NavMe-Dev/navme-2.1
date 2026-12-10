@@ -21,7 +21,7 @@ export function frameCampusOverview(camera,orbit,bounds,boxes){
     const target=bounds.getCenter(new THREE.Vector3());
     const diagonal=bounds.getSize(new THREE.Vector3()).length();
     orbit.target.copy(target);
-    camera.position.copy(target).addScaledVector(new THREE.Vector3(.55,-.83,.7).normalize(),diagonal*.94/Math.min(1,camera.aspect));
+    camera.position.copy(target).addScaledVector(new THREE.Vector3(0,-.001,1).normalize(),diagonal*.94/Math.min(1,camera.aspect));
     for(let pass=0;pass<4;pass++){
       orbit.update();camera.updateMatrixWorld();
       const rect=new THREE.Box2();
@@ -32,7 +32,7 @@ export function frameCampusOverview(camera,orbit,bounds,boxes){
       const center=rect.getCenter(new THREE.Vector2()),size=rect.getSize(new THREE.Vector2());
       orbit.target.addScaledVector(new THREE.Vector3().setFromMatrixColumn(camera.matrixWorld,0),center.x*halfHeight*camera.aspect);
       orbit.target.addScaledVector(new THREE.Vector3().setFromMatrixColumn(camera.matrixWorld,1),center.y*halfHeight);
-      camera.position.copy(orbit.target).addScaledVector(offset,THREE.MathUtils.clamp(Math.max(size.x/1.78,size.y/1.48),.78,1.35));
+      camera.position.copy(orbit.target).addScaledVector(offset,THREE.MathUtils.clamp(Math.max(size.x/1.84,size.y/1.78),.78,1.35));
     }
     orbit.update();
 }

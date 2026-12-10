@@ -1,0 +1,48 @@
+Attached Element Context from Integrated Browser
+
+Element: strong
+
+URL: http://localhost:3001/wayfinding?mp=1&tourProvider=navme&editScans=1&b=uncc-main-campus
+
+HTML Path: aside#overviewDirectory > header.overview-header > div > strong
+
+Outer HTML:
+```html
+<strong>Explore campus</strong>
+```
+
+Dimensions:
+- top: 129px
+- left: 54px
+- width: 186px
+- height: 20px
+
+CSS:
+```css
+.overview-header strong { display:block;font-size:15px }
+.overview-header strong { font-size:14px }
+
+/* Inherited */
+#overviewDirectory { color:var(--txt); font:13px/1.4 system-ui }
+#overviewDirectory { font-size:12px }
+html, body { font-family:Roboto,system-ui,-apple-system,"Segoe UI",sans-serif; font-size:var(--fs); color:var(--txt) }
+
+/* Resolved values */
+color: rgb(32, 33, 36);
+display: block;
+font-family: system-ui;
+font-feature-settings: normal;
+font-kerning: auto;
+font-size: 14px;
+font-size-adjust: none;
+font-stretch: 100%;
+font-style: normal;
+font-weight: 700;
+height: 19.5938px;
+line-height: 19.6px;
+width: 186px;
+
+/* CSS variables */
+--fs: 14px;
+--txt: #202124;
+```

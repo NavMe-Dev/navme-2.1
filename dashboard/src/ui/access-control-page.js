@@ -325,6 +325,10 @@ export function initAccessControlPage(container) {
       </div>
       <div class="access-topbar-actions">
         ${languageSwitcherHtml()}
+        <button type="button" class="topbar-action-btn btn-ripple-host access-export-trigger hidden" id="access-download-supabase" title="Download the latest Supabase structure or data">
+          <span class="access-icon-slot" aria-hidden="true">${iconDownload()}</span>
+          <span>Download Supabase</span>
+        </button>
         <a href="/" class="topbar-action-btn access-editor-link btn-ripple-host" title="${t('accessControl.header.backToBrand', { brand: BRAND_NAME })}">
           <span class="access-icon-slot" aria-hidden="true">${iconArrowLeft()}${iconEditor3d()}</span>
           <span>${BRAND_NAME}</span>
@@ -339,6 +343,43 @@ export function initAccessControlPage(container) {
         </button>
       </div>
     </header>
+
+    <dialog class="access-dialog" id="access-supabase-export-dialog" aria-labelledby="access-supabase-export-title">
+      <form method="dialog" class="access-dialog-card float-glass">
+        <header class="access-dialog-header">
+          <div class="access-dialog-heading">
+            <span class="access-dialog-icon" aria-hidden="true">${iconDownload()}</span>
+            <div>
+              <h3 id="access-supabase-export-title">Download Supabase JSON</h3>
+              <p>Export the latest application schema from the configured Supabase project.</p>
+            </div>
+          </div>
+          <button type="button" class="access-dialog-close btn-ripple-host" id="access-supabase-export-close" aria-label="${t('accessControl.common.close')}">${iconClose()}</button>
+        </header>
+        <div class="access-dialog-body">
+          <fieldset class="access-export-options">
+            <legend>Choose export contents</legend>
+            <label class="access-export-option">
+              <input type="radio" name="access-supabase-export-mode" value="structure" checked />
+              <span><strong>Structure only</strong><small>Tables, columns, indexes, constraints, RLS policies, functions, triggers, types and other schema metadata. No rows.</small></span>
+            </label>
+            <label class="access-export-option">
+              <input type="radio" name="access-supabase-export-mode" value="full" />
+              <span><strong>Structure + data</strong><small>Includes all rows in the public application tables. The JSON may contain sensitive client data.</small></span>
+            </label>
+          </fieldset>
+          <p class="access-export-note">This local export reads the configured Supabase database directly. Storage files/buckets and Supabase-managed Auth data are not included.</p>
+          <p class="access-export-status" id="access-supabase-export-status" role="status" aria-live="polite"></p>
+        </div>
+        <footer class="access-dialog-actions">
+          <button type="button" class="access-action-btn btn-ripple-host" id="access-supabase-export-cancel">${t('accessControl.common.cancel')}</button>
+          <button type="button" class="access-save-btn btn-ripple-host" id="access-supabase-export-start">
+            <span class="access-icon-slot" aria-hidden="true">${iconDownload()}</span>
+            <span>Download JSON</span>
+          </button>
+        </footer>
+      </form>
+    </dialog>
 
     <div class="access-page-scroll" id="access-page-scroll">
       <div class="access-login-wrap" id="access-login-wrap">
@@ -838,6 +879,8 @@ export function initAccessControlPage(container) {
   container.appendChild(page);
   const projectDialog = page.querySelector('#access-project-dialog');
   if (projectDialog) document.body.appendChild(projectDialog);
+  const supabaseExportDialog = page.querySelector('#access-supabase-export-dialog');
+  if (supabaseExportDialog) document.body.appendChild(supabaseExportDialog);
   const whitelabelQrDialog = page.querySelector('#access-whitelabel-qr-dialog');
   if (whitelabelQrDialog) document.body.appendChild(whitelabelQrDialog);
   bindThemeToggle(page.querySelector('#access-theme-toggle'));
@@ -910,6 +953,9 @@ export function initAccessControlPage(container) {
   const loginForm = page.querySelector('#access-login-form');
   const loginErr = page.querySelector('#access-login-error');
   const searchInput = page.querySelector('#access-search');
+  const supabaseExportButton = page.querySelector('#access-download-supabase');
+  const supabaseExportStatus = supabaseExportDialog?.querySelector('#access-supabase-export-status');
+  const supabaseExportStart = supabaseExportDialog?.querySelector('#access-supabase-export-start');
 
   /** @type {Array<Record<string, unknown>>} */
   let logins = [];
@@ -1159,11 +1205,14 @@ export function initAccessControlPage(container) {
   function showLogin() {
     loginWrap.classList.remove('hidden');
     mainEl.classList.add('hidden');
+    supabaseExportButton?.classList.add('hidden');
+    if (supabaseExportDialog?.open) supabaseExportDialog.close();
   }
 
   function showDashboard() {
     loginWrap.classList.add('hidden');
     mainEl.classList.remove('hidden');
+    supabaseExportButton?.classList.remove('hidden');
   }
 
   function setLoginError(msg) {
@@ -2730,6 +2779,67 @@ export function initAccessControlPage(container) {
       await loadData();
     } catch (err) {
       showToast(String(err?.message ?? err), 'error');
+    }
+  });
+
+  function setSupabaseExportStatus(message, isError = false) {
+    if (!supabaseExportStatus) return;
+    supabaseExportStatus.textContent = message;
+    supabaseExportStatus.classList.toggle('is-error', isError);
+  }
+
+  supabaseExportButton?.addEventListener('click', () => {
+    setSupabaseExportStatus(
+      'If export is not enabled, set SUPABASE_EXPORT_DATABASE_URL and LOCAL_SUPABASE_EXPORT_ENABLED=true in platform/.env, then restart the platform API.',
+    );
+    supabaseExportDialog?.showModal();
+  });
+  for (const id of ['access-supabase-export-close', 'access-supabase-export-cancel']) {
+    supabaseExportDialog?.querySelector(`#${id}`)?.addEventListener('click', () => {
+      supabaseExportDialog.close();
+    });
+  }
+  supabaseExportStart?.addEventListener('click', async () => {
+    const includeData =
+      supabaseExportDialog.querySelector('input[name="access-supabase-export-mode"]:checked')?.value === 'full';
+    supabaseExportStart.disabled = true;
+    setSupabaseExportStatus(
+      includeData ? 'Creating a full snapshot with table data…' : 'Creating the schema snapshot…',
+    );
+    try {
+      const response = await fetch('http://127.0.0.1:8780/api/local/supabase-export', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'X-Navme-Local-Export': '1',
+        },
+        body: JSON.stringify({ include_data: includeData }),
+      });
+      if (!response.ok) {
+        const errorBody = await response.json().catch(() => ({}));
+        throw new Error(errorBody.detail || `Export request failed (${response.status}).`);
+      }
+
+      const blob = await response.blob();
+      const disposition = response.headers.get('content-disposition') || '';
+      const filename = disposition.match(/filename="([^"]+)"/i)?.[1] ||
+        `navme-supabase-${includeData ? 'full' : 'structure'}.json`;
+      const downloadUrl = URL.createObjectURL(blob);
+      const link = document.createElement('a');
+      link.href = downloadUrl;
+      link.download = filename;
+      document.body.appendChild(link);
+      link.click();
+      link.remove();
+      window.setTimeout(() => URL.revokeObjectURL(downloadUrl), 1000);
+      setSupabaseExportStatus(`Downloaded ${filename}.`);
+    } catch (error) {
+      setSupabaseExportStatus(
+        String(error?.message ?? error),
+        true,
+      );
+    } finally {
+      supabaseExportStart.disabled = false;
     }
   });
 

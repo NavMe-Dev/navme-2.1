@@ -59,3 +59,20 @@ test('refreshing scanpoint metadata never imports a mesh or switches profile',as
   assert.equal((await api.refreshRouteScanCopies('campus','step_free')).route.version,2);
   assert.equal(api.navmeshReady(),false);
 });
+
+test('authored scan edits strip automatic intermediate panorama visits while preserving route bends',async()=>{
+  const nodes=[{id:'a',routeIndex:0},{id:'b',routeIndex:2},{id:'d',routeIndex:4}];
+  const ground=[0,1,2,3,4].map(i=>({x:i,y:i===1?1:0,z:0,scanId:['a','unexpected','b','deleted','d'][i],photoId:['a','unexpected','b','deleted','d'][i],pause:true,holdMs:1400}));
+  const savedKey=key('campus','model',route);
+  const copy={version:2,replacedIds:['b','deleted'],stops:[{id:'a',sourceId:'a',anchor:ground[0]},{id:'c',sourceId:'b',anchor:ground[2]},{id:'d',sourceId:'d',anchor:ground[4]}]};
+  const context={console,URLSearchParams,navmeTourUrl:'tour',modelId:'model',savedScanRouteKey:key,
+    location:{search:''},sessionStorage:{getItem:()=>null},tourGroundPath:ground,
+    window:{WF:{building:{slug:'campus'}},WFNav:{routeScanCopies:{[savedKey]:copy}}}};
+  const edit=vm.runInNewContext('('+editorSource+')',context);
+  await edit(nodes,['a','b','c','d','unexpected','deleted'].map((sid,i)=>({sid,position:{x:i,y:0,z:0}})),route,{});
+  assert.deepEqual(nodes.map(n=>n.id),['a','c','d']);
+  assert.deepEqual(Array.from(context.tourGroundPath,p=>p.scanId).filter(Boolean),['a','c','d']);
+  assert.deepEqual(Array.from(context.tourGroundPath,p=>p.photoId).filter(Boolean),['a','c','d']);
+  assert.equal(context.tourGroundPath[1].y,1,'mesh bend is retained');
+  for(const i of [1,3]){assert.equal(context.tourGroundPath[i].pause,false);assert.equal(context.tourGroundPath[i].holdMs,undefined);}
+});
