@@ -167,6 +167,16 @@ function wfDbg(level, source, message, meta) {
     }
     function layoutDrawer() {
       if (!panel) return;
+      if (isDesk()) {
+        const search = $("top")?.getBoundingClientRect();
+        const credit = document.querySelector('.viewer-credit')?.getBoundingClientRect();
+        if (search) {
+          panel.style.setProperty('--overview-desktop-left',search.left+'px');
+          panel.style.setProperty('--overview-desktop-width',search.width+'px');
+          panel.style.setProperty('--overview-desktop-top',(search.bottom+12)+'px');
+        }
+        panel.style.setProperty('--overview-desktop-bottom',Math.max(12,credit?.height ? innerHeight-credit.top+8 : 80)+'px');
+      }
       panel.style.height = isDesk() || collapsed ? '' : Math.min(drawerMaxHeight(panel),Math.round(innerHeight * drawerFraction)) + 'px';
       syncDrawerControls();
     }
@@ -1889,7 +1899,7 @@ function wfDbg(level, source, message, meta) {
   }
   function directionFieldLabel(x) {
     const name = nameOf(x);
-    if (!x || x === "me") return name;
+    if (!x || x === "me" || x.camera_located) return name;
     const building = cat(x) && cat(x).label;
     return building && String(building).trim().toLowerCase() !== String(name).trim().toLowerCase()
       ? `${name} · ${building}` : name;
@@ -2765,10 +2775,20 @@ function wfDbg(level, source, message, meta) {
   }
   function closeLocateChooser() { const m = $("locateChooser"); if (m) m.hidden = true; }
 
+  let cameraStartRequest = null;
+  let cameraLocateBusy = false;
   function bindLocateModal() {
+    if ($("fromCamera")) $("fromCamera").onclick = event => {
+      event.preventDefault(); event.stopPropagation();
+      if (cameraLocateBusy) return;
+      closeAc();
+      cameraStartRequest = { destination: S.to };
+      openLocateModal();
+    };
     const f = $("locFile"); if (!f || f.dataset.bound) return;
     f.dataset.bound = "1";
     f.onchange = () => { const file = f.files && f.files[0]; if (file) runVpsLocalize(file); };
+    f.addEventListener("cancel", () => { cameraStartRequest = null; });
   }
   // "Use image" used to open a chooser modal (take photo / full localize page / pick on
   // map) — now it's a single action: go straight to the camera. The full localize page
@@ -2788,43 +2808,92 @@ function wfDbg(level, source, message, meta) {
     const c = document.createElement("canvas");
     c.width = Math.round(bmp.width * s); c.height = Math.round(bmp.height * s);
     c.getContext("2d").drawImage(bmp, 0, 0, c.width, c.height);
+    bmp.close();
     const blob = await new Promise(r => c.toBlob(r, "image/jpeg", 0.9));
     return blob;
   }
   async function runVpsLocalize(file) {
+    if (cameraLocateBusy) return;
+    const startRequest = cameraStartRequest; cameraStartRequest = null;
+    cameraLocateBusy = true;
+    if ($("fromCamera")) { $("fromCamera").disabled = true; $("fromCamera").setAttribute("aria-busy", "true"); }
     toast(t("viewer.vpsWorking"));
     try {
       const blob = await shrinkImage(file);
       const fd = new FormData();
       fd.append("image", blob, "photo.jpg");
       const modelId = (window.WF && WF.cfg && (WF.cfg.matterport_model_id || WF.cfg.model_id)) || "";
-      const bslug = (window.WF && WF.building && WF.building.slug) || "";
+      const bslug = (window.WF && WF.building && WF.building.slug) || new URLSearchParams(location.search).get("b") || "uncc-main-campus";
       if (modelId) fd.append("model_id", modelId);
       if (bslug) fd.append("building", bslug);
-      const url = vpsLocalizeUrl();
-      const resp = await fetch(url, { method: "POST", body: fd });
+      const url = startRequest ? (window.WF_CONFIG?.photoLocateUrl || window.WF_PHOTO_LOCATE_URL || "/api/photo-localize") : vpsLocalizeUrl();
+      let body = fd, headers = {};
+      if (startRequest) {
+        const image = await new Promise((resolve, reject) => {
+          const reader = new FileReader(); reader.onerror = reject;
+          reader.onload = () => resolve(String(reader.result).split(",")[1]);
+          reader.readAsDataURL(blob);
+        });
+        body = JSON.stringify({building: bslug, image});
+        headers = {"Content-Type":"application/json"};
+      }
+      const resp = await fetch(url, { method: "POST", headers, body, signal: AbortSignal.timeout(30000) });
+      if (resp.status === 429) { toast("Camera positioning is busy. Please wait a moment and try again."); return; }
       if (!resp.ok) {
         wfDbg("warn", "viewer.photo", "Photo positioning request failed", { status: resp.status });
         let detail = "";
         try { detail = (await resp.json()).detail || ""; } catch (e) { try { detail = await resp.text(); } catch (e2) {} }
-        if (resp.status === 501) { toast(t("viewer.vpsNotConfigured")); return; }
+        if ([404, 501, 503].includes(resp.status)) { toast("Camera positioning is not available for this campus yet. Choose a starting point manually."); return; }
         if (resp.status === 404) throw new Error("Locate endpoint missing (" + url + "). Hard-refresh and retry.");
         throw new Error("HTTP " + resp.status + (detail ? (": " + detail) : ""));
       }
       const r = await resp.json();
+      if (startRequest && r.building && r.building !== bslug) { toast("This photo result belongs to a different campus. Please try again."); return; }
       if (!r.success) {
-        toast(t("viewer.vpsFailed"));
+        toast(/reference index/i.test(String(r.message || "")) ? "Campus camera matching needs its campus reference index. Choose a starting point manually for now." : t("viewer.vpsFailed"));
         return;
       }
       if (r.confidence != null && r.confidence < 0.3) {
         toast(t("viewer.vpsLowConf"));
         return; // An uncertain fix must not replace the user's location.
       }
-      applyVpsResult(r);
+      if (startRequest) {
+        if (S.mode !== "dir" || S.to !== startRequest.destination) return;
+        await applyCameraStart(r, startRequest);
+      } else applyVpsResult(r);
     } catch (e) {
       wfDbg("warn", "viewer.photo", "Photo positioning request failed");
       toast(t("viewer.vpsError"));
+    } finally {
+      cameraLocateBusy = false;
+      if ($("fromCamera")) { $("fromCamera").disabled = false; $("fromCamera").removeAttribute("aria-busy"); }
     }
+  }
+  async function applyCameraStart(r, request) {
+    const nodes = await window.MpPreview?.thumbnailSweepNodes?.() || [];
+    if (request && (S.mode !== "dir" || S.to !== request.destination)) return;
+    const scanId = r.scan_id ?? r.sweep_id;
+    let scan = scanId != null ? nodes.find(n => String(n.id) === String(scanId)) : null;
+    if (!scan && [r.x, r.y, r.z].every(v => typeof v === "number" && Number.isFinite(v))) {
+      let best = 8;
+      for (const n of nodes) {
+        if (Math.abs(n.z - r.z) > 1.5 || (r.floor_id && n.floor !== r.floor_id)) continue;
+        const distance = Math.hypot(n.x-r.x,n.y-r.y,n.z-r.z);
+        if (distance < best) { best = distance; scan = n; }
+      }
+    }
+    if (!scan || ![scan.x,scan.y,scan.z].every(Number.isFinite)) {
+      toast("Could not match this photo to a scan point on the correct floor. Try a clearer photo of a sign or doorway."); return;
+    }
+    const point = { id: `camera:${scan.id}`, name: `Your location · Scan ${r.display_id ?? scan.id}`,
+      x:scan.x, y:scan.y, z:scan.z, floor:scan.floor, scanId:String(scan.id),
+      sdk:{x:scan.x,y:scan.z,z:-scan.y}, is_scan_point:true, camera_located:true };
+    S.from = point; S.locMeta = null; S.route = null;
+    syncDirFields();
+    await window.MpPreview.focusAt(point, null, undefined, {instant:true, preferredPosition:point.sdk});
+    if (S.from !== point) return;
+    computeRoute();
+    toast(`Estimated location found · Scan ${r.display_id ?? scan.id}`);
   }
   function applyVpsResult(r) {
     if (!r || !r.success) return;

@@ -292,6 +292,12 @@ function matterportTagsProxyPlugin() {
 export default defineConfig({
   worker: { format: 'es' },
   plugins: [
+    {name:'photo-locator-hosted-config',writeBundle(){
+      const endpoint = process.env.VITE_PHOTO_LOCATE_URL || '';
+      if(endpoint && new URL(endpoint).protocol !== 'https:') throw new Error('Hosted photo locator must use HTTPS');
+      fs.writeFileSync(path.resolve(__dirname,'dist/wayfinding/photo-locator-config.js'),
+        'window.WF_PHOTO_LOCATE_URL='+JSON.stringify(endpoint)+';\n');
+    }},
     {name:'scanpoint-save-entry',configureServer(server){
       server.middlewares.use((req,res,next)=>{
         if(req.url?.split('?')[0]==='/scanpoint-save.js')req.url='/src/scanpoint-save.js';
@@ -340,6 +346,7 @@ export default defineConfig({
     strictPort: true,
     https: false,
     proxy: {
+      '/api/photo-localize': {target:'http://127.0.0.1:8793',rewrite:()=>'/localize'},
       '/2d': {
         target: 'http://127.0.0.1:5173',
         changeOrigin: true,

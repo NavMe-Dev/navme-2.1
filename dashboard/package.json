@@ -16,7 +16,8 @@
     "build": "npm run ensure:subdeps && vite build && npm run build:2d && npm run build:3dview",
     "build:2d": "npm run build --prefix mini3d-2d",
     "build:3dview": "npm run build --prefix Tacoma_4926_3D_wayfinder",
-    "preview": "vite preview"
+    "preview": "vite preview",
+    "dev:photo-locator": "python3 ../platform/photo_locator/server.py --index ../platform/var/data/uncc-photo-index.npz --port 8793"
   },
   "dependencies": {
     "@mkkellogg/gaussian-splats-3d": "^0.4.7",

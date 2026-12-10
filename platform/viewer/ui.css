@@ -1313,3 +1313,21 @@ body.large .route-summary .sheet-pinned>.muted{white-space:normal;overflow-wrap:
 @media(min-width:768px){
  body.large .route-summary .actions.route-actions-primary{grid-template-columns:minmax(0,1fr) minmax(0,1.2fr) minmax(0,1fr) 44px}
 }
+
+/* Reserve close-button space on the heading, not on the entire action row. */
+body .sheetbody.has-pinned-actions>.sheet-pinned{margin-inline:0;align-self:stretch;width:100%;box-sizing:border-box}
+body .sheet-pinned>.pname{padding-inline-end:36px}
+body .sheet-pinned>.actions-row1{width:100%;box-sizing:border-box}
+@media(min-width:768px){
+ #overviewDirectory{left:var(--overview-desktop-left,12px);width:var(--overview-desktop-width,var(--panelW));top:var(--overview-desktop-top,116px);bottom:var(--overview-desktop-bottom,80px);max-height:none}
+ #overviewDirectory.collapsed{bottom:auto}
+}
+
+/* Camera locate action stays inside the starting field, including iPhone inputs. */
+body .dirbox .from-field{position:relative}
+body .dirbox .from-field input{padding-right:42px!important}
+body .dirbox .from-field .from-camera{position:absolute;right:2px;top:50%;transform:translateY(-50%);width:34px;height:34px;min-height:34px;z-index:2;background:var(--bg);border-radius:7px;color:var(--blue)}
+.from-camera .ms{font-size:20px}
+.from-camera[disabled]{opacity:.5;cursor:wait}
+[dir=rtl] .dirbox .from-field .from-camera{right:auto;left:2px}
+[dir=rtl] .dirbox .from-field input{padding-right:8px!important;padding-left:42px!important}
