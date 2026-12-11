@@ -2,6 +2,8 @@
 // ceiling cut, scan floor texture + architectural plan lines underneath, progressive chunk loading,
 // decluttered room labels, clickable sweep markers and tags. Falls back to legacy dollhouse.bin if dh2.json is missing.
 import * as THREE from './vendor/three.module.min.js';
+import {createOverheadRoute} from './overhead-route.js';
+import {addEsriOverview} from './esri-overview.js';
 import {frameCampusOverview} from './campus-geometry.js';
 import {loadCampusOverview} from './campus-overview.js';
 import {OrbitControls} from './vendor/OrbitControls.js';
@@ -78,7 +80,23 @@ export async function createDollhouse(host,{assetUrl,M,S,ROOMS,PLAN,onSweep,onTa
   const mat=new THREE.ShaderMaterial({uniforms:uni,vertexShader:VS,fragmentShader:FS,vertexColors:true});
   const ptsGroup=new THREE.Group();scene.add(ptsGroup);
   // dh5 spans the whole campus and distributes each progressive chunk across it.
-  const overview=dhFile?null:await loadCampusOverview(scene,S,uni,stats).catch(error=>{console.warn(error);return null;});
+  const satellite=new URLSearchParams(location.search).get('basemap')==='esri' &&
+    window.parent.WF?.building?.slug==='uncc-main-campus';
+  let overview,updateSatellite;
+  if(satellite){
+    // The public scan catalog already contains the extent needed for framing.
+    const bounds=new THREE.Box3();
+    for(const scan of S)bounds.expandByPoint(new THREE.Vector3(scan.x,scan.y,scan.floor));
+    overview={bounds,home:(camera,controls)=>frameCampusOverview(camera,controls,bounds,[bounds])};
+    ctl.enableRotate=false;
+    ctl.screenSpacePanning=true;
+    Object.assign(host.style,{inset:'0',width:'100%',height:'100%'});
+    addEsriOverview(scene,overview,host,cam).then(update=>{updateSatellite=update||undefined;})
+      .catch(error=>console.warn('Campus basemap unavailable:',error.message));
+  }else if(!dhFile){
+    overview=await loadCampusOverview(scene,S,uni,stats).catch(error=>{console.warn(error);return null;});
+  }
+  const overhead=satellite?createOverheadRoute(host,cam,ctl,overview.bounds.min.z-.25):null;
   let info=null;if(!overview)for(const f of (dhFile?[dhFile]:(mobileDH?['dh5','dh4m','dh4','dh3','dh2']:['dh5','dh4','dh3','dh2']))){try{const r=await fetch(A(f+'.json'));if(r.ok){info=await r.json();stats.file=f;break;}}catch(e){}}
   const bb=new THREE.Box3();
   function addChunk(u8,n,origin,scale){const q=new Uint16Array(u8.buffer,u8.byteOffset,n*3),col=new Uint8Array(u8.buffer,u8.byteOffset+n*6,n*3),nr=new Uint8Array(u8.buffer,u8.byteOffset+n*9,n*3);
@@ -88,8 +106,8 @@ export async function createDollhouse(host,{assetUrl,M,S,ROOMS,PLAN,onSweep,onTa
     const p=new THREE.Points(g,mat);p.frustumCulled=false;ptsGroup.add(p);stats.points+=n;}
   let rest=Promise.resolve();
   if(overview){
-    stats.file='campus-overview';stats.firstChunkMs=Math.round(performance.now()-t0);
-    bb.copy(overview.bounds);rest=overview.ready;
+    stats.file=satellite?'esri-imagery':'campus-overview';stats.firstChunkMs=Math.round(performance.now()-t0);
+    bb.copy(overview.bounds);if(overview.ready)rest=overview.ready;
     cam.fov=64;cam.updateProjectionMatrix();
   }else if(info){
     // Slightly larger splats close small gaps between sampled cloud points on
@@ -209,7 +227,7 @@ export async function createDollhouse(host,{assetUrl,M,S,ROOMS,PLAN,onSweep,onTa
     const th=ray.intersectObjects(tagGroup.children)[0];
     if(th)return{type:'tag',hitType:'tag',id:th.object.userData.id,point:{x:th.point.x,y:th.point.y,z:th.point.z},screen};
     if(hitOpts.clickToWalkthrough){
-      if(overview && !hover){
+      if(overview?.group && !hover){
         const hit=ray.intersectObjects(overview.group.children,false).find(h=>{
           const p=h.point;
           if(p.z<uni.uMin.value || p.z>uni.uMax.value)return false;
@@ -289,7 +307,7 @@ export async function createDollhouse(host,{assetUrl,M,S,ROOMS,PLAN,onSweep,onTa
   window.addEventListener('resize',resize);resize();home();
   const tmp=new THREE.Vector3();
   function layoutLabels(){const w=host.clientWidth,h=host.clientHeight;const placed=[];const camD=cam.position.distanceTo(ctl.target);
-    for(const L of labels){const el=L.el;if(!labelsOn){el.style.display='none';continue;}
+    for(const L of labels){const el=L.el;if(!labelsOn||overhead?.active){el.style.display='none';continue;}
       const d=cam.position.distanceTo(L.p);if(!L.r.scanned&&d>Math.max(22,camD*0.45)){el.style.display='none';continue;}
       tmp.copy(L.p).project(cam);if(!(tmp.z<1&&tmp.x>-1.05&&tmp.x<1.05&&tmp.y>-1.05&&tmp.y<1.05)){el.style.display='none';continue;}
       const x=(tmp.x+1)/2*w,y=(1-tmp.y)/2*h;if(!L.w){el.style.display='block';L.w=el.offsetWidth+6;L.h=el.offsetHeight+4;}
@@ -307,7 +325,7 @@ export async function createDollhouse(host,{assetUrl,M,S,ROOMS,PLAN,onSweep,onTa
         cam.position.lerpVectors(a.start,a.end,u);ctl.target.lerpVectors(a.target,a.endTarget,u);cam.quaternion.slerpQuaternions(a.q,a.endQ,u);
         if(t===1){homeMotion=null;ctl.update();}
       }else ctl.update();
-    }marks.visible=false;curMark.visible=false;hoverDisc.visible=false;renderer.render(scene,cam);
+    }marks.visible=false;curMark.visible=false;hoverDisc.visible=false;overhead?.frame();updateSatellite?.();renderer.render(scene,cam);
     const key=cam.position.toArray().map(v=>v.toFixed(2)).join()+labelsOn;if(key!==lastKey){lastKey=key;layoutLabels();}}
   function easeInOut(t){return t<0.5?2*t*t:1-Math.pow(-2*t+2,2)/2;}
   function viewRotation(){const d=ctl.target.clone().sub(cam.position);const L=Math.hypot(d.x,d.y,d.z)||1;
@@ -445,7 +463,10 @@ export async function createDollhouse(host,{assetUrl,M,S,ROOMS,PLAN,onSweep,onTa
   }
   let viewportBounds='';
   return{
+    setOverheadRoute(route,steps){if(!overhead)return;homeMotion=null;overhead.set(route,steps);lastKey='';},
+    overhead,
     fitViewport(rect){
+      if(satellite)return;
       const key=[rect.left,rect.top,rect.width,rect.height].map(Math.round).join(',');
       if(key===viewportBounds || flying)return;
       const start={left:host.offsetLeft,top:host.offsetTop,width:host.clientWidth,height:host.clientHeight};
@@ -480,7 +501,7 @@ export async function createDollhouse(host,{assetUrl,M,S,ROOMS,PLAN,onSweep,onTa
         el.onclick=e=>{e.stopPropagation();onTag(t.id);};lh.appendChild(el);
         labels.unshift({el,r:{scanned:true},category:true,numbered:!!t.numbered,p:new THREE.Vector3(a.x,a.y,a.z),w:0,h:0});
       }
-      if(visible&&!flying)home(true);
+      if(visible&&!flying&&!overhead?.active)home(true);
       lastKey='';for(const m of tagGroup.children){m.geometry.dispose();m.material.dispose();}tagGroup.clear();for(const t of tags){const a=t.anchorPosition;const m=new THREE.Mesh(new THREE.SphereGeometry(0.18,16,12),new THREE.MeshBasicMaterial({color:t.color||'#1e88e5'}));
       m.position.set(a.x,a.y,a.z);m.userData.id=t.id;tagGroup.add(m);}},
     setLabelsVisible(v){labelsOn=!!v;lastKey='';},

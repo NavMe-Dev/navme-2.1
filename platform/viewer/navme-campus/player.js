@@ -876,6 +876,23 @@ let dh=null,dhLoading=null,dhEntering=false;
 // No POI markers until the visitor selects a category.
 let overviewMarkers=[];
 window.navmeOverviewMode=()=>mode===MODES.DOLLHOUSE && !!dh;
+window.navmeOverheadRoute=(route,steps)=>dh?.setOverheadRoute(route,steps);
+let followingRouteOnMap=false;
+window.navmeRouteBackground=(enabled,route,steps)=>{
+  if(enabled){
+    if(mode!==MODES.DOLLHOUSE || !dh?.overhead)return;
+    dh.setOverheadRoute(route,steps);
+    if(!dh.overhead.active)return;
+    followingRouteOnMap=true;
+    const layer=$('#dh');
+    layer.style.zIndex='100';layer.style.pointerEvents='none';
+    setMode(MODES.INSIDE,{transition:'instant'});
+  }else if(followingRouteOnMap){
+    followingRouteOnMap=false;
+    $('#dh').style.removeProperty('z-index');$('#dh').style.removeProperty('pointer-events');
+    setMode(MODES.DOLLHOUSE,{transition:'instant'});
+  }
+};
 window.navmeOverviewViewport=rect=>{
   if(mode===MODES.DOLLHOUSE)dh?.fitViewport?.(rect);
 };
@@ -952,12 +969,12 @@ function initTrimButton(){const b=document.createElement('button');b.id='btrim';
 async function setMode(m,opts={}){if(typeof m==='string'&&MODES[m.toUpperCase()])m=MODES[m.toUpperCase()];if(!Object.values(MODES).includes(m))throw new Error('unknown mode '+m);
   if(m===mode){syncModeClass(m);return m;}const from=mode;mode=m;syncModeClass(m);
   const layers={[MODES.INSIDE]:'#inside',[MODES.DOLLHOUSE]:'#dh',[MODES.FLOORPLAN]:'#fp'};
-  for(const k in layers){const el=$(layers[k]);el.style.transition=opts.transition==='instant'?'none':'';el.classList.toggle('off',k!==m);}
+  for(const k in layers){const el=$(layers[k]);el.style.transition=opts.transition==='instant'?'none':'';el.classList.toggle('off',k!==m && !(followingRouteOnMap && k===MODES.DOLLHOUSE));}
   document.querySelectorAll('#modes [data-m]').forEach(b=>b.classList.toggle('on',b.dataset.m===m));
   $('#map').style.opacity=m===MODES.INSIDE?1:0;
   if(m!==MODES.INSIDE){hover=null;$('#tagpop').style.display='none';}
   if(m===MODES.FLOORPLAN&&!fpv)initFloorplan();
-  if(m===MODES.DOLLHOUSE){await ensureDollhouse();dh.show();}else{if(trimUI)setTrimUI(false);if(dh)dh.hide();}
+  if(m===MODES.DOLLHOUSE){await ensureDollhouse();dh.show();}else{if(trimUI)setTrimUI(false);if(dh&&!followingRouteOnMap)dh.hide();}
   OB['mode.current'].set(m);emit('mode.change',{from,to:m});dirty=true;return m;}
 
 /* ---------- guided tour ---------- */
@@ -1096,6 +1113,7 @@ window.addEventListener('message',async e=>{const m=e.data;if(!m||m.__navme!==1|
 let lastPose='';
 let lastSurfaceBroadcast=0;
 function loop(){requestAnimationFrame(loop);if(!viewer||cur<0)return;
+  if(followingRouteOnMap)dh.overhead.follow(surfacePose?.position||S[cur]);
   if(surfacePose){const now=performance.now();if(now-lastSurfaceBroadcast>=(IS_MOBILE?100:50)){lastSurfaceBroadcast=now;OB['camera.pose'].set(surfacePose);emit('camera.move',surfacePose);}return;}
   const key=viewer.getYaw().toFixed(2)+':'+viewer.getPitch().toFixed(2)+':'+viewer.getHfov().toFixed(1)+':'+cur+':'+mode+':'+Boolean(pickingScan())+':'+(pickingScan()?window.frameElement.dataset.replacedScans+':'+window.frameElement.dataset.scanScope:'');
   if(key!==lastPose){lastPose=key;const s=S[cur];const pose={sweep:cur,mode,position:{x:s.x,y:s.y,z:s.z},rotation:{x:+viewer.getPitch().toFixed(2),y:+viewer.getYaw().toFixed(2)},worldRotation:{x:+viewer.getPitch().toFixed(2),y:+worldYaw(viewer.getYaw(),cur).toFixed(2)},hfov:+viewer.getHfov().toFixed(1)};

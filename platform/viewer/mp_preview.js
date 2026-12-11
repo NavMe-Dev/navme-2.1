@@ -4418,6 +4418,7 @@ function wfDbg(level, source, message, meta) {
     const url = navmeTourUrl ? (() => {
       const embed = new URL(new URL(navmeTourUrl).pathname === "/maps/uncc-main-campus/"
         ? "navme-campus/index.html" : navmeTourUrl, new URL("./wayfinding/", location.origin));
+      if(embed.pathname.endsWith("/navme-campus/index.html"))embed.searchParams.set("basemap","esri");
       embed.searchParams.set("ui", "0");
       embed.searchParams.set("novoice", "1");
       embed.searchParams.set("embed", "1");

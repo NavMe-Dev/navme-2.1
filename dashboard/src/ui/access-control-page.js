@@ -670,6 +670,7 @@ export function initAccessControlPage(container) {
                   <span class="access-icon-slot" aria-hidden="true">${iconAdd()}</span>
                   <span>Upload accessibility (no stairs)</span>
                 </button>
+                <button type="button" hidden class="access-save-btn" id="access-align-map-btn">Align map with mesh</button>
                 <button type="button" class="access-save-btn" id="access-navmesh-editor-btn">Navmesh editor</button>
                 <input type="file" id="access-navmesh-file-input" class="hidden" accept=".navmesh,application/octet-stream" />
                 <input type="file" id="access-navmesh-stepfree-file-input" class="hidden" accept=".navmesh,application/octet-stream" />
@@ -1510,6 +1511,7 @@ export function initAccessControlPage(container) {
 
   function showDetailView(login) {
     activeLogin = login;
+    page.querySelector("#access-align-map-btn").hidden=!String(login.poi_type).toLowerCase().includes("uncc");
     activeFeatures = featuresForLogin(login);
     activeLanguages = [];
     hideAllViews();
@@ -3208,6 +3210,21 @@ export function initAccessControlPage(container) {
     if (e.key === 'Enter') { e.preventDefault(); saveSpaceLink('navme'); }
   });
 
+  page.querySelector('#access-align-map-btn').onclick=async()=>{
+    const project=activeLogin?.poi_type;
+    try{
+      const rows=await fetchAllMedia({poiType:project});
+      const row=rows.find(item=>parseNavmeMapSlug(item.media_url)==='uncc-main-campus') || rows.find(isMatterportMediaRow);
+      if(!row)throw Error('Save the UNCC tour link before aligning its map.');
+      const {openAlignment}=await import('./access-map-alignment.js');
+      await openAlignment(row.metadata?.esri_alignment,async affine=>{
+        const fresh=(await fetchAllMedia({poiType:project})).find(item=>item.id===row.id);
+        if(!fresh)throw Error('The tour was removed. Reopen Access.');
+        const saved=await updateMediaRow(row.id,{metadata:{...fresh.metadata,esri_alignment:affine}});
+        if(!saved?.length)throw Error('Alignment could not be saved.');
+      });
+    }catch(error){showToast(error.message,'error');}
+  };
   page.querySelector('#access-navmesh-editor-btn')?.addEventListener('click', () => {
     if (!activeLogin) return;
     const row = activeNavmeshes.find(r => r.is_active !== false) || activeNavmeshes[0];

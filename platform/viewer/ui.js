@@ -312,6 +312,7 @@ function wfDbg(level, source, message, meta) {
     window.addEventListener("navme-overview-poi", event => {
       if (panel && !panel.hidden) openPlace(event.detail);
     });
+    let lastRoute,lastRouteViewer;
     function fitOverview(frame, target) {
       const bounds=frame.getBoundingClientRect();
       const panelBounds=panel.getBoundingClientRect();
@@ -344,6 +345,12 @@ function wfDbg(level, source, message, meta) {
         document.body.append(panel);
         new ResizeObserver(syncDrawerControls).observe(panel);
       }
+      const mapRoute=overview && S.mode==="dir" ? S.route : null;
+      if(overview && (mapRoute!==lastRoute || target!==lastRouteViewer)){
+        target.navmeOverheadRoute?.(mapRoute,S.navSteps);
+        lastRoute=mapRoute;lastRouteViewer=target;
+      }
+      if(!overview)lastRouteViewer=null;
       panel.hidden = !overview || document.body.classList.contains("scan-editor-open") || ["nav","dir","place","journey","meeting","saved"].includes(S.mode);
       document.body.classList.toggle("overview-directory-visible", !panel.hidden);
       if (panel.hidden) { document.body.classList.remove('overview-raised'); return; }
@@ -2306,6 +2313,7 @@ function wfDbg(level, source, message, meta) {
         toast(t("viewer.tourUnavailable") || "The indoor tour isn't available right now. Please try again later.");
         return;
       }
+      setRouteBackground(true);
       if (journey) journey.autoPreview=isJourneyLeg();
       if (window.MpPreview) window.MpPreview.open(mpRoutePayload());
       else toast(t("viewer.tourUnavailable"));
@@ -2414,8 +2422,12 @@ function wfDbg(level, source, message, meta) {
     // the route advancing on its own without clicking Next/Prev.
     document.addEventListener("keydown", (e) => { if (S.mode !== "nav" || isMpMode()) return; if (e.key === "ArrowRight") navGo(S.navI + 1); if (e.key === "ArrowLeft") navGo(S.navI - 1); });
   }
+  function setRouteBackground(enabled){
+    try{$("mpFrame")?.contentWindow?.navmeRouteBackground?.(enabled,S.route,S.navSteps);}catch{}
+  }
   async function startNav() {
-    if (!S.route) return;
+    if (!S.route || S.mode === "nav") return;
+    setRouteBackground(true);
     S.mode = "nav"; document.body.classList.add("nav");
     $("navBanner").hidden = false; $("navBar").hidden = false; closePop();
     applyPadding();
@@ -2576,6 +2588,7 @@ function wfDbg(level, source, message, meta) {
     if (s.type === "arrive" && !isMpMode()) toast(t("viewer.youArrived", { name: nameOf(S.to) }));
   }
   function exitNav() {
+    setRouteBackground(false);
     window.MpPreview?.returnToNavme?.();
     if (isMpMode() && window.MpPreview && window.MpPreview.cancelWalkTo) window.MpPreview.cancelWalkTo();
     S.mode = "dir"; S.sim = null; document.body.classList.remove("nav");
@@ -3404,7 +3417,7 @@ function wfDbg(level, source, message, meta) {
   let journeyDraft = [];
   let journeyPreviewPending = false;
   function isJourneyLeg() { return !!journey && String(S.from?.id)===String(journey.stops[journey.index]?.id) && String(S.to?.id)===String(journey.stops[journey.index+1]?.id); }
-  window.addEventListener('wf-preview-closed', () => { journeyPreviewPending=false; if(journey)journey.autoPreview=false; });
+  window.addEventListener('wf-preview-closed', () => { setRouteBackground(false); journeyPreviewPending=false; if(journey)journey.autoPreview=false; });
   window.addEventListener('wf-preview-complete', event => {
     if (!journey?.autoPreview || !isJourneyLeg() || String(event.detail?.destinationPoiId)!==String(S.to?.id)) return;
     if (journey.index+2 >= journey.stops.length) { journey.autoPreview=false; return; }
