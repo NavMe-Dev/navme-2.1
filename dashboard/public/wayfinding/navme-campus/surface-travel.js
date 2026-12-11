@@ -209,12 +209,18 @@ export async function createSurfaceTravel({host,assetUrl,S,mobile,onPose,preferP
     for(let i=0;i<points.length;i++){
       const a=points[i],b=points[Math.min(i+1,points.length-1)];
       const steps=Math.max(1,Math.ceil(Math.hypot(b.x-a.x,b.y-a.y,b.z-a.z)/3));
+      // A tile outside the expanded segment bounds cannot reach any sample.
+      const radius=mobile?18:30;
+      const candidates=sections.filter(tile=>
+        tile.max[0]>=Math.min(a.x,b.x)-radius && tile.min[0]<=Math.max(a.x,b.x)+radius &&
+        tile.max[1]>=Math.min(a.y,b.y)-radius && tile.min[1]<=Math.max(a.y,b.y)+radius &&
+        tile.max[2]>=Math.min(a.z,b.z)-radius && tile.min[2]<=Math.max(a.z,b.z)+radius);
       for(let j=0;j<=steps;j++){
         const u=j/steps,p={x:a.x+(b.x-a.x)*u,y:a.y+(b.y-a.y)*u,z:a.z+(b.z-a.z)*u};
         if(++samples%32===0)await new Promise(resolve=>setTimeout(resolve,0));
-        for(const tile of sections){
+        for(const tile of candidates){
           const gap=distance(tile,p);
-          if(gap<(mobile?18:30)&&gap<(ranks.get(tile)??Infinity))ranks.set(tile,gap);
+          if(gap<radius&&gap<(ranks.get(tile)??Infinity))ranks.set(tile,gap);
         }
       }
     }
@@ -307,7 +313,8 @@ export async function createSurfaceTravel({host,assetUrl,S,mobile,onPose,preferP
     stats.onPathPauses=legs.length-1;
     const y=pose.yaw*Math.PI/180,p=pose.pitch*Math.PI/180;
     const direction=new THREE.Vector3(Math.cos(y)*Math.cos(p),-Math.sin(y)*Math.cos(p),Math.sin(p)),target=new THREE.Vector3();
-    const at=d=>{let k=0;while(k<points.length-2&&d>=lengths[k+1])k++;const u=Math.min(1,(d-lengths[k])/(lengths[k+1]-lengths[k]||1)),a=points[k],b=points[k+1];return{x:a.x+(b.x-a.x)*u,y:a.y+(b.y-a.y)*u,z:a.z+(b.z-a.z)*u,progress:total>0?d/total:1,segmentProgress:u,nextIndex:k+1,segment:k};};
+    let k=0; // Distance only advances within this flight.
+    const at=d=>{while(k<points.length-2&&d>=lengths[k+1])k++;const u=Math.min(1,(d-lengths[k])/(lengths[k+1]-lengths[k]||1)),a=points[k],b=points[k+1];return{x:a.x+(b.x-a.x)*u,y:a.y+(b.y-a.y)*u,z:a.z+(b.z-a.z)*u,progress:total>0?d/total:1,segmentProgress:u,nextIndex:k+1,segment:k};};
     stats.eyeHeightOffset=TRAVEL_EYE_OFFSET;stats.targetFlightMs=duration;stats.routeMetres=total;stats.path=ids.slice();stats.travelYaw=pose.yaw;stats.travelPitch=pose.pitch;stats.bufferingMs=0;
     const begin=performance.now();panoramaBlobs.clear();
 
@@ -387,12 +394,13 @@ export async function createSurfaceTravel({host,assetUrl,S,mobile,onPose,preferP
     el.style.display='block';
     await new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)));
     if(onStart)onStart();
-    try{await new Promise((resolve,reject)=>{const started=performance.now();let frames=0,elapsed=0,lastFrame=started;
+    try{await new Promise((resolve,reject)=>{const started=performance.now();let frames=0,elapsed=0,lastFrame=started,legIndex=0;
       const tick=now=>{try{if(lost)throw new Error('Surface renderer context lost');// A decode or GPU stall must not consume unseen camera travel on mobile.
         elapsed=mobile?elapsed+Math.min(50,Math.max(0,now-lastFrame)):now-started;
         lastFrame=now;
         const t=Math.min(1,elapsed/duration);
-        const leg=legs.findLast(leg=>leg.start<=elapsed)||legs[0];
+        while(legIndex+1<legs.length && legs[legIndex+1].start<=elapsed)legIndex++;
+        const leg=legs[legIndex];
         const point=at(leg.from+distanceAt(leg.profile,elapsed-leg.start));
 
         const held=elapsed-leg.start-leg.moveMs;
