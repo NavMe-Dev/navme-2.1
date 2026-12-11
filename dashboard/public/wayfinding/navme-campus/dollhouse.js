@@ -4,7 +4,7 @@
 import * as THREE from './vendor/three.module.min.js';
 import {createOverheadRoute} from './overhead-route.js';
 import {addEsriOverview} from './esri-overview.js';
-import {frameCampusOverview} from './campus-geometry.js';
+import {frameCampusOverview,frameMarkersInViewport} from './campus-geometry.js';
 import {loadCampusOverview} from './campus-overview.js';
 import {OrbitControls} from './vendor/OrbitControls.js';
 async function inflate(buf){const ds=new DecompressionStream('deflate');return new Uint8Array(await new Response(new Blob([buf]).stream().pipeThrough(ds)).arrayBuffer());}
@@ -173,9 +173,11 @@ export async function createDollhouse(host,{assetUrl,M,S,ROOMS,PLAN,onSweep,onTa
     return{el,r,pri:(r.scanned?1e6:0)+(r.sf||0),p:new THREE.Vector3(r.label[0],r.label[1],floorZ+0.2),w:0,h:0};}).sort((a,b)=>b.pri-a.pri);
   let labelsOn=true,visible=false,hovered=-1,current=-1,lastKey='',flying=false;
   // default camera: oblique view from the south fitted to the model
+  let markerViewport=null;
   function snapHome(){
     const poiLabels=labels.filter(label=>label.numbered);
     if(poiLabels.length){
+      if(markerViewport && frameMarkersInViewport(cam,ctl,poiLabels,markerViewport,host.clientWidth,host.clientHeight))return;
       const area=new THREE.Box3();
       poiLabels.forEach(label=>area.expandByPoint(label.p));
       area.expandByScalar(10);
@@ -471,7 +473,13 @@ export async function createDollhouse(host,{assetUrl,M,S,ROOMS,PLAN,onSweep,onTa
     setOverheadRoute(route,steps){if(!overhead)return;homeMotion=null;overhead.set(route,steps);lastKey='';},
     overhead,
     fitViewport(rect){
-      if(satellite)return;
+      if(satellite){
+        const key=rect.mobile?[rect.left,rect.top,rect.width,rect.height,host.clientWidth,host.clientHeight].map(Math.round).join(','):'';
+        if(viewportBounds===key)return;
+        viewportBounds=key;markerViewport=rect.mobile?rect:null;
+        if(visible&&!flying&&!overhead?.active&&labels.some(label=>label.numbered))home(true,220);
+        return;
+      }
       const key=[rect.left,rect.top,rect.width,rect.height].map(Math.round).join(',');
       if(key===viewportBounds || flying)return;
       const start={left:host.offsetLeft,top:host.offsetTop,width:host.clientWidth,height:host.clientHeight};

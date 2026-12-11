@@ -165,6 +165,13 @@ function wfDbg(level, source, message, meta) {
       document.documentElement.style.setProperty('--overview-controls-bottom',
         Math.max(8, innerHeight - panel.getBoundingClientRect().top + 8) + 'px');
     }
+    function overviewMaxHeight(){
+      const max=drawerMaxHeight(panel);
+      if(isDesk()||!activeKey)return max;
+      const top=Math.max(drawerTopLimit(),($("chipsWrap")?.getBoundingClientRect().bottom||0)+8);
+      const bottom=parseFloat(getComputedStyle(panel).bottom)||0;
+      return Math.min(max,Math.max(68,innerHeight-top-bottom-100));
+    }
     function layoutDrawer() {
       if (!panel) return;
       if (isDesk()) {
@@ -177,7 +184,7 @@ function wfDbg(level, source, message, meta) {
         }
         panel.style.setProperty('--overview-desktop-bottom',Math.max(12,credit?.height ? innerHeight-credit.top+8 : 80)+'px');
       }
-      panel.style.height = isDesk() || collapsed ? '' : Math.min(drawerMaxHeight(panel),Math.round(innerHeight * drawerFraction)) + 'px';
+      panel.style.height = isDesk() || collapsed ? '' : Math.min(overviewMaxHeight(),Math.round(innerHeight * drawerFraction)) + 'px';
       syncDrawerControls();
     }
     function bindDrawerHandle() {
@@ -206,7 +213,7 @@ function wfDbg(level, source, message, meta) {
         if (Math.abs(delta) > 5) moved = true;
         if (!moved) return;
         panel.classList.remove('collapsed');
-        panel.style.height = Math.max(68,Math.min(drawerMaxHeight(panel),drag.height+delta))+'px';
+        panel.style.height = Math.max(68,Math.min(overviewMaxHeight(),drag.height+delta))+'px';
         syncDrawerControls();
       };
       const finish = event => {
@@ -317,7 +324,7 @@ function wfDbg(level, source, message, meta) {
       const bounds=frame.getBoundingClientRect();
       const panelBounds=panel.getBoundingClientRect();
       let left=8,top=8,right=bounds.width-8,bottom=bounds.height-8;
-      for(const id of ["top","chipsWrap"]){
+      for(const id of (isDesk()?["top","chipsWrap"]:["top","chipsWrap","weatherBadge"])){
         const element=$(id);
         if(!element || !element.getClientRects().length)continue;
         const rect=element.getBoundingClientRect();
@@ -325,13 +332,14 @@ function wfDbg(level, source, message, meta) {
           top=Math.max(top,rect.bottom-bounds.top+8);
       }
       if(window.matchMedia("(max-width:767px)").matches){
-        bottom=Math.min(bottom,panelBounds.top-bounds.top-8);
+        top=Math.max(top,8-bounds.top);
+        bottom=Math.min(bottom,panelBounds.top-bounds.top-8,innerHeight-bounds.top-8);
       }else{
         left=Math.max(left,panelBounds.right-bounds.left+12);
       }
       const rect={left:Math.max(0,left),top:Math.max(0,top),
         width:Math.max(1,right-left),height:Math.max(1,bottom-top)};
-      target.navmeOverviewViewport?.(rect);
+      target.navmeOverviewViewport?.({...rect,mobile:!isDesk()});
     }
     setInterval(() => {
       const frame = $("mpFrame");

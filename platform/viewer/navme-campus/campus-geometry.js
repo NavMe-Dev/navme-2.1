@@ -36,3 +36,30 @@ export function frameCampusOverview(camera,orbit,bounds,boxes){
     }
     orbit.update();
 }
+
+// Fit a top-down perspective camera to the exposed part of a full-screen map.
+// At each elevation the screen edges define an interval of valid camera centers.
+export function frameMarkersInViewport(camera,orbit,labels,rect,width,height){
+  if(!width||!height||!labels.length)return false;
+  const pad=Math.min(19,rect.width/4,rect.height/4);
+  const slope=Math.tan(THREE.MathUtils.degToRad(camera.fov/2))/camera.zoom;
+  const left=(2*(rect.left+pad)/width-1)*slope*camera.aspect;
+  const right=(2*(rect.left+rect.width-pad)/width-1)*slope*camera.aspect;
+  const top=(1-2*(rect.top+pad)/height)*slope;
+  const bottom=(1-2*(rect.top+rect.height-pad)/height)*slope;
+  if(right<=left||top<=bottom)return false;
+  let xMin=-Infinity,xMax=Infinity,yMin=-Infinity,yMax=Infinity,highest=-Infinity,lowest=Infinity;
+  for(const {p} of labels){
+    xMin=Math.max(xMin,p.x+right*p.z);xMax=Math.min(xMax,p.x+left*p.z);
+    yMin=Math.max(yMin,p.y+top*p.z);yMax=Math.min(yMax,p.y+bottom*p.z);
+    highest=Math.max(highest,p.z);lowest=Math.min(lowest,p.z);
+  }
+  const altitude=Math.max(highest+24,(xMin-xMax)/(right-left),(yMin-yMax)/(top-bottom))+1;
+  const x=(xMin+xMax-altitude*(right+left))/2;
+  const y=(yMin+yMax-altitude*(top+bottom))/2;
+  if(camera.far<altitude-lowest+50){camera.far=altitude-lowest+50;camera.updateProjectionMatrix();}
+  orbit.target.set(x,y,lowest);
+  camera.position.set(x,y-.0001,altitude);
+  orbit.update();
+  return true;
+}
