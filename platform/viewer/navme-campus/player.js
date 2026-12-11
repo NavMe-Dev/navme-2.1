@@ -438,7 +438,7 @@ async function goTo1(id,opts={}){
       turn.catch(()=>{}); // Surface preparation and the stationary turn run concurrently.
       st.mode='textured-flight';st.travelWorldYaw=flightYaw;
       const localYaw=panoYaw(endYaw,id);let destinationReady;
-      releaseSurface=await surface.flyRoute(path,{yaw:flightYaw,pitch:flightPitch,hfov:h0,cameraPath,turn,durationMs:opts.previewFlightMs,lockHeading:!!(opts.elevatorRide||opts.lockHeading)},T,st,()=>{
+      releaseSurface=await surface.flyRoute(path,{yaw:flightYaw,pitch:flightPitch,hfov:h0,cameraPath,turn,nextPhoto:opts.nextPhoto,durationMs:opts.previewFlightMs,lockHeading:!!(opts.elevatorRide||opts.lockHeading)},T,st,()=>{
         // Prepare the destination behind the opaque mesh while the flight is moving.
         destinationReady=new Promise(res=>{moving={id,res};setTimeout(()=>{if(moving&&moving.id===id){moving=null;res(id);}},15000);viewer.loadScene('s'+id,endPitch,localYaw,h0);})
           .then(()=>waitDrawn(0,10000)).then(()=>raf2());
@@ -920,7 +920,7 @@ async function enterWalkthroughFromDollhouse(id,info={}){id=+id;if(!(id>=0&&id<S
   finally{dh?.finishEntry?.();dhEntering=false;}}
 let surfaceTravelLoading=null,surfacePose=null;
 function ensureSurfaceTravel(){
-  if(!surfaceTravelLoading)surfaceTravelLoading=import('./surface-travel.js?v=mobile-flight6')
+  if(!surfaceTravelLoading)surfaceTravelLoading=import('./surface-travel.js?v=mobile-flight7')
     .then(mod=>mod.createSurfaceTravel({host:$('#inside'),assetUrl:A,S,mobile:IS_MOBILE,preferPanoramaTiles:!!PB,onPose:(point,view)=>{surfacePose=point?{sweep:cur,mode,position:point,rotation:{x:view.pitch,y:panoYaw(view.yaw,cur)},worldRotation:{x:view.pitch,y:view.yaw},hfov:view.hfov}:null;lastPose='';if(!point){const s=S[cur],pose={sweep:cur,mode,position:{x:s.x,y:s.y,z:s.z},rotation:{x:viewer.getPitch(),y:viewer.getYaw()},worldRotation:{x:viewer.getPitch(),y:worldYaw(viewer.getYaw(),cur)},hfov:viewer.getHfov()};OB['camera.pose'].set(pose);emit('camera.move',pose);}}}))
     .catch(error=>{surfaceTravelLoading=null;throw error;});
   return surfaceTravelLoading;

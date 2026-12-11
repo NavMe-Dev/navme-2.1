@@ -10,6 +10,39 @@ export async function createSurfaceTravel({host,assetUrl,S,mobile,onPose,preferP
   }).catch(()=>null);
   const cache=new Map();
   let sections=campus?.tiles;
+  let tileWorker=null;
+  let sequence=0;
+  const requests=new Map();
+  const packBase='/campus-model/overview/';
+  if(mobile && typeof Worker==='function'){
+    try{
+      const manifest=await fetch(packBase+'manifest.json').then(r=>r.json());
+      const first=S[0];
+      if(first && Math.hypot(first.x-manifest.firstScan[0],first.y-manifest.firstScan[1])<.01){
+        const tiles=manifest.packages.flatMap(pack=>{
+          let offset=0;
+          return pack.tiles.map(tile=>{
+            const entry={...tile,file:pack.file,offset};
+            offset+=9*tile.lod+4*tile.indices;
+            return entry;
+          });
+        });
+        tileWorker=new Worker(new URL('./surface-worker.js',import.meta.url));
+        tileWorker.onmessage=({data})=>{
+          const job=requests.get(data.request);
+          if(!job)return;
+          requests.delete(data.request);
+          if(data.error)job.reject(Error(data.error));else job.resolve(data);
+        };
+        tileWorker.onerror=()=>{
+          for(const job of requests.values())job.reject(Error('Campus geometry worker stopped'));
+          requests.clear();
+          tileWorker.terminate();tileWorker=null;
+        };
+        sections=tiles;
+      }
+    }catch{/* Other maps continue using their exported surfaces. */}
+  }
   if(!sections){
     const response=await fetch(assetUrl('surface-v1/manifest.json'));
     if(!response.ok)throw new Error('Campus geometry unavailable');
@@ -122,35 +155,49 @@ export async function createSurfaceTravel({host,assetUrl,S,mobile,onPose,preferP
   let lost=false;el.addEventListener('webglcontextlost',e=>{e.preventDefault();lost=true;});
   el.addEventListener('webglcontextrestored',()=>{lost=false;compiled=false;});
   const distance=(t,p)=>Math.hypot(Math.max(t.min[0]-p.x,0,p.x-t.max[0]),Math.max(t.min[1]-p.y,0,p.y-t.max[1]),Math.max(t.min[2]-p.z,0,p.z-t.max[2]));
-  const gpu=tile=>(tile.n??tile.batches[0].vertices)*12;
+  const gpu=tile=>tile.file?tile.lod*12+tile.indices*4:(tile.n??tile.batches[0].vertices)*12;
   async function loadGeometry(tile,stats,current){
-    const url=campus?modelBase+tile.id+'.bin.gz':assetUrl('surface-v1/'+tile.batches[0].geometry);
-    const response=await fetch(url,{signal:AbortSignal.timeout(30000)});
-    if(!response.ok)throw new Error('Campus tile unavailable');
-    let buffer=await response.arrayBuffer();
-    stats.downloadBytes=(stats.downloadBytes||0)+buffer.byteLength;
-    const bytes=new Uint8Array(buffer);
-    if(bytes[0]===31&&bytes[1]===139){
-      buffer=await new Response(new Blob([bytes]).stream().pipeThrough(new DecompressionStream('gzip'))).arrayBuffer();
-    }
-    if (!current()) return;
-    const positions=new Float32Array(gpu(tile)/4);
-    if(campus){
-      if(buffer.byteLength!==tile.n*9)throw new Error('Invalid campus tile '+tile.id);
-      const packed=new Uint16Array(buffer,0,positions.length);
-      for(let axis=0;axis<3;axis++){
-        const scale=(tile.max[axis]-tile.min[axis])/65535;
-        for(let i=axis;i<positions.length;i+=3){positions[i]=tile.min[axis]+scale*packed[i];if(i>axis&&(i-axis)%49152===0){await new Promise(resolve=>setTimeout(resolve,0));if(!current())return;}}
-      }
+    let geometry;
+    if(tile.file){
+      if(!tileWorker)throw Error('Campus geometry worker unavailable');
+      const request=++sequence;
+      const data=await new Promise((resolve,reject)=>{
+        requests.set(request,{resolve,reject});
+        tileWorker.postMessage({request,tile,url:packBase+tile.file});
+      });
+      if(!current())return;
+      geometry=new THREE.BufferGeometry();
+      geometry.setAttribute('position',new THREE.BufferAttribute(new Float32Array(data.positions),3));
+      geometry.setIndex(new THREE.BufferAttribute(new Uint32Array(data.indices),1));
     }else{
-      const raw=new Float32Array(buffer);
-      for(let i=0,j=0;i<positions.length;i+=3,j+=5){
-        positions[i]=raw[j];positions[i+1]=raw[j+1];positions[i+2]=raw[j+2];
-        if(i>0&&i%49152===0){await new Promise(resolve=>setTimeout(resolve,0));if(!current())return;}
+      const url=campus?modelBase+tile.id+'.bin.gz':assetUrl('surface-v1/'+tile.batches[0].geometry);
+      const response=await fetch(url,{signal:AbortSignal.timeout(30000)});
+      if(!response.ok)throw new Error('Campus tile unavailable');
+      let buffer=await response.arrayBuffer();
+      stats.downloadBytes=(stats.downloadBytes||0)+buffer.byteLength;
+      const bytes=new Uint8Array(buffer);
+      if(bytes[0]===31&&bytes[1]===139){
+        buffer=await new Response(new Blob([bytes]).stream().pipeThrough(new DecompressionStream('gzip'))).arrayBuffer();
       }
+      if (!current()) return;
+      const positions=new Float32Array(gpu(tile)/4);
+      if(campus){
+        if(buffer.byteLength!==tile.n*9)throw new Error('Invalid campus tile '+tile.id);
+        const packed=new Uint16Array(buffer,0,positions.length);
+        for(let axis=0;axis<3;axis++){
+          const scale=(tile.max[axis]-tile.min[axis])/65535;
+          for(let i=axis;i<positions.length;i+=3){positions[i]=tile.min[axis]+scale*packed[i];if(i>axis&&(i-axis)%49152===0){await new Promise(resolve=>setTimeout(resolve,0));if(!current())return;}}
+        }
+      }else{
+        const raw=new Float32Array(buffer);
+        for(let i=0,j=0;i<positions.length;i+=3,j+=5){
+          positions[i]=raw[j];positions[i+1]=raw[j+1];positions[i+2]=raw[j+2];
+          if(i>0&&i%49152===0){await new Promise(resolve=>setTimeout(resolve,0));if(!current())return;}
+        }
+      }
+      geometry=new THREE.BufferGeometry();
+      geometry.setAttribute('position',new THREE.BufferAttribute(positions,3));
     }
-    const geometry=new THREE.BufferGeometry();
-    geometry.setAttribute('position',new THREE.BufferAttribute(positions,3));
     geometry.boundingBox=new THREE.Box3(new THREE.Vector3(...tile.min),new THREE.Vector3(...tile.max));
     geometry.boundingSphere=geometry.boundingBox.getBoundingSphere(new THREE.Sphere());
     const mesh=new THREE.Mesh(geometry,flightMaterial);
@@ -210,7 +257,7 @@ export async function createSurfaceTravel({host,assetUrl,S,mobile,onPose,preferP
     const results=await Promise.allSettled(Array.from({length:Math.min(mobile?2:4,queue.length)},worker));
     const failure=results.find(result=>result.status==='rejected');if(failure)throw failure.reason;
     stats.loadedTiles=[...keep];stats.cachedTiles=cache.size;stats.routeMeshReady=true;stats.peakGpuBytes=residentBytes;
-    stats.geometrySource=campus?'standalone-campus':'exported-campus';
+    stats.geometrySource=queue[0].file?'campus-package':campus?'standalone-campus':'exported-campus';
   }
   let viewportKey="";
   function resize(hfov){
@@ -268,13 +315,15 @@ export async function createSurfaceTravel({host,assetUrl,S,mobile,onPose,preferP
     const photos=centers.map((scan,i)=>({id:scan.id,d:lengths[i]}));
     let activeFrom=startId,activeTo=startId,pairIndex=-1,projectorKey='';
     function advanceWindow(i){
-      wantedPhotos=new Set([activeFrom,activeTo,...photos.slice(i,i+3).map(p=>p.id)]);
+      const windowIds=photos.slice(i,i+3).map(p=>p.id);
+      if(windowIds.length<3 && pose.nextPhoto!=null && S[pose.nextPhoto])windowIds.push(S[pose.nextPhoto].id);
+      wantedPhotos=new Set([activeFrom,activeTo,...windowIds]);
       for(const [id,p] of panoramas)if(!wantedPhotos.has(id)){
         p.atlas.dispose();panoramas.delete(id);panoramaBlobs.delete(id);
       }
       // Only the first photographed pair gates entry. Later segments can
       // always draw from the most recent loaded capture while assets arrive.
-      for(const photo of photos.slice(i,i+3))requestPhoto(photo.id,stats).catch(()=>{});
+      for(const id of windowIds)requestPhoto(id,stats).catch(()=>{});
     }
     wantedPhotos=new Set(photos.slice(0,3).map(p=>p.id));
     const firstPair=Promise.all(photos.slice(0,2).map(p=>requestPhoto(p.id,stats)));
