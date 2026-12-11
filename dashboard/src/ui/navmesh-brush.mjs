@@ -21,3 +21,12 @@ export function surfaceBrush(brush, project, spacing = 0.25) {
   for(let i=2;i<brush.length;i++) split([brush[0],brush[i],brush[i-1]]);
   return result;
 }
+
+// A drawn patch owns its footprint. Follow the nearby landing where it overlaps
+// an existing polygon and interpolate the stroke elevation through empty space.
+export function paintConnectedBrush(brush, landings, projectSurface, tolerance) {
+  return surfaceBrush(brush, point => {
+    const floor=projectSurface(point) || point;
+    return landings.project(floor,tolerance) || floor;
+  });
+}

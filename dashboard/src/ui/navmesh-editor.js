@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { surfaceBrush } from './navmesh-brush.mjs';
+import { paintConnectedBrush } from './navmesh-brush.mjs';
 import { createSurfaceIndex } from './navmesh-surface-index.mjs';
 import { init, importNavMesh, getNavMeshPositionsAndIndices } from 'recast-navigation';
 import { getCanvas, getCamera, frameCameraToBounds, getMultisetAnchor, raycastMapPoint } from '../ar/scene.js';
@@ -162,6 +162,7 @@ export function mountNavmeshEditor(mapReady = Promise.resolve()) {
     let offset=0;
     for(const tri of triangles)for(const v of tri){attr.array[offset++]=v.x;attr.array[offset++]=v.y;attr.array[offset++]=v.z;}
     attr.needsUpdate=true;overlay.geometry.setDrawRange(0,count);
+    overlay.geometry.boundingBox=null;overlay.geometry.boundingSphere=null;
     overlay.frustumCulled=false;
     undo.disabled=!history.length;save.disabled=!dirty;
   }
@@ -182,8 +183,20 @@ export function mountNavmeshEditor(mapReady = Promise.resolve()) {
       ray.ray.applyMatrix4(anchor.matrixWorld.clone().invert());
       return ray.ray.intersectPlane(new THREE.Plane(new THREE.Vector3(0,1,0),-height),new THREE.Vector3());
     }
-    const world = raycastMapPoint(e.clientX,e.clientY,{mapOnly:true});
-    return world && getMultisetAnchor().worldToLocal(world);
+    const world=raycastMapPoint(e.clientX,e.clientY,{mapOnly:true});
+    const anchor=getMultisetAnchor();
+    const point=world && anchor.worldToLocal(world);
+    if(action.value!=='Draw')return point;
+    if(point && (!start || Math.abs(point.y-last.y)<1.5))return point;
+    // Continue a stroke over missing building geometry on its current floor.
+    const rect=getCanvas().getBoundingClientRect(),ray=new THREE.Raycaster();
+    ray.setFromCamera(new THREE.Vector2((e.clientX-rect.left)/rect.width*2-1,1-(e.clientY-rect.top)/rect.height*2),getCamera());
+    if(!start){
+      const landing=ray.intersectObject(overlay,false)[0];
+      return landing ? anchor.worldToLocal(landing.point) : null;
+    }
+    ray.ray.applyMatrix4(anchor.matrixWorld.clone().invert());
+    return ray.ray.intersectPlane(new THREE.Plane(new THREE.Vector3(0,1,0),-last.y),new THREE.Vector3());
   }
   let surfaceIndex, dragFrame=0, pendingMove=null;
   async function indexSurface(){
@@ -311,16 +324,25 @@ export function mountNavmeshEditor(mapReady = Promise.resolve()) {
     }
     return brush;
   }
+  let indexedTriangles,landingIndex;
   function stamp(center,end) {
     const brush=brushOutline(center,end);
     if(!brush.length)return;
-    const drawn=action.value==='Draw'?(drawMode.value==='space'?brush.slice(2).map((p,i)=>[brush[0].clone(),p.clone(),brush[i+1].clone()]):surfaceBrush(brush,projectSurface)):null;
-    if(drawn){
+    if(action.value==='Draw'){
+      if(indexedTriangles!==triangles){
+        landingIndex=createSurfaceIndex();
+        for(const tri of triangles)landingIndex.add(...tri);
+        indexedTriangles=triangles;
+      }
+      const patch=paintConnectedBrush(brush,landingIndex,drawMode.value==='space'?()=>null:projectSurface,profileSelect.value==='step_free'?.075:.25);
+      const drawn=patch.map(tri=>tri.map(p=>new THREE.Vector3(p.x,p.y,p.z)));
       if(!drawn.length)return;
       // Painting is additive. Never clip existing triangles: a partial surface
       // hit must not erase the rest of the brush footprint or nearby geometry.
       // Use a new array so Undo retains the untouched pre-stroke snapshot.
       triangles=triangles.concat(drawn);
+      for(const tri of drawn)landingIndex.add(...tri);
+      indexedTriangles=triangles;
       return;
     }
     const box=new THREE.Box3().setFromPoints(brush);
