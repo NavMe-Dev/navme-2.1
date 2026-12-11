@@ -280,15 +280,13 @@ export async function createSurfaceTravel({host,assetUrl,S,mobile,onPose,preferP
     const firstPair=Promise.all(photos.slice(0,2).map(p=>requestPhoto(p.id,stats)));
     advanceWindow(0);
     const generation=++meshGeneration;
-    let firstTileReady;
-    const firstTile=new Promise(resolve=>{firstTileReady=resolve;});
-    const geometryReady=prewarm(points,stats,firstTileReady,()=>generation===meshGeneration)
+    // Keep the departure panorama visible until the selected route geometry is ready.
+    const geometryReady=prewarm(points,stats,undefined,()=>generation===meshGeneration)
       .then(()=>true,error=>{
         stats.rangeFallback=String(error.message||error);
         return false;
       });
-    geometryReady.then(firstTileReady);
-    const [hasGeometry]=await Promise.all([mobile?firstTile:geometryReady,firstPair]);
+    const [hasGeometry]=await Promise.all([geometryReady,firstPair]);
     world.visible=hasGeometry;
     stats.renderer=hasGeometry?'photographic-campus':'panorama-backdrop';
     holdView.visible=false;stats.instructionPhotos=[];
@@ -297,6 +295,7 @@ export async function createSurfaceTravel({host,assetUrl,S,mobile,onPose,preferP
     stats.peakTotalGpuBytes= (stats.peakGpuBytes||0)+[...panoramas.values()].reduce((sum,p)=>sum+p.bytes,0);
     resize(pose.hfov);
     const flightPose={...pose};stats.headingMode='next-scan';stats.segmentHeadings=[];
+    let blendStart=0;
     const draw=(point,reportPose=true)=>{
       resize(pose.hfov);
       const cameraZ=point.z;
@@ -317,12 +316,16 @@ export async function createSurfaceTravel({host,assetUrl,S,mobile,onPose,preferP
         activeFrom=panoramas.has(from)?from:activeTo;
         activeTo=panoramas.has(to)?to:activeFrom;
         if(index>0)advanceWindow(index);
-        pairIndex=index;
+        pairIndex=index;blendStart=0;
       }
-      if(point.segmentProgress<.025 && panoramas.has(photos[index+1].id))activeTo=photos[index+1].id;
+      const destination=photos[index+1].id;
+      if(activeTo!==destination && panoramas.has(destination)){
+        activeTo=destination;
+        blendStart=point.segmentProgress;
+      }
       const key=activeFrom+':'+activeTo;
       if(key!==projectorKey){applyPair(activeFrom,activeTo,stats);projectorKey=key;}
-      panoUniforms.uBlend.value=point.segmentProgress;
+      panoUniforms.uBlend.value=point.segmentProgress===1?1:(point.segmentProgress-blendStart)/(1-blendStart);
       renderer.render(scene,camera);
       if(stats.segmentHeadings.at(-1)?.vertex!==nextIndex)stats.segmentHeadings.push({vertex:nextIndex,yaw:flightPose.yaw,pitch:flightPose.pitch});
       if(reportPose && onPose)onPose({...point,z:cameraZ},flightPose);
@@ -335,8 +338,10 @@ export async function createSurfaceTravel({host,assetUrl,S,mobile,onPose,preferP
     el.style.display='block';
     await new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)));
     if(onStart)onStart();
-    try{await new Promise((resolve,reject)=>{const started=performance.now();let frames=0;
-      const tick=now=>{try{if(lost)throw new Error('Surface renderer context lost');const elapsed=now-started;
+    try{await new Promise((resolve,reject)=>{const started=performance.now();let frames=0,elapsed=0,lastFrame=started;
+      const tick=now=>{try{if(lost)throw new Error('Surface renderer context lost');// A decode or GPU stall must not consume unseen camera travel on mobile.
+        elapsed=mobile?elapsed+Math.min(50,Math.max(0,now-lastFrame)):now-started;
+        lastFrame=now;
         const t=Math.min(1,elapsed/duration);
         const leg=legs.findLast(leg=>leg.start<=elapsed)||legs[0];
         const point=at(leg.from+distanceAt(leg.profile,elapsed-leg.start));
@@ -349,7 +354,7 @@ export async function createSurfaceTravel({host,assetUrl,S,mobile,onPose,preferP
           holdUniforms.uOpacity.value=Math.min(1,held/180,(leg.holdMs-held)/180);
           if(stats.instructionPhotos.at(-1)!==leg.photoId)stats.instructionPhotos.push(leg.photoId);
         }
-        draw(point);frames++;if(t<1)requestAnimationFrame(tick);else{stats.frames=frames;stats.flightMs=Math.round(elapsed);resolve();}
+        draw(point);frames++;if(t<1)requestAnimationFrame(tick);else{stats.frames=frames;stats.flightMs=Math.round(now-started);resolve();}
       }catch(error){reject(error);}};requestAnimationFrame(tick);});
       return ()=>{el.style.display='none';panoramaBlobs.clear();if(onPose)onPose(null);};
     }catch(error){el.style.display='none';if(onPose)onPose(null);throw error;}
