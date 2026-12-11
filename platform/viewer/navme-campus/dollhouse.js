@@ -3,6 +3,7 @@
 // decluttered room labels, clickable sweep markers and tags. Falls back to legacy dollhouse.bin if dh2.json is missing.
 import * as THREE from './vendor/three.module.min.js';
 import {createOverheadRoute} from './overhead-route.js';
+import {markerCards} from './marker-cards.js';
 import {addEsriOverview} from './esri-overview.js';
 import {frameCampusOverview} from './campus-geometry.js';
 import {loadCampusOverview} from './campus-overview.js';
@@ -306,14 +307,19 @@ export async function createDollhouse(host,{assetUrl,M,S,ROOMS,PLAN,onSweep,onTa
     const el=host.querySelector('#loading');if(el)el.style.display='none';resize();if(host.offsetParent!==null){visible=true;lastKey='';frame();}});
   window.addEventListener('resize',resize);resize();home();
   const tmp=new THREE.Vector3();
-  function layoutLabels(){const w=host.clientWidth,h=host.clientHeight;const placed=[];const camD=cam.position.distanceTo(ctl.target);
+  const poiCards=satellite?markerCards(host):null;
+  function layoutLabels(){const visibleCards=[];const w=host.clientWidth,h=host.clientHeight;const placed=[];const camD=cam.position.distanceTo(ctl.target);
     for(const L of labels){const el=L.el;if(!labelsOn||overhead?.active){el.style.display='none';continue;}
       const d=cam.position.distanceTo(L.p);if(!L.r.scanned&&d>Math.max(22,camD*0.45)){el.style.display='none';continue;}
       tmp.copy(L.p).project(cam);if(!(tmp.z<1&&tmp.x>-1.05&&tmp.x<1.05&&tmp.y>-1.05&&tmp.y<1.05)){el.style.display='none';continue;}
       const x=(tmp.x+1)/2*w,y=(1-tmp.y)/2*h;if(!L.w){el.style.display='block';L.w=el.offsetWidth+6;L.h=el.offsetHeight+4;}
       const R=[x-L.w/2,y-L.h/2,x+L.w/2,y+L.h/2];if(!L.numbered && placed.some(q=>R[0]<q[2]&&R[2]>q[0]&&R[1]<q[3]&&R[3]>q[1])){el.style.display='none';continue;}
-      placed.push(R);el.style.display='block';el.style.left=x+'px';el.style.top=y+'px';}}
-  let frameId=0;
+      if(poiCards && L.numbered && visibleCards.length<6 && x>=0 && x<=w && y>=0 && y<=h && tmp.z>=-1){
+        visibleCards.push({x,y,label:L.card.label,name:L.card.name,info:L.card.info||''});
+      }
+      placed.push(R);el.style.display='block';el.style.left=x+'px';el.style.top=y+'px';}
+    poiCards?.draw(visibleCards,w,h);}
+  let frameId=0,lastSatellitePaint=0;
   function frame(){if(!visible)return;frameId=requestAnimationFrame(frame);if(!flying){
       if(viewportMotion){
         const a=viewportMotion,t=Math.min(1,(performance.now()-a.at)/a.duration),u=t*t*(3-2*t);
@@ -325,8 +331,13 @@ export async function createDollhouse(host,{assetUrl,M,S,ROOMS,PLAN,onSweep,onTa
         cam.position.lerpVectors(a.start,a.end,u);ctl.target.lerpVectors(a.target,a.endTarget,u);cam.quaternion.slerpQuaternions(a.q,a.endQ,u);
         if(t===1){homeMotion=null;ctl.update();}
       }else ctl.update();
-    }marks.visible=false;curMark.visible=false;hoverDisc.visible=false;overhead?.frame();updateSatellite?.();renderer.render(scene,cam);
-    const key=cam.position.toArray().map(v=>v.toFixed(2)).join()+labelsOn;if(key!==lastKey){lastKey=key;layoutLabels();}}
+    }marks.visible=false;curMark.visible=false;hoverDisc.visible=false;overhead?.frame();const tilesChanged=updateSatellite?.();
+    const key=cam.position.toArray().map(v=>v.toFixed(2)).join()+labelsOn;const changed=key!==lastKey;
+    const now=performance.now();
+    if(!satellite || changed || tilesChanged || flying || now-lastSatellitePaint>=1000){
+      renderer.render(scene,cam);lastSatellitePaint=now;
+    }
+    if(changed){lastKey=key;layoutLabels();}}
   function easeInOut(t){return t<0.5?2*t*t:1-Math.pow(-2*t+2,2)/2;}
   function viewRotation(){const d=ctl.target.clone().sub(cam.position);const L=Math.hypot(d.x,d.y,d.z)||1;
     return{x:Math.asin(Math.max(-1,Math.min(1,d.z/L)))*180/Math.PI,y:Math.atan2(-d.y,d.x)*180/Math.PI};}
@@ -499,7 +510,7 @@ export async function createDollhouse(host,{assetUrl,M,S,ROOMS,PLAN,onSweep,onTa
           el.style.cssText='pointer-events:auto;border:2px solid white;border-radius:50%;background:'+t.color+';color:white;width:32px;height:32px;padding:0;font:700 13px system-ui;cursor:pointer;box-shadow:0 2px 5px #0005';
         }
         el.onclick=e=>{e.stopPropagation();onTag(t.id);};lh.appendChild(el);
-        labels.unshift({el,r:{scanned:true},category:true,numbered:!!t.numbered,p:new THREE.Vector3(a.x,a.y,a.z),w:0,h:0});
+        labels.unshift({el,r:{scanned:true},category:true,card:t,numbered:!!t.numbered,p:new THREE.Vector3(a.x,a.y,a.z),w:0,h:0});
       }
       if(visible&&!flying&&!overhead?.active)home(true);
       lastKey='';for(const m of tagGroup.children){m.geometry.dispose();m.material.dispose();}tagGroup.clear();for(const t of tags){const a=t.anchorPosition;const m=new THREE.Mesh(new THREE.SphereGeometry(0.18,16,12),new THREE.MeshBasicMaterial({color:t.color||'#1e88e5'}));

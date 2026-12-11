@@ -263,6 +263,7 @@ function wfDbg(level, source, message, meta) {
     function render() {
       if (drawerDragging) { lastItems = ""; return; }
       const items = places();
+      const categoryName=CHIPS().find(([key])=>key===activeKey)?.[1] || 'Campus location';
       const colorFor = poi => rgb((activeKey ? CAT[activeKey] : cat(poi)).color);
       panel.innerHTML = `
         <button type="button" class="overview-handle" aria-label="Resize Explore campus drawer" aria-expanded="${!collapsed}"><span></span></button>
@@ -302,6 +303,7 @@ function wfDbg(level, source, message, meta) {
       panel.querySelectorAll("[data-poi]").forEach(button => button.onclick = () => openPlace(button.dataset.poi));
       frameWindow.navmeOverviewMarkers(items.map((poi,index) => ({
         id:"category:overviewpoi:"+poi.id, label:String(index+1), name:poi.name,
+        info:poiDescription(poi,(WF.shopsByPoiId||{})[poi.id]) || categoryName,
         numbered:true, color:colorFor(poi), anchorPosition:{x:+poi.x,y:+poi.y,z:+poi.z}
       })));
     }

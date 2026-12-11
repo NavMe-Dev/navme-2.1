@@ -1,4 +1,5 @@
 import * as THREE from './vendor/three.module.min.js';
+import {markerCards} from './marker-cards.js';
 import {frameCampusOverview} from './campus-geometry.js';
 
 export function createOverheadRoute(host,camera,controls,planeZ){
@@ -6,6 +7,7 @@ export function createOverheadRoute(host,camera,controls,planeZ){
   layer.style.cssText='position:absolute;inset:0;width:100%;height:100%;pointer-events:none';
   layer.hidden=true;
   host.append(layer);
+  const cards=markerCards(host);
   const ctx=layer.getContext('2d'), projected=new THREE.Vector3();
   let current=null,points=[],stops=[],total=0,cursor=null,lastView='';
   function set(route,steps){
@@ -13,6 +15,7 @@ export function createOverheadRoute(host,camera,controls,planeZ){
     current=route;cursor=null;lastView='';
     points=(route?.navPath?.length?route.navPath:route?.smoothed)||[];
     layer.hidden=points.length<2;
+    cards.clear();
     if(layer.hidden)return;
     total=0;
     const bounds=new THREE.Box3();
@@ -20,7 +23,7 @@ export function createOverheadRoute(host,camera,controls,planeZ){
       bounds.expandByPoint(new THREE.Vector3(p.x,p.y,planeZ));
       if(i){const prev=points[i-1];total+=Math.hypot(p.x-prev.x,p.y-prev.y,(p.z||0)-(prev.z||0));}
     });
-    stops=steps.filter(step=>step.pt).map(step=>step.pt);
+    stops=steps.filter(step=>step.pt);
     bounds.expandByScalar(7);frameCampusOverview(camera,controls,bounds,[bounds]);
   }
   function follow(point){
@@ -51,8 +54,17 @@ export function createOverheadRoute(host,camera,controls,planeZ){
       const [x,y]=screen(p);ctx.beginPath();ctx.arc(x,y,r,0,Math.PI*2);ctx.fillStyle=color;ctx.fill();
       ctx.lineWidth=2;ctx.strokeStyle='white';ctx.stroke();
       if(label){ctx.font='bold 11px system-ui';ctx.fillStyle='white';ctx.textAlign='center';ctx.textBaseline='middle';ctx.fillText(label,x,y);}
+      return [x,y];
     }
-    stops.forEach((s,i)=>dot(s,9,'#1556ac',String(i+1)));
+    const visible=[];
+    stops.forEach((s,i)=>{
+      const label=String(i+1),[x,y]=dot(s.pt,9,'#1556ac',label);
+      if(visible.length<6 && x>=0 && x<=w && y>=0 && y<=h){
+        const distance=s.dist>0?(window.parent.WF?.building?.slug==='uncc-main-campus'?Math.round(s.dist/.3048)+' ft':Math.round(s.dist)+' m'):'';
+        visible.push({x,y,label,name:s.text,info:distance || (s.type==='start'?'Starting point':s.type==='arrive'?'Destination':'Route instruction')});
+      }
+    });
+    cards.draw(visible,w,h);
     if(cursor)dot(cursor,7,'#00875a');
   }
   return {set,follow,frame,get active(){return !layer.hidden;}};

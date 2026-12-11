@@ -31,7 +31,7 @@ export async function addEsriOverview(scene,overview,host,cam){
   const loader=new THREE.TextureLoader(), tiles=new Map();
   const group=new THREE.Group();
   scene.add(group);
-  let active=0;
+  let active=0,tilesChanged=false;
   const update=()=>{
     if(!host.clientWidth||!host.clientHeight)return;
     cam.updateMatrixWorld();
@@ -68,14 +68,14 @@ export async function addEsriOverview(scene,overview,host,cam){
         geo.setAttribute('uv',new THREE.Float32BufferAttribute([0,0,1,0,0,1,1,1],2));
         geo.setIndex([0,1,2,1,3,2]);
         tile.mesh=new THREE.Mesh(geo,new THREE.MeshBasicMaterial({map:texture,side:THREE.DoubleSide,depthWrite:false}));
-        tile.mesh.renderOrder=-100+zoom;group.add(tile.mesh);tile.loading=false;active--;
+        tile.mesh.renderOrder=-100+zoom;group.add(tile.mesh);tilesChanged=true;tile.loading=false;active--;
       },undefined,()=>{tile.loading=false;tile.retry=performance.now()+5000;active--;});
     }
     if(tiles.size>96){
       for(const [key,tile] of [...tiles].sort((a,b)=>a[1].seen-b[1].seen)){
         if(tiles.size<=80||tile.seen===now)break;
         if(tile.loading)continue;
-        if(tile.mesh){group.remove(tile.mesh);tile.mesh.material.map.dispose();tile.mesh.material.dispose();tile.mesh.geometry.dispose();}
+        if(tile.mesh){group.remove(tile.mesh);tilesChanged=true;tile.mesh.material.map.dispose();tile.mesh.material.dispose();tile.mesh.geometry.dispose();}
         tiles.delete(key);
       }
     }
@@ -83,7 +83,7 @@ export async function addEsriOverview(scene,overview,host,cam){
   let lastUpdate=-Infinity;
   return ()=>{
     const now=performance.now();
-    if(now-lastUpdate<100)return;
-    lastUpdate=now;update();
+    if(now-lastUpdate>=100){lastUpdate=now;update();}
+    const changed=tilesChanged;tilesChanged=false;return changed;
   };
 }
