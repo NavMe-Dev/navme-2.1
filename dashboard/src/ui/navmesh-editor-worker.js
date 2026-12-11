@@ -1,3 +1,4 @@
+import '../../../platform/viewer/wf_navmesh_route.js';
 import {init,exportNavMesh,getNavMeshPositionsAndIndices,NavMeshQuery} from 'recast-navigation';
 import {repairDetailHeights} from './navmesh-height-validation.mjs';
 import {generateTiledNavMesh} from '@recast-navigation/generators';
@@ -77,7 +78,7 @@ self.onmessage=({data})=>{queue=queue.catch(()=>{}).then(async()=>{
       if(!a?.point||!b?.point||!a.polyRef||!b.polyRef||distance(a.point,data.from)>1||distance(b.point,data.to)>1)throw Error('Place Start and End on the painted mesh (within 1 m).');
       const result=query.computePath(a.point,b.point,{maxPathPolys:4096});
       if(!result.success||!result.path?.length||distance(result.path.at(-1),b.point)>.25)throw Error('No connected route. Paint across the gap, then click Navigate again.');
-      const path=result.path; // Detour corridor is valid; unchecked Bezier cuts can cross walls.
+      const path=globalThis.WFNavmeshRoute.centerPath(query,result.path);
       let metres=0;for(let i=1;i<path.length;i++)metres+=distance(path[i-1],path[i]);
       reply({id:data.id,path,metres,start:a.point,end:b.point});
     }finally{

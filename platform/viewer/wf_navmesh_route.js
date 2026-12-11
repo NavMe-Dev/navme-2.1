@@ -14,6 +14,92 @@
  */
 (function (global) {
   "use strict";
+  // Measure both sides of the walkable corridor on two cross sections of
+  // each leg. The intersection of neighboring centerlines is the turn point.
+  function centerPath(query, path) {
+    if (path.length < 2 || typeof query.raycast !== 'function') return path;
+    const length = (a,b) => Math.hypot(b.x-a.x,b.z-a.z);
+    const mix = (a,b,t) => ({x:a.x+(b.x-a.x)*t,y:a.y+(b.y-a.y)*t,z:a.z+(b.z-a.z)*t});
+    const snap = p => {
+      const n=query.findClosestPoint(p,{halfExtents:{x:.15,y:.3,z:.15}});
+      return n.success && n.polyRef && Math.abs(n.point.y-p.y)<.25 && length(n.point,p)<.12 ? n : null;
+    };
+    // Detour rays are horizontal. Check surface height as well so a shortcut
+    // cannot terminate on a different storey at the same XZ coordinate.
+    function clear(a,b) {
+      const start=snap(a),end=snap(b);
+      if(!start || !end)return false;
+      const hit=query.raycast(start.polyRef,start.point,end.point);
+      if(!hit.success || hit.t<1)return false;
+      const reverse=query.raycast(end.polyRef,end.point,start.point);
+      return reverse.success && reverse.t>=1 && Math.abs(a.y-b.y)<.25;
+    }
+    function section(a,b,t) {
+      const p=mix(a,b,t),base=snap(p);
+      if(!base)return null;
+      const len=length(a,b),nx=(a.z-b.z)/len,nz=(b.x-a.x)/len;
+      const reach=12;
+      function side(sign){
+        const end={x:p.x+sign*nx*reach,y:p.y,z:p.z+sign*nz*reach};
+        const hit=query.raycast(base.polyRef,base.point,end);
+        return hit.success && hit.t>=0 && hit.t<=1 ? reach*hit.t : null;
+      }
+      const left=side(1),right=side(-1);
+      if(left===null || right===null)return null;
+      const offset=(left-right)/2;
+      return snap({x:p.x+nx*offset,y:p.y,z:p.z+nz*offset})?.point;
+    }
+    const legs=[];
+    for(let i=1;i<path.length;i++){
+      const a=path[i-1],b=path[i];
+      let centers=null;
+      if(length(a,b)>=2 && Math.abs(a.y-b.y)<.25){
+        const first=section(a,b,1/3),last=section(a,b,2/3);
+        if(first && last && clear(a,first) && clear(first,last) && clear(last,b))centers=[first,last];
+      }
+      legs.push(centers);
+    }
+    const result=[path[0]];
+    for(let i=0;i<legs.length;i++){
+      const leg=legs[i],corner=path[i+1];
+      // Recast can chamfer a wall corner into several short polygon edges.
+      // Treat that cluster as one bend between the two measured corridors.
+      let j=i+1,span=0;
+      while(leg && j<legs.length && !legs[j] && Math.abs(path[j+1].y-corner.y)<.15){
+        span+=length(path[j],path[j+1]);
+        if(span>4 || length(path[j],path[j+1])<.01)break;
+        j++;
+      }
+      const next=legs[j];
+      if(leg)result.push(...leg);
+      let turn=corner;
+      if(leg && next){
+        const [a,b]=leg,[c,d]=next;
+        const ux=b.x-a.x,uz=b.z-a.z,vx=d.x-c.x,vz=d.z-c.z;
+        const cross=ux*vz-uz*vx;
+        if(Math.abs(cross)>.12*length(a,b)*length(c,d)){
+          const t=((c.x-b.x)*vz-(c.z-b.z)*vx)/cross;
+          const candidate={x:b.x+t*ux,y:corner.y,z:b.z+t*uz};
+          if(t>=0 && (candidate.x-c.x)*vx+(candidate.z-c.z)*vz<=0 && length(candidate,corner)<12){
+            const n=snap(candidate);
+            if(n && clear(b,n.point) && clear(n.point,c)){turn=n.point;i=j-1;}
+          }
+        }
+      }
+      result.push(turn);
+    }
+    // Drop redundant midpoints on straight runs to keep instructions concise.
+    const original=new Set(path);
+    for(let i=result.length-2;i>0;i--){
+      const a=result[i-1],b=result[i],c=result[i+1];
+      if(original.has(b))continue;
+      const len=length(a,c);
+      if(len && Math.abs((b.x-a.x)*(c.z-a.z)-(b.z-a.z)*(c.x-a.x))/len<.05 &&
+          length(a,b)+length(b,c)-len<.05 && clear(a,c))result.splice(i,1);
+    }
+    return result;
+  }
+
   function createRouter() {
 
   function t(key) { return (global.WFi18n && global.WFi18n.t) ? global.WFi18n.t(key) : key; }
@@ -98,6 +184,7 @@
     if (!pts.length) return { ok: false, error: "No path between those points" };
 
     var path = pts.map(function (p) { return { x: p.x, y: p.y, z: p.z }; });
+    path=centerPath(q,path);
     var length = 0;
     for (var i = 1; i < path.length; i++) length += dist3(path[i], path[i - 1]);
 
@@ -500,4 +587,5 @@
   }
   global.WFNavmeshRoute = createRouter();
   global.WFNavmeshRoute.createRouter = createRouter;
-})(window);
+  global.WFNavmeshRoute.centerPath = centerPath;
+})(typeof window==='undefined'?globalThis:window);
