@@ -11,6 +11,10 @@ export function parseMatterportModelId(input) {
     const u = new URL(raw);
     const m = u.searchParams.get('m') || u.searchParams.get('m1');
     if (m) return m.trim();
+    if (u.hostname === 'my.matterport.com') {
+      const model = u.pathname.match(/^\/models\/([A-Za-z0-9]+)\/?$/);
+      if (model) return model[1];
+    }
   } catch {
     /* */
   }

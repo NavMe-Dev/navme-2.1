@@ -2047,7 +2047,7 @@ function wfDbg(level, source, message, meta) {
         && (!wf.nav.nodes || !wf.nav.nodes.some(n => n.kind === "sweep"))) {
       const activeRoute = r;
       MpPreview.thumbnailSweepNodes().then(nodes => {
-        if (!nodes || !nodes.length || S.route !== activeRoute) return;
+        if (!nodes || !nodes.length || S.route !== activeRoute || S.mode !== "dir") return;
         wf.nav.nodes = nodes;
         renderDirections(activeRoute);
       }).catch(() => {});
@@ -2466,15 +2466,6 @@ function wfDbg(level, source, message, meta) {
         if (startPoiId != null && window.MpPreview.restoreSavedPoiView) {
           try { startedAtSaved = await window.MpPreview.restoreSavedPoiView(startPoiId, { start: true }); }
           catch (_) { startedAtSaved = false; }
-        }
-        // Directions can be opened from a typed/search result without the origin
-        // having been focused first. Load its authored viewpoint once on demand,
-        // then retry the exact restore before falling back to the route's nearest scan.
-        if (!startedAtSaved && startPoiId != null && window.MpPreview.focusPoi && window.MpPreview.restoreSavedPoiView) {
-          try {
-            await window.MpPreview.focusPoi(S.from);
-            startedAtSaved = await window.MpPreview.restoreSavedPoiView(startPoiId, { start: true });
-          } catch (_) { startedAtSaved = false; }
         }
         if (!startedAtSaved && window.MpPreview.moveTo) window.MpPreview.moveTo(0);
         return;

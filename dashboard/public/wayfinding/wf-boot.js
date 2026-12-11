@@ -121,6 +121,7 @@
         });
         const catById = {};
         cats.forEach(c => { catById[c.id] = c.name; });
+        const categoryIdsByName = new Map(cats.map(c => [String(c.name).trim().toLowerCase(), c.id]));
         const mappedCats = cats.map(c => ({ id: c.id, name: c.name, icon: c.icon_key || c.icon || "pin", icon_key: c.icon_key || c.icon || "pin", color: c.color || "#2563eb" }));
         const defaultFloorId = (cfg.floors && cfg.floors[0] && cfg.floors[0].id) || "";
         const venueSlug = (window.WF.building && window.WF.building.slug) || cfg.slug || q.get("b") || "uncc-main-campus";
@@ -128,14 +129,17 @@
           const allCids = [...(poiToCats[p.id] || [])];
           if (p.category_id && !allCids.includes(p.category_id)) allCids.unshift(p.category_id);
           if (p.category_type && catById[p.category_type] && !allCids.includes(p.category_type)) allCids.push(p.category_type);
+          const category = p.category || p.category_type;
+          const projectedId = catById[category] ? category : categoryIdsByName.get(String(category || '').trim().toLowerCase());
+          if (projectedId && !allCids.includes(projectedId)) allCids.push(projectedId);
           const cid = allCids[0] || "";
           const allCnames = allCids.map(id => catById[id]).filter(Boolean);
-          const cname = allCnames[0] || p.category_type || "general";
+          const cname = allCnames[0] || category || "general";
           const px = Number(p.pos_x ?? p.x ?? 0), py = Number(p.pos_y ?? p.y ?? 0), pz = Number(p.pos_z ?? p.z ?? 0);
           const hasExp = !!(Number(p.expected_pos_x) || Number(p.expected_pos_y) || Number(p.expected_pos_z));
           const ex = hasExp ? Number(p.expected_pos_x) : px, ey = hasExp ? Number(p.expected_pos_y) : py, ez = hasExp ? Number(p.expected_pos_z) : pz;
           return {
-            id: p.id, name: p.poi_name, venue: venueSlug,
+            id: p.id, name: p.poi_name || p.name, venue: venueSlug,
             category: cname,
             cat: cname,
             category_name: cname,

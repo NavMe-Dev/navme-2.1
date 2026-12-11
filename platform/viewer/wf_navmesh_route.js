@@ -468,7 +468,7 @@
           return { x: tile.verts(v), y: tile.verts(v + 1), z: tile.verts(v + 2) };
         });
         var a = points[0], b = points[1];
-        if (Math.abs(a.y - b.y) >= 2 && Math.hypot(a.x - b.x, a.z - b.z) <= 1.2)
+        if ((poly.areaAndType() & 63) === 63 || (Math.abs(a.y - b.y) >= 2 && Math.hypot(a.x - b.x, a.z - b.z) <= 1.2))
           links.push({ from: a, to: b, ref: navMesh.getPolyRefBase(tile) + j, flags: poly.flags() });
       }
     }

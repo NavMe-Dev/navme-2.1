@@ -3306,26 +3306,36 @@ function bootEditor(container) {
       });
       dashboard.syncTeamNavVisibility?.();
 
-      statusBar.show(t('main.session.authenticating'), 'loading');
-      const authResult = await getM2MToken(creds.clientId, creds.clientSecret);
-      const token = authResult.token;
-
       statusBar.show(t('main.session.loading3dViewer'), 'loading');
       formUI.hide();
       if (new URLSearchParams(location.search).get('editor') === 'navmesh') {
         const host = document.createElement('main');
-        host.setAttribute('aria-label','MultiSet map');
+        const selection = JSON.parse(sessionStorage.getItem('navme-edit-mesh') || 'null');
+        const uncc = selection?.surface === 'uncc' && selection.project === creds.poiType;
+        host.setAttribute('aria-label',uncc ? 'UNCC Matterport mesh' : 'MultiSet map');
         host.style.cssText='position:fixed;inset:0;z-index:999;background:#18202b;overflow:hidden';
         document.body.append(host);
         initScene(host);
         applySceneTheme(getTheme());
         const { mountNavmeshEditor } = await import('./ui/navmesh-editor.js');
+        if (uncc) {
+          const moduleUrl = '/wayfinding/navme-campus/campus-overview.js';
+          mountNavmeshEditor(import(/* @vite-ignore */ moduleUrl)
+            .then(module => module.loadUnccEditorSurface(getMultisetAnchor()))
+            .then(() => scheduleFrameCameraToMap()));
+          return;
+        }
+        const { token } = await getM2MToken(creds.clientId, creds.clientSecret);
         mountNavmeshEditor(loadRawMapMesh(token, creds.mapCode, createMapLoadCallbacks({statusBar,isActive:()=>host.isConnected})).then(result => {
           if (!result.ok) throw Error(result.error || 'MultiSet map could not load.');
           scheduleFrameCameraToMap();
         }));
         return;
       }
+      statusBar.show(t('main.session.authenticating'), 'loading');
+      const authResult = await getM2MToken(creds.clientId, creds.clientSecret);
+      const token = authResult.token;
+
       dashboard.show();
       initScene(dashboard.viewport);
       applySceneTheme(getTheme());

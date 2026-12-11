@@ -1587,7 +1587,24 @@ function wfDbg(level, source, message, meta) {
       try { copies = await window.WFNav.refreshRouteScanCopies(slug,profile); }
       catch (error) { console.warn('[Scanpoints] Using last loaded saved stops:',error.message); }
     }
-    let saved = copies[key] || copies[legacyKey] || {};
+    let saved = copies[key] || copies[legacyKey];
+    // Minor path differences across deployments can change the geometry hash.
+    // Reuse only an unambiguous edit for the same directed POIs and profile,
+    // whose saved anchors still lie along this walking path.
+    if (!saved && route._fromPoi?.id && route._toPoi?.id) {
+      const prefix='navme-route-scans:v2:';
+      const identity=JSON.parse(key.slice(prefix.length)).slice(0,5);
+      const matches=Object.entries(copies).filter(([k,copy])=>{
+        if (!k.startsWith(prefix) || copy?.version!==2 || !copy.stops?.length) return false;
+        try {
+          const parts=JSON.parse(k.slice(prefix.length));
+          return identity.every((v,i)=>v===parts[i]) && copy.stops.every(({anchor})=>
+            anchor && tourGroundPath.some(p=>Math.hypot(p.x-anchor.x,p.y-anchor.y,(p.z||0)-anchor.z)<1));
+        } catch {return false;}
+      });
+      if(matches.length===1)saved=matches[0][1];
+    }
+    saved ||= {};
     const editor = new URLSearchParams(location.search).has('editScans') && sessionStorage.getItem('navme-scan-editor') === slug;
     if (!editor && !Object.keys(saved).length) return;
     const byId = new Map(scans.map(s=>[String(s.sid),s]));
@@ -3541,13 +3558,14 @@ function wfDbg(level, source, message, meta) {
       if(navmeTourUrl){options.previewFlightMs=entryMs;options.previewTurnMs=entryTurnMs;}
       const heading = headingToward(0);
       if (heading != null && Number.isFinite(heading)) options.rotation = {x:0,y:heading};
+      if (navmeTourUrl) renderRouteGuidance(0,false);
+      if (navmeTourUrl && startView?.rotation && String(startView.sweepId)===String(sweepIds[0])) {
+        options.rotation={x:startView.rotation.pitch,y:startView.rotation.yaw};
+      }
       if (!(await timedCameraMove(sweepIds[0], options, run))) return;
       lastConfirmedSweep = sweepIds[0];
-      if (startView && navmeTourUrl) {
-        await moveToSavedPoiView(startView, {instant:true,current:()=>playbackCurrent(run)});
-      }
       if (tailMs && !(await playbackPhase(tailMs, () => playbackDelay(tailMs, run), run))) return;
-      if (!startView && !(await timedFacing(0, run))) return;
+      if (!navmeTourUrl && !startView && !(await timedFacing(0, run))) return;
       if (!playbackCurrent(run)) return;
       renderRouteGuidance(0,false);
       stepI = 1;
@@ -3965,7 +3983,7 @@ function wfDbg(level, source, message, meta) {
     if (!ids.length) {
       setStatus("We couldn't find the information needed to guide you through this building. Please try again later.", true);
     }
-    if (!sweepIds.length && route && (route.navPath || route.smoothed || route.nodes)) {
+    if ((!sweepIds.length || (navmeTourUrl && route?.navPath?.length)) && route && (route.navPath || route.smoothed || route.nodes)) {
       await fillSweepIdsFromNavPath(mpSdk, route);
       if (gen !== openGen) return;
     }
@@ -4276,7 +4294,7 @@ function wfDbg(level, source, message, meta) {
     if (gen !== openGen) return;
 
     // ── Compute route while the dollhouse view is up ─────────────
-    if (!sweepIds.length && route && (route.navPath || route.smoothed || route.nodes)) {
+    if ((!sweepIds.length || (navmeTourUrl && route?.navPath?.length)) && route && (route.navPath || route.smoothed || route.nodes)) {
       await fillSweepIdsFromNavPath(sdk, route);
       if (gen !== openGen) return;
     }
@@ -5198,7 +5216,7 @@ function wfDbg(level, source, message, meta) {
     destName = (route && route._destName) || null;
     fromName = (route && route._fromName) || null;
     const ids = prepareRoute(route || {});
-    if (!ids.length && mpSdk && route && (route.navPath || route.smoothed || route.nodes)) {
+    if ((!ids.length || (navmeTourUrl && route?.navPath?.length)) && mpSdk && route && (route.navPath || route.smoothed || route.nodes)) {
       try { await fillSweepIdsFromNavPath(mpSdk, route); } catch (_) { /* ignore */ }
     }
     if (mpSdk && sweepIds.length) {

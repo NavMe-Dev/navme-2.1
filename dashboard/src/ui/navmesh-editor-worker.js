@@ -1,4 +1,5 @@
 import {init,exportNavMesh,getNavMeshPositionsAndIndices,NavMeshQuery} from 'recast-navigation';
+import {repairDetailHeights} from './navmesh-height-validation.mjs';
 import {generateTiledNavMesh} from '@recast-navigation/generators';
 let mesh=null,revision=-1;
 const ready=init();
@@ -17,19 +18,44 @@ self.onmessage=({data})=>{queue=queue.catch(()=>{}).then(async()=>{
   try{
     await ready;
     if(!mesh || revision!==data.revision){
-      const {positions:pos,clearance,climb,links}=data;
+      const {clearance,climb,links}=data;
+      const pos=data.positions;
       if(!pos?.length)throw Error('The mesh needs a walkable surface.');
-      const built=generateTiledNavMesh(pos,Uint32Array.from({length:pos.length/3},(_,i)=>i),{cs:.075,ch:.05,tileSize:128,walkableRadius:0,walkableHeight:Math.max(3,Math.round(clearance/.05)),walkableClimb:Math.max(0,Math.round(climb/.05)),minRegionArea:0,offMeshConnections:links});
+      const indices=Uint32Array.from({length:pos.length/3},(_,i)=>i);
+      const config={cs:data.cellSize===.075?.075:.15,ch:.025,tileSize:128,walkableRadius:0,walkableHeight:Math.max(3,Math.round(clearance/.025)),walkableClimb:data.profile==='step_free'?3:Math.max(0,Math.round(climb/.025)),walkableSlopeAngle:data.profile==='step_free'?15:45,minRegionArea:0};
+      let built=generateTiledNavMesh(pos,indices,config);
       if(!built.success)throw Error(built.error || 'Could not build the edited mesh.');
+      try{repairDetailHeights(built.navMesh,pos);}catch(error){built.navMesh.destroy();throw error;}
+      let expectedLinks=links.length;
+      if(links.length){
+        // Voxelization raises landings slightly. Snap links to the baked surface,
+        // not the raw floor, so the strict step-free climb limit keeps them valid.
+        const landingQuery=new NavMeshQuery(built.navMesh);
+        let snapped;
+        try{
+          const snap=point=>{const found=landingQuery.findClosestPoint(point,{halfExtents:{x:.6,y:.5,z:.6}});if(!found.success||!found.polyRef||distance(found.point,point)>.65)return null;return found.point;};
+          snapped=[];
+          for(const link of links){
+            const startPosition=snap(link.startPosition),endPosition=snap(link.endPosition);
+            if(startPosition&&endPosition)snapped.push({...link,startPosition,endPosition});
+            else if(data.action!=='route')throw Error('Elevator stop is not on a walkable landing. Move the stop onto the floor.');
+          }
+          expectedLinks=snapped.length;
+        }finally{const filter=landingQuery.defaultFilter;landingQuery.destroy();filter?.destroy?.();built.navMesh.destroy();}
+        built=generateTiledNavMesh(pos,indices,{...config,offMeshConnections:snapped});
+        if(!built.success)throw Error(built.error||'Could not connect elevator stops.');
+      }
       const next=built.navMesh;
       try{
+        repairDetailHeights(next,pos);
         if(!getNavMeshPositionsAndIndices(next)[1].length)throw Error('No walkable surface in result.');
         let count=0;
         for(let i=0;i<next.getMaxTiles();i++)count+=next.getTile(i).header()?.offMeshConCount()||0;
-        if(count!==links.length)throw Error('A connection lost its landing. Repair the mesh near the landing.');
+        if(data.action!=='route'&&count!==expectedLinks)throw Error('A connection lost its landing. Repair the mesh near the landing.');
       }catch(error){next.destroy();throw error;}
       mesh?.destroy();mesh=next;revision=data.revision;
     }
+    if(data.action==='build'){reply({id:data.id});return;}
     if(data.action==='save'){
       const bytes=exportNavMesh(mesh);reply({id:data.id,bytes},[bytes.buffer]);return;
     }
@@ -40,7 +66,7 @@ self.onmessage=({data})=>{queue=queue.catch(()=>{}).then(async()=>{
         const tile=mesh.getTile(i),header=tile.header();
         for(let j=0;j<(header?.offMeshConCount()||0);j++){
           const link=tile.offMeshCons(j);
-          if(Math.abs(link.pos(1)-link.pos(4))>=2 && Math.hypot(link.pos(0)-link.pos(3),link.pos(2)-link.pos(5))<=1.2){
+          if((tile.polys(link.poly()).areaAndType()&63)===63 || data.elevatorIds?.includes(link.userId()) || Math.abs(link.pos(1)-link.pos(4))>=2 && Math.hypot(link.pos(0)-link.pos(3),link.pos(2)-link.pos(5))<=1.2){
             const ref=mesh.getPolyRefBase(tile)+link.poly(),flags=tile.polys(link.poly()).flags();
             disabled.push([ref,flags]);mesh.setPolyFlags(ref,0);
           }
@@ -51,8 +77,9 @@ self.onmessage=({data})=>{queue=queue.catch(()=>{}).then(async()=>{
       if(!a?.point||!b?.point||!a.polyRef||!b.polyRef||distance(a.point,data.from)>1||distance(b.point,data.to)>1)throw Error('Place Start and End on the painted mesh (within 1 m).');
       const result=query.computePath(a.point,b.point,{maxPathPolys:4096});
       if(!result.success||!result.path?.length||distance(result.path.at(-1),b.point)>.25)throw Error('No connected route. Paint across the gap, then click Navigate again.');
-      let metres=0;for(let i=1;i<result.path.length;i++)metres+=distance(result.path[i-1],result.path[i]);
-      reply({id:data.id,path:result.path,metres,start:a.point,end:b.point});
+      const path=result.path; // Detour corridor is valid; unchecked Bezier cuts can cross walls.
+      let metres=0;for(let i=1;i<path.length;i++)metres+=distance(path[i-1],path[i]);
+      reply({id:data.id,path,metres,start:a.point,end:b.point});
     }finally{
       if(query){const filter=query.defaultFilter;query.destroy();filter?.destroy?.();}
       for(const [ref,flags] of disabled)mesh.setPolyFlags(ref,flags);

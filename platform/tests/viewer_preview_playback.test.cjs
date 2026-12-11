@@ -42,6 +42,7 @@ function environment({ holdFlights = false, holdRotations = false } = {}) {
     matchMedia: () => ({ matches: false }),
     WF: { cfg: { slug: 'uncc-main-campus', matterport_model_id: 'test-model' } }
   };
+  Object.assign(c, { Event, CustomEvent, dispatchEvent() {} });
   c.window = c;
   vm.createContext(c);
   vm.runInContext(read('preview_timing.js'), c);

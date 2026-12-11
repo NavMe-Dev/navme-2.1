@@ -1894,6 +1894,28 @@ function computeMapContentBox() {
  * @param {{ padding?: number }} [options]
  * @returns {boolean} true when framing ran
  */
+/** Frame editor geometry in world coordinates, reserving room for its panel. */
+export function frameCameraToBounds(bounds, { rightInset = 0 } = {}) {
+  if (!camera || !controls || !renderer || !bounds || bounds.isEmpty()) return false;
+  const rect=renderer.domElement.getBoundingClientRect();
+  const inset=Math.min(Math.max(0,rightInset),rect.width*.5);
+  const usableAspect=Math.max(.2,(rect.width-inset)/Math.max(1,rect.height));
+  const halfVertical=THREE.MathUtils.degToRad(camera.fov)*.5;
+  const halfFov=Math.min(halfVertical,Math.atan(Math.tan(halfVertical)*usableAspect));
+  const radius=Math.max(.5,bounds.getSize(new THREE.Vector3()).length()*.5);
+  const distance=radius/Math.sin(halfFov)*1.12;
+  const direction=new THREE.Vector3(.85,.85,1).normalize();
+  const right=new THREE.Vector3().crossVectors(camera.up,direction).normalize();
+  const target=bounds.getCenter(new THREE.Vector3());
+  target.addScaledVector(right,inset/Math.max(1,rect.width)*distance*Math.tan(halfVertical)*camera.aspect);
+  controls.target.copy(target);
+  camera.position.copy(target).addScaledVector(direction,distance);
+  camera.near=Math.max(.01,radius/5000);camera.far=Math.max(500,distance+radius*10);
+  controls.minDistance=.15;controls.maxDistance=Math.max(distance*10,60);
+  controls.enabled=true;flyAnimation=null;controls.update();camera.updateProjectionMatrix();
+  return true;
+}
+
 export function frameCameraToMap(options = {}) {
   if (!camera || !controls || !renderer) return false;
 

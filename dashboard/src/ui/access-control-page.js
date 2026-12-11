@@ -1268,7 +1268,10 @@ export function initAccessControlPage(container) {
 
   function openUploadedMesh(row) {
     if (!row || !activeLogin) return;
-    sessionStorage.setItem('navme-edit-mesh', JSON.stringify({ id: row.id, project: activeLogin.poi_type }));
+    const uncc = activeMatterports.some(space =>
+      parseNavmeMapSlug(space.media_url) === 'uncc-main-campus' ||
+      ['kQBN52JqFE9', '4Lo8wcNHtxM'].includes(parseMatterportModelId(space.media_url)));
+    sessionStorage.setItem('navme-edit-mesh', JSON.stringify({ id: row.id, project: activeLogin.poi_type, surface: uncc ? 'uncc' : 'multiset' }));
     launchProjectEditor(activeLogin, true);
   }
 
@@ -3228,6 +3231,14 @@ export function initAccessControlPage(container) {
   page.querySelector('#access-navmesh-editor-btn')?.addEventListener('click', () => {
     if (!activeLogin) return;
     const row = activeNavmeshes.find(r => r.is_active !== false) || activeNavmeshes[0];
+    const isUnccMatterport = String(activeLogin.poi_type || '').toLowerCase().includes('uncc') || activeMatterports.some(space =>
+      parseNavmeMapSlug(space.media_url) === 'uncc-main-campus' ||
+      ['kQBN52JqFE9', '4Lo8wcNHtxM'].includes(parseMatterportModelId(space.media_url)));
+    if (!row && isUnccMatterport) {
+      sessionStorage.setItem('navme-edit-mesh', JSON.stringify({ project: activeLogin.poi_type, surface: 'uncc', profile: 'default' }));
+      launchProjectEditor(activeLogin, true);
+      return;
+    }
     if (!row) return showToast('Upload a navigation mesh first.', 'info');
     openUploadedMesh(row);
   });

@@ -4,19 +4,32 @@ import {campusGeometry,frameCampusOverview} from './campus-geometry.js';
 const base='/campus-model/overview/';
 
 export async function loadCampusOverview(scene,scans,filters,stats){
+  return loadOverview(scene,scans,filters,stats,false);
+}
+
+export async function loadUnccEditorSurface(anchor){
+  const stats={bytes:0};
+  const overview=await loadOverview(anchor,null,null,stats,true);
+  if(!overview)throw Error('UNCC Matterport mesh is unavailable.');
+  await overview.ready;
+  if(stats.missingPackages?.length)throw Error('The campus mesh did not finish loading. Reopen the editor to retry.');
+}
+
+async function loadOverview(scene,scans,filters,stats,editor){
   const response=await fetch(base+'manifest.json');
   if(!response.ok || !response.headers.get('content-type')?.includes('json'))return null;
   const manifest=await response.json();
-  const first=scans[0];
-  if(scans.length!==manifest.scanCount || !first ||
-      Math.hypot(first.x-manifest.firstScan[0],first.y-manifest.firstScan[1])>.01)return null;
+  const first=scans?.[0];
+  if(!editor && (scans.length!==manifest.scanCount || !first ||
+      Math.hypot(first.x-manifest.firstScan[0],first.y-manifest.firstScan[1])>.01))return null;
   const group=new THREE.Group(),bounds=new THREE.Box3(),boxes=[];
-  group.name='Campus overview';
+  group.name=editor?'MapMesh':'Campus overview';
+  if(editor)group.rotation.x=-Math.PI/2; // Campus XYZ to navigation coordinates (x,z,-y).
   for(const pack of manifest.packages)for(const t of pack.tiles){
     const box=new THREE.Box3(new THREE.Vector3(...t.min),new THREE.Vector3(...t.max));
     boxes.push(box);bounds.union(box);
   }
-  const material=new THREE.ShaderMaterial({
+  const material=editor?new THREE.MeshLambertMaterial({color:0xaeb4bc,side:THREE.DoubleSide}):new THREE.ShaderMaterial({
     side:THREE.DoubleSide,vertexColors:true,uniforms:filters,
     vertexShader:`varying vec3 rgb,pos;void main(){rgb=color;pos=position;
       gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.);}`,
@@ -40,6 +53,7 @@ export async function loadCampusOverview(scene,scans,filters,stats){
       const size=9*t.lod+4*t.indices;
       const box=new THREE.Box3(new THREE.Vector3(...t.min),new THREE.Vector3(...t.max));
       const geometry=campusGeometry(t,box,buf.slice(offset,offset+size),true);
+      if(editor)geometry.computeVertexNormals();
       meshes.push(new THREE.Mesh(geometry,material));offset+=size;
       // Release the main thread between tiles so gestures and UI stay responsive.
       await new Promise(resolve=>setTimeout(resolve,0));
