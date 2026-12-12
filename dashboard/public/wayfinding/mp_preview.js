@@ -625,6 +625,7 @@ function wfDbg(level, source, message, meta) {
         moveTo:async (id,opts={}) => {
           const mapped = { ...opts, transition:String(opts.transition || "fly").replace(/^transition\./, "") };
           const targetId = await navmeSweepId(id);
+          if(opts.scanStops)mapped.scanStops=await Promise.all(opts.scanStops.map(async stop=>({...stop,id:await navmeSweepId(stop.id)})));
           if (Array.isArray(opts.path)) mapped.path = await Promise.all(opts.path.map(navmeSweepId));
           if (opts.rotation && Number.isFinite(opts.rotation.y)) {
             mapped.worldRotation = { ...opts.rotation, y:-90-opts.rotation.y };
@@ -633,7 +634,7 @@ function wfDbg(level, source, message, meta) {
           return raw.Sweep.moveTo(targetId, mapped);
         },
         measureRoute:async legs => raw.Sweep.measureRoute(await Promise.all(legs.map(async leg=>({
-          path:await Promise.all(leg.path.map(navmeSweepId)),
+          path:await Promise.all(leg.path.map(navmeSweepId)),ground:leg.ground,
           scanStops:await Promise.all((leg.scanStops||[]).map(async stop=>({...stop,id:await navmeSweepId(stop.id)})))
         })))),
         Transition:{FLY:"fly",FADE:"fade",INSTANT:"instant"} },
@@ -1681,7 +1682,7 @@ function wfDbg(level, source, message, meta) {
           const dx=b.x-a.x,dy=b.y-a.y,dz=(b.z||0)-(a.z||0);
           const x=anchor.x-a.x,y=anchor.y-a.y,z=anchor.z-(a.z||0);
           const t=Math.max(0,Math.min(1,(x*dx+y*dy+z*dz)/(dx*dx+dy*dy+dz*dz||1)));
-          return Math.hypot(x-t*dx,y-t*dy,z-t*dz)<1;
+          return Math.abs(z-t*dz)<1 && Math.hypot(x-t*dx,y-t*dy)<=5;
         });
       }
       const matches=Object.entries(copies).filter(([k,copy])=>{
@@ -3409,7 +3410,14 @@ function wfDbg(level, source, message, meta) {
       }else scanStops.push({id,holdMs:visit.pause?visit.holdMs:0});
     }
     if(scanStops[0]?.id!==path[0] || scanStops.at(-1)?.id!==path.at(-1))return {...options,path};
-    return {...options,path:scanStops.map(stop=>stop.id),scanStops};
+    // Send mesh vertices separately from the panorama capture IDs.
+    const geometry=visits.map(p=>({x:p.x,y:p.y,z:p.z??0}));
+    let stopIndex=0;
+    visits.forEach((visit,index)=>{
+      const id=visit.scanId??visit.photoId;
+      if(id!=null && scanStops[stopIndex]?.id===id)scanStops[stopIndex++].vertex=index;
+    });
+    return {...options,path:scanStops.map(stop=>stop.id),scanStops,ground:geometry};
   }
 
   async function faceElevatorEntry(options, current, run) {
@@ -3620,7 +3628,7 @@ function wfDbg(level, source, message, meta) {
       if(mpSdk.Sweep.measureRoute){
         try{measured=await mpSdk.Sweep.measureRoute(sweepIds.slice(1).map((_,j)=>{
           const options=navmeLegOptions(j+1,{fromIndex:j});
-          return {path:options.path||sweepIds.slice(j,j+2),scanStops:options.scanStops};
+          return {path:options.path||sweepIds.slice(j,j+2),scanStops:options.scanStops,ground:options.ground};
         }));}catch(error){console.warn('Preview timing unavailable',error);previewPreparing=false;setStatus('Preview timing could not load. Please retry.',true);return;}
       }
       for(let i=1;i<sweepIds.length;i++){

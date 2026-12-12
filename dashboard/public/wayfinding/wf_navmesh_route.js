@@ -14,8 +14,7 @@
  */
 (function (global) {
   "use strict";
-  // Measure both sides of the walkable corridor on two cross sections of
-  // each leg. The intersection of neighboring centerlines is the turn point.
+  // Round only measured bends in the original walkable polyline.
   function centerPath(query, path) {
     if (path.length < 2 || typeof query.raycast !== 'function') return path;
     const length = (a,b) => Math.hypot(b.x-a.x,b.z-a.z);
@@ -34,69 +33,95 @@
       const reverse=query.raycast(end.polyRef,end.point,start.point);
       return reverse.success && reverse.t>=1 && Math.abs(a.y-b.y)<.25;
     }
-    function section(a,b,t) {
-      const p=mix(a,b,t),base=snap(p);
-      if(!base)return null;
-      const len=length(a,b),nx=(a.z-b.z)/len,nz=(b.x-a.x)/len;
-      const reach=12;
-      function side(sign){
-        const end={x:p.x+sign*nx*reach,y:p.y,z:p.z+sign*nz*reach};
-        const hit=query.raycast(base.polyRef,base.point,end);
-        return hit.success && hit.t>=0 && hit.t<=1 ? reach*hit.t : null;
-      }
-      const left=side(1),right=side(-1);
-      if(left===null || right===null)return null;
-      const offset=(left-right)/2;
-      return snap({x:p.x+nx*offset,y:p.y,z:p.z+nz*offset})?.point;
-    }
-    const legs=[];
-    for(let i=1;i<path.length;i++){
+    // Offset the actual approach and departure around an obstruction before
+    // rounding. A curve drawn around the funnel's apex alone still hugs it.
+    const cross=(p,q,r)=>(q.x-p.x)*(r.z-q.z)-(q.z-p.z)*(r.x-q.x);
+    const spaced=[path[0]];
+    for(let i=1;i+1<path.length;i++){
       const a=path[i-1],b=path[i];
-      let centers=null;
-      if(length(a,b)>=2 && Math.abs(a.y-b.y)<.25){
-        const first=section(a,b,1/3),last=section(a,b,2/3);
-        if(first && last && clear(a,first) && clear(first,last) && clear(last,b))centers=[first,last];
+      let end=i;
+      const sign=Math.sign(cross(a,b,path[i+1]));
+      while(end+2<path.length && sign && length(b,path[end+1])<1 &&
+          Math.abs(path[end+1].y-b.y)<.1 &&
+          Math.sign(cross(path[end],path[end+1],path[end+2]))===sign)end++;
+      const tip=path[end],c=path[end+1];
+      const l=length(a,b),r=length(tip,c);
+      if(Math.min(l,r)<.4 || Math.max(Math.abs(a.y-b.y),Math.abs(c.y-b.y))>=.25){
+        spaced.push(b);continue;
       }
-      legs.push(centers);
-    }
-    const result=[path[0]];
-    for(let i=0;i<legs.length;i++){
-      const leg=legs[i],corner=path[i+1];
-      // Recast can chamfer a wall corner into several short polygon edges.
-      // Treat that cluster as one bend between the two measured corridors.
-      let j=i+1,span=0;
-      while(leg && j<legs.length && !legs[j] && Math.abs(path[j+1].y-corner.y)<.15){
-        span+=length(path[j],path[j+1]);
-        if(span>4 || length(path[j],path[j+1])<.01)break;
-        j++;
-      }
-      const next=legs[j];
-      if(leg)result.push(...leg);
-      let turn=corner;
-      if(leg && next){
-        const [a,b]=leg,[c,d]=next;
-        const ux=b.x-a.x,uz=b.z-a.z,vx=d.x-c.x,vz=d.z-c.z;
-        const cross=ux*vz-uz*vx;
-        if(Math.abs(cross)>.12*length(a,b)*length(c,d)){
-          const t=((c.x-b.x)*vz-(c.z-b.z)*vx)/cross;
-          const candidate={x:b.x+t*ux,y:corner.y,z:b.z+t*uz};
-          if(t>=0 && (candidate.x-c.x)*vx+(candidate.z-c.z)*vz<=0 && length(candidate,corner)<12){
-            const n=snap(candidate);
-            if(n && clear(b,n.point) && clear(n.point,c)){turn=n.point;i=j-1;}
-          }
+      const dx=(b.x-a.x)/l-(c.x-tip.x)/r,dz=(b.z-a.z)/l-(c.z-tip.z)/r;
+      const magnitude=Math.hypot(dx,dz);
+      const base=snap(b);
+      if(magnitude<=2*Math.sin(10*Math.PI/180)+1e-8 || !base){spaced.push(b);continue;}
+      const nx=dx/magnitude,nz=dz/magnitude;
+      const ray=query.raycast(base.polyRef,base.point,{x:b.x+8*nx,y:b.y,z:b.z+8*nz});
+      const room=ray.success?8*Math.max(0,Math.min(1,ray.t)):0;
+      const offset=Math.min(room*.5,l*.45,r*.45);
+      let placed=false;
+      for(const scale of [1,.65,.35]){
+        if(offset*scale<.15)break;
+        const segment=[];
+        for(let j=i;j<=end;j++){
+          const p=path[j],n=snap({x:p.x+scale*offset*nx,y:p.y,z:p.z+scale*offset*nz});
+          if(!n || !clear(segment.at(-1)||spaced.at(-1),n.point))break;
+          segment.push(n.point);
+        }
+        if(segment.length===end-i+1 && clear(segment.at(-1),c)){
+          spaced.push(...segment);i=end;placed=true;break;
         }
       }
-      result.push(turn);
+      if(!placed)spaced.push(b);
     }
-    // Drop redundant midpoints on straight runs to keep instructions concise.
-    const original=new Set(path);
-    for(let i=result.length-2;i>0;i--){
-      const a=result[i-1],b=result[i],c=result[i+1];
-      if(original.has(b))continue;
-      const len=length(a,c);
-      if(len && Math.abs((b.x-a.x)*(c.z-a.z)-(b.z-a.z)*(c.x-a.x))/len<.05 &&
-          length(a,b)+length(b,c)-len<.05 && clear(a,c))result.splice(i,1);
+    spaced.push(path.at(-1));
+    path=spaced;
+    const result=[path[0]];
+    for(let i=1;i+1<path.length;i++){
+      const a=path[i-1],b=path[i];
+      // Detour often traces several short edges around a single wall corner.
+      // Use the full approach and departure for a bend in the same direction.
+      let end=i;
+      const sign=Math.sign(cross(a,b,path[i+1]));
+      while(end+2<path.length && sign && length(b,path[end+1])<1 &&
+          Math.abs(path[end+1].y-b.y)<.1 &&
+          Math.sign(cross(path[end-1],path[end],path[end+1]))===sign &&
+          Math.sign(cross(path[end],path[end+1],path[end+2]))===sign)end++;
+      const tip=path[end],c=path[end+1];
+      const incoming=length(a,b),outgoing=length(tip,c);
+      if(Math.min(incoming,outgoing)<.05 || Math.max(Math.abs(a.y-b.y),Math.abs(c.y-b.y))>=.25){
+        result.push(b);continue;
+      }
+      const ux=(b.x-a.x)/incoming,uz=(b.z-a.z)/incoming;
+      const vx=(c.x-tip.x)/outgoing,vz=(c.z-tip.z)/outgoing;
+      const angle=Math.acos(Math.max(-1,Math.min(1,ux*vx+uz*vz)))*180/Math.PI;
+      if(angle<=20+1e-6){result.push(b);continue;}
+      // The extra angle widens the turning envelope. Endpoint tangents
+      // still follow the real incoming and outgoing corridors.
+      const designAngle=Math.min(150,angle+50);
+      const reach=Math.min(4,1.5*Math.tan(designAngle*Math.PI/360),incoming*.42,outgoing*.42);
+      let accepted=false;
+      for(const scale of [1,.65,.35]){
+        const trim=reach*scale;
+        const entry=mix(b,a,trim/incoming),exit=mix(tip,c,trim/outgoing);
+        // Extend the handles beyond the apex to swing around the inside edge.
+        const h=trim*.65;
+        const first={x:b.x+ux*h,y:b.y,z:b.z+uz*h};
+        const second={x:tip.x-vx*h,y:tip.y,z:tip.z-vz*h};
+        const arc=[];
+        for(let j=0;j<=8;j++){
+          const t=j/8;
+          const left=mix(mix(entry,first,t),mix(first,second,t),t);
+          const right=mix(mix(first,second,t),mix(second,exit,t),t);
+          const n=snap(mix(left,right,t));
+          if(!n || !clear(arc.at(-1)||result.at(-1),n.point))break;
+          arc.push(n.point);
+        }
+        if(arc.length===9 && clear(arc.at(-1),c)){
+          result.push(...arc);i=end;accepted=true;break;
+        }
+      }
+      if(!accepted)result.push(b);
     }
+    result.push(path.at(-1));
     return result;
   }
 

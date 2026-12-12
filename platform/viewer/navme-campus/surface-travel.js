@@ -314,12 +314,12 @@ export async function createSurfaceTravel({host,assetUrl,S,mobile,onPose,preferP
     const y=pose.yaw*Math.PI/180,p=pose.pitch*Math.PI/180;
     const direction=new THREE.Vector3(Math.cos(y)*Math.cos(p),-Math.sin(y)*Math.cos(p),Math.sin(p)),target=new THREE.Vector3();
     let k=0; // Distance only advances within this flight.
-    const at=d=>{while(k<points.length-2&&d>=lengths[k+1])k++;const u=Math.min(1,(d-lengths[k])/(lengths[k+1]-lengths[k]||1)),a=points[k],b=points[k+1];return{x:a.x+(b.x-a.x)*u,y:a.y+(b.y-a.y)*u,z:a.z+(b.z-a.z)*u,progress:total>0?d/total:1,segmentProgress:u,nextIndex:k+1,segment:k};};
+    const at=d=>{while(k<points.length-2&&d>=lengths[k+1])k++;const u=Math.min(1,(d-lengths[k])/(lengths[k+1]-lengths[k]||1)),a=points[k],b=points[k+1];return{x:a.x+(b.x-a.x)*u,y:a.y+(b.y-a.y)*u,z:a.z+(b.z-a.z)*u,metres:d,progress:total>0?d/total:1,segmentProgress:u,nextIndex:k+1,segment:k};};
     stats.eyeHeightOffset=TRAVEL_EYE_OFFSET;stats.targetFlightMs=duration;stats.routeMetres=total;stats.path=ids.slice();stats.travelYaw=pose.yaw;stats.travelPitch=pose.pitch;stats.bufferingMs=0;
     const begin=performance.now();panoramaBlobs.clear();
 
     const startId=centers[0].id;
-    const photos=centers.map((scan,i)=>({id:scan.id,d:lengths[i]}));
+    const photos=centers.map((scan,i)=>({id:scan.id,d:lengths[i]})).filter(photo=>photo.id!=null);
     let activeFrom=startId,activeTo=startId,pairIndex=-1,projectorKey='';
     function advanceWindow(i){
       const windowIds=photos.slice(i,i+3).map(p=>p.id);
@@ -366,7 +366,10 @@ export async function createSurfaceTravel({host,assetUrl,S,mobile,onPose,preferP
       camera.lookAt(target.copy(camera.position).add(direction));
       bgUniforms.uForward.value.copy(direction);bgUniforms.uRight.value.set(-Math.sin(yaw),-Math.cos(yaw),0);bgUniforms.uUp.value.crossVectors(bgUniforms.uRight.value,direction).normalize();
       bgUniforms.uTan.value.set(Math.tan(pose.hfov*Math.PI/360),Math.tan(pose.hfov*Math.PI/360)/camera.aspect);
-      const index=point.segment;
+      let index=Math.max(0,pairIndex);
+      while(index<photos.length-2 && point.metres>=photos[index+1].d)index++;
+      const span=photos[index+1].d-photos[index].d;
+      const photoProgress=span>0?Math.min(1,(point.metres-photos[index].d)/span):1;
       if(index!==pairIndex){
         const from=photos[index].id,to=photos[index+1].id;
         activeFrom=panoramas.has(from)?from:activeTo;
@@ -377,11 +380,11 @@ export async function createSurfaceTravel({host,assetUrl,S,mobile,onPose,preferP
       const destination=photos[index+1].id;
       if(activeTo!==destination && panoramas.has(destination)){
         activeTo=destination;
-        blendStart=point.segmentProgress;
+        blendStart=photoProgress;
       }
       const key=activeFrom+':'+activeTo;
       if(key!==projectorKey){applyPair(activeFrom,activeTo,stats);projectorKey=key;}
-      panoUniforms.uBlend.value=point.segmentProgress===1?1:(point.segmentProgress-blendStart)/(1-blendStart);
+      panoUniforms.uBlend.value=photoProgress===1?1:(photoProgress-blendStart)/(1-blendStart);
       renderer.render(scene,camera);
       if(stats.segmentHeadings.at(-1)?.vertex!==nextIndex)stats.segmentHeadings.push({vertex:nextIndex,yaw:flightPose.yaw,pitch:flightPose.pitch});
       if(reportPose && onPose)onPose({...point,z:cameraZ},flightPose);
