@@ -1591,18 +1591,31 @@ function wfDbg(level, source, message, meta) {
     // Minor path differences across deployments can change the geometry hash.
     // Reuse only an unambiguous edit for the same directed POIs and profile,
     // whose saved anchors still lie along this walking path.
-    if (!saved && route._fromPoi?.id && route._toPoi?.id) {
+    if (route._fromPoi?.id && route._toPoi?.id) {
       const prefix='navme-route-scans:v2:';
       const identity=JSON.parse(key.slice(prefix.length)).slice(0,5);
+      // Path sampling can differ between the hosted viewer and Studio. An
+      // anchor between two mesh vertices is still on that corridor.
+      function alongPath(anchor){
+        if(!anchor)return false;
+        return tourGroundPath.some((a,i)=>{
+          const b=tourGroundPath[i+1]||a;
+          const dx=b.x-a.x,dy=b.y-a.y,dz=(b.z||0)-(a.z||0);
+          const x=anchor.x-a.x,y=anchor.y-a.y,z=anchor.z-(a.z||0);
+          const t=Math.max(0,Math.min(1,(x*dx+y*dy+z*dz)/(dx*dx+dy*dy+dz*dz||1)));
+          return Math.hypot(x-t*dx,y-t*dy,z-t*dz)<1;
+        });
+      }
       const matches=Object.entries(copies).filter(([k,copy])=>{
-        if (!k.startsWith(prefix) || copy?.version!==2 || !copy.stops?.length) return false;
-        try {
+        if(!k.startsWith(prefix)||copy?.version!==2||!copy.stops?.length)return false;
+        try{
           const parts=JSON.parse(k.slice(prefix.length));
-          return identity.every((v,i)=>v===parts[i]) && copy.stops.every(({anchor})=>
-            anchor && tourGroundPath.some(p=>Math.hypot(p.x-anchor.x,p.y-anchor.y,(p.z||0)-anchor.z)<1));
-        } catch {return false;}
-      });
-      if(matches.length===1)saved=matches[0][1];
+          return identity.every((v,i)=>v===parts[i]) && (k===key || copy.stops.every(s=>alongPath(s.anchor)));
+        }catch{return false;}
+      }).map(([,copy])=>copy);
+      const dated=matches.filter(copy=>Number.isFinite(copy.savedAt)).sort((a,b)=>b.savedAt-a.savedAt);
+      if(dated.length && dated[0].savedAt!==dated[1]?.savedAt)saved=dated[0];
+      else if(!saved && matches.length===1)saved=matches[0];
     }
     saved ||= {};
     const editor = new URLSearchParams(location.search).has('editScans') && sessionStorage.getItem('navme-scan-editor') === slug;
@@ -1801,6 +1814,7 @@ function wfDbg(level, source, message, meta) {
         const copy=serialize(), value=JSON.stringify(copy);
         if(value===persisted)return;
         const {saveRouteScans}=await import('/scanpoint-save.js');
+        copy.savedAt=Date.now();
         await saveRouteScans(slug,key,copy,route.routing_profile==='step_free'||route._stepFree?'step_free':'default');
         saved=copy;persisted=value;
         if(window.WFNav)window.WFNav.routeScanCopies={...window.WFNav.routeScanCopies,[key]:copy};

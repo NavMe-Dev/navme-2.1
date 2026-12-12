@@ -27,11 +27,12 @@ window.WFQuery=function(){var q=new URLSearchParams(location.search),p=location.
 </script>
 <style>
 html.navme-starting::before{content:"";position:fixed;inset:0;z-index:2147483645;background:#f4f8fc}
-html.navme-starting::after{content:"";position:fixed;left:50%;top:50%;margin:-33px 0 0 -18px;width:30px;height:30px;border:3px solid #c6d8ed;border-top-color:#1769cd;border-radius:50%;z-index:2147483646;animation:navme-start-spin .9s linear infinite}
 #campusLoadingLabel{display:none}
-html.navme-starting #campusLoadingLabel{display:block;position:fixed;top:calc(50% + 16px);left:0;right:0;z-index:2147483647;text-align:center;color:#233954;font:600 15px/1.4 system-ui,sans-serif}
-@keyframes navme-start-spin{to{transform:rotate(1turn)}}
-@media(prefers-reduced-motion:reduce){html.navme-starting::after{animation:none}}
+html.navme-starting #campusLoadingLabel{display:grid;justify-items:center;gap:8px;position:fixed;left:50%;top:50%;transform:translate(-50%,-50%);z-index:2147483647;color:#233954;font:600 15px/1.4 system-ui,sans-serif;white-space:nowrap}
+#campusLoadingLabel svg{width:136px;height:66px}
+#campusLoadingLabel .travel-line{stroke-dasharray:1;animation:navme-trace 2.4s ease-in-out infinite}
+@keyframes navme-trace{0%{stroke-dashoffset:1}75%,100%{stroke-dashoffset:0}}
+@media(prefers-reduced-motion:reduce){#campusLoadingLabel .travel-line{animation:none}}
 </style>
 <script>
 if(WFQuery().get("mp")==="1"){
@@ -63,7 +64,13 @@ if(WFQuery().get("mp")==="1"){
 <script>if(WFQuery().get("mp")!=="1")document.write('<script src="https://js.arcgis.com/4.34/"><\/script>');</script>
 </head>
 <body class="booting">
-<div id="campusLoadingLabel" role="status">Loading campus map…</div>
+<div id="campusLoadingLabel" role="status"><svg viewBox="0 0 136 66" aria-hidden="true" fill="none">
+  <path d="M5 29h126M5 49h126M33 7v52m40-52v52m30-52v52" stroke="#dce6ec" stroke-width="2"/>
+  <path d="M13 49h13q7 0 7-7v-6q0-7 7-7h56q7 0 7-7v-7" stroke="#cad9e8" stroke-width="4" stroke-linecap="round"/>
+  <path class="travel-line" d="M13 49h13q7 0 7-7v-6q0-7 7-7h56q7 0 7-7v-7" pathLength="1" stroke="#1769cd" stroke-width="4" stroke-linecap="round"/>
+  <circle cx="13" cy="49" r="4" fill="white" stroke="#1769cd" stroke-width="2"/>
+  <circle cx="103" cy="15" r="5" fill="#1769cd" stroke="white" stroke-width="2"/>
+</svg>Loading campus map…</div>
 <script src="poi-description-drafts.js?v=20261208"></script>
 <script src="department-categories.js?v=20261208"></script>
 <div id="viewDiv" role="application" aria-label="Map" data-i18n-aria-label="viewer.map"></div>
@@ -395,7 +402,7 @@ if(WFQuery().get("mp")==="1"){
 <script src="venue_info.js?v=20261024sidebar1"></script>
 <script src="category_markers.js?v=20261026alldollhouse1"></script>
 <script src="preview_timing.js?v=20261116previewtime1"></script>
-<script src="mp_preview.js?v=uncc-route-start2"></script>
+<script src="mp_preview.js?v=route-edits3"></script>
 <script src="mp_background.js?v=navme-target1"></script>
 <script src="threed_nav.js?v=20261205hybrid1"></script>
 <script src="/ar_webxr/launch.js"></script>

@@ -76,3 +76,24 @@ test('authored scan edits strip automatic intermediate panorama visits while pre
   assert.equal(context.tourGroundPath[1].y,1,'mesh bend is retained');
   for(const i of [1,3]){assert.equal(context.tourGroundPath[i].pause,false);assert.equal(context.tourGroundPath[i].holdMs,undefined);}
 });
+
+test('hosted playback restores a newer edit saved between sparse route vertices',async()=>{
+  const ground=[{x:0,y:0,z:0},{x:10,y:0,z:0}];
+  const current={...route,navPath:ground},local={...route,navPath:[ground[0],{x:5,y:0,z:0},ground[1]]};
+  const copy=(mid,y,savedAt)=>({version:2,savedAt,stops:[
+    {id:'a',sourceId:'a',anchor:ground[0]},
+    {id:mid,sourceId:null,anchor:{x:5,y,z:0}},
+    {id:'d',sourceId:'d',anchor:ground[1]}]});
+  const copies={
+    [key('campus','model',current)]:copy('b',0,10),
+    [key('campus','model',local)]:copy('c',0,20),
+    [key('campus','model',{...route,navPath:[ground[0],{x:5,y:5,z:0},ground[1]]})]:copy('b',5,30)
+  };
+  const nodes=[{id:'a',routeIndex:0},{id:'d',routeIndex:1}];
+  const scans=['a','b','c','d'].map((sid,i)=>({sid,position:{x:i,y:0,z:0}}));
+  const edit=vm.runInNewContext('('+editorSource+')',{console,URLSearchParams,navmeTourUrl:'tour',
+    modelId:'model',savedScanRouteKey:key,location:{search:''},tourGroundPath:ground,
+    window:{WF:{building:{slug:'campus'}},WFNav:{refreshRouteScanCopies:async()=>copies}}});
+  await edit(nodes,scans,current,{});
+  assert.deepEqual(nodes.map(n=>n.id),['a','c','d']);
+});
