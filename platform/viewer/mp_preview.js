@@ -418,6 +418,13 @@ function wfDbg(level, source, message, meta) {
       if(action){finish=i;then=action;break;}
       prev=next;
     }
+    // Straight sections can include several panorama stops before a maneuver.
+    // Count down the active camera leg, then announce its actual next action.
+    const nextStop=stops[targetIndex ?? (index+dir)];
+    if(Number.isInteger(nextStop) && (nextStop-k)*dir>0 && (finish-nextStop)*dir>0){
+      finish=nextStop;
+      then=straight;
+    }
     return {...(initial.vertical?vertical(initial.vertical):{text:'Go straight',icon:'straight'}),
       arrived:false,distance:Math.abs(distances[finish]-at),remaining,seconds,then};
   }
@@ -1534,13 +1541,13 @@ function wfDbg(level, source, message, meta) {
         const foot={x:a.x+t*dx,y:a.y+t*dy,z:a.z+t*dz};
         const offset=Math.hypot(x-foot.x,-z-foot.y);
         const endpoint=(i===1 && t===0)||(i===path.length-1 && t===1);
-        if(offset>(endpoint?5:corridorWidth) || eye-foot.z< -1.2 || eye-foot.z>2.8)continue;
+        if(offset>(endpoint?5:8) || eye-foot.z< -1.2 || eye-foot.z>2.8)continue;
         candidates.push({sw,foot,offset,at:distances[i-1]+t*(distances[i]-distances[i-1])});
       }
     }
-    function pick(target,min,max,exclude=[],endpoint=false,preferred=null) {
+    function pick(target,min,max,exclude=[],endpoint=false,preferred=null,maxOffset=corridorWidth) {
       const score=c=>Math.hypot(c.at-target,c.offset*1.5);
-      const eligible=candidates.filter(c=>c.at>=min && c.at<=max && (endpoint || c.offset<=corridorWidth) && !exclude.includes(c.sw.sid));
+      const eligible=candidates.filter(c=>c.at>=min && c.at<=max && (endpoint || c.offset<=maxOffset) && !exclude.includes(c.sw.sid));
       const matches=c=>preferred!=null && [c.sw.sid,c.sw.matterport_id,...(c.sw.aliases||[])].some(id=>id!=null && String(id)===String(preferred));
       eligible.sort((a,b)=>Number(matches(b))-Number(matches(a)) || score(a)-score(b));
       for(const c of eligible) {
@@ -1611,7 +1618,7 @@ function wfDbg(level, source, message, meta) {
     function split(a,b) {
       if(b.at-a.at<=maxLeg)return [];
       const middle=(a.at+b.at)/2;
-      const c=pick(middle,a.at+1,b.at-1,[a.sw?.sid,b.sw?.sid]) || onPath(middle);
+      const c=pick(middle,a.at+1,b.at-1,[a.sw?.sid,b.sw?.sid],false,null,strictStepFree?2:8) || onPath(middle);
       return [...split(a,c),c,...split(c,b)];
     }
     const ordered=[];
@@ -1639,6 +1646,30 @@ function wfDbg(level, source, message, meta) {
       ground.push({...c.foot,scanId:c.sw?.sid,pause:!c.sw,holdMs:c.instruction?1400:300,photoId});
     }
     return {nodes,ground};
+  }
+
+  function removeOpeningBacktrack(nodes,ground,router){
+    while(nodes.length>2){
+      const [start,near,next]=nodes;
+      const ax=near.x-start.x,ay=near.y-start.y;
+      const bx=next.x-near.x,by=next.y-near.y;
+      const first=Math.hypot(ax,ay),second=Math.hypot(bx,by);
+      if(first>8 || second<.1 || Math.abs(near.z-start.z)>.75 ||
+         Math.abs(next.z-start.z)>.75 ||
+         (first>.05 && (ax*bx+ay*by)/(first*second)>-.7))break;
+      const direct=Math.hypot(next.x-start.x,next.y-start.y,next.z-start.z);
+      const link=router.route({x:start.x,y:start.z,z:-start.y},
+        {x:next.x,y:next.z,z:-next.y},{shape:false});
+      if(!link.ok || link.partial || link.start_gap_m>.5 || link.end_gap_m>.5 ||
+         link.length_m>direct+1)break;
+      for(let j=start.routeIndex+1;j<next.routeIndex;j++){
+        const point=ground[j];
+        if(!point)continue;
+        delete point.scanId;delete point.photoId;delete point.holdMs;
+        point.pause=false;
+      }
+      nodes.splice(1,1);
+    }
   }
 
   function savedScanRouteKey(slug, model, route) {
@@ -2006,10 +2037,52 @@ function wfDbg(level, source, message, meta) {
       console.warn("[MpPreview] Sweep data unavailable — cannot compute tour route from navPath");
       return;
     }
+    const campusDrafts=window.WF_POI_DESCRIPTION_DRAFTS;
+    function endpointScan(poiId){
+      const view=savedPoiViews.get(String(poiId));
+      if(view?.modelId===modelId){
+        const match=rtSweeps.find(s=>[s.sid,s.matterport_id,...(s.aliases||[])].some(id=>id!=null && String(id)===String(view.sweepId)));
+        if(match)return match;
+        if(view.position)return rtNearestSweep(rtSweeps,view.position);
+      }
+      const draft=campusDrafts?.building===window.WF?.building?.slug && campusDrafts.pois?.[poiId];
+      return draft?.scanSource==='saved_viewpoint' ? rtSweeps.find(s=>String(s.sid)===String(draft.scanId)) : null;
+    }
+    const startId=route._fromPoi?.id ?? routeStartPoiId;
+    const endId=route._toPoi?.id ?? routeDestinationPoiId;
     let nodes=[];
     if (usesNavmeRoutes() && route.source === "navmesh") {
       const stepFree = route.routing_profile === 'step_free' || route._stepFree === true;
-      const plan=navmeRouteStops(pts,rtSweeps,c=>{
+      let cameraPoints=pts;
+      let instructions=tourNavSteps.length?tourNavSteps:(route.instructions || route.steps || []);
+      const origin=endpointScan(startId);
+      if(origin){
+        // Join the outgoing corridor from the photographed start. Routing via
+        // the POI pin first can send the camera behind the selected viewpoint.
+        const start=origin.position;
+        let at=0;
+        for(let i=1;i<pts.length;i++){
+          const a=pts[i-1],b=pts[i],length=Math.hypot(b.x-a.x,b.y-a.y,b.z-a.z);
+          if(!length)continue;
+          const t=Math.min(1,(20-at)/length);
+          const join={x:a.x+t*(b.x-a.x),y:a.y+t*(b.y-a.y),z:a.z+t*(b.z-a.z)};
+          if(at+length<20 && i<pts.length-1){at+=length;continue;}
+          // Preserve vertical connectors and the selected routing profile.
+          if(pts.slice(0,i).some(p=>Math.abs(p.z-join.z)>1.5))break;
+          const link=window.WFNavmeshRoute.route(start,rtToMp(join),{shape:false});
+          if(link.ok && !link.partial && link.start_gap_m<=1 && link.end_gap_m<=.5 && link.path.length>=2){
+            cameraPoints=link.path.map(p=>({x:p.x,y:-p.z,z:p.y})).concat(pts.slice(t===1?i+1:i));
+            instructions=instructions.flatMap(step=>{
+              const original=pts[step.image_context?.path_index ?? step.i];
+              if(!original)return [step];
+              const index=cameraPoints.indexOf(original);
+              return index<0?[]:[{...step,i:index,image_context:{...step.image_context,path_index:index}}];
+            });
+          }
+          break;
+        }
+      }
+      const plan=navmeRouteStops(cameraPoints,rtSweeps,c=>{
         const foot=rtToMp(c.foot), scan={...c.sw.position,
           y:stepFree ? c.sw.position.y : foot.y};
         // Uploaded campus meshes and SDK scans share the authored elevation.
@@ -2017,10 +2090,10 @@ function wfDbg(level, source, message, meta) {
         // Preserve actual scan elevation so adjacent stair scans still have to
         // pass the selected mesh's height and reachability checks.
         if(stepFree && Math.abs(scan.y-foot.y)>.65)return false;
-        const link=window.WFNavmeshRoute.route(foot,scan);
+        const link=window.WFNavmeshRoute.route(foot,scan,{shape:false});
         return link.ok && !link.partial && link.start_gap_m<=.5 && link.end_gap_m<=.5 &&
           link.length_m<=c.offset+.75;
-      },tourNavSteps.length?tourNavSteps:(route.instructions || route.steps || []),stepFree,
+      },instructions,stepFree,
         stepFree?(window.WFNavmeshRoute?.getElevatorLinks?.()||[]):[]);
       nodes=plan.nodes; tourGroundPath=plan.ground;
     } else {
@@ -2042,20 +2115,31 @@ function wfDbg(level, source, message, meta) {
     if (!nodes.length) return;
     // Use the authored viewing scan, including its stand-back position, at both
     // ends. Native NavMe IDs may differ from saved Matterport sweep IDs.
-    for (const [poiId, index] of [[routeStartPoiId, 0], [routeDestinationPoiId, nodes.length-1]]) {
-      const view = savedPoiViews.get(String(poiId));
-      if (!view || view.modelId !== modelId) continue;
-      const sw = rtSweeps.find(s => String(s.sid) === view.sweepId ||
-        String(s.matterport_id) === view.sweepId || (s.aliases || []).some(a => String(a) === view.sweepId))
-        || (view.position && rtNearestSweep(rtSweeps, view.position));
-      if (!sw) continue;
-      view.sweepId = String(sw.sid);
+    function applyEndpointViews(){
+    for (const [poiId,index] of [[startId,0],[endId,nodes.length-1]]) {
+      const sw=endpointScan(poiId);
+      if(!sw)continue;
+      const view=savedPoiViews.get(String(poiId));
+      if(view?.modelId===modelId)view.sweepId=String(sw.sid);
       const old = nodes[index];
       nodes[index] = {...old,id:sw.sid,x:sw.position.x,y:-sw.position.z,z:sw.position.y};
       const ground = tourGroundPath[old.routeIndex];
-      if (ground) ground.scanId = sw.sid;
+      if (ground) {
+        ground.scanId=sw.sid;
+        ground.photoId=sw.sid;
+        ground.x=sw.position.x;
+        ground.y=-sw.position.z;
+        ground.z=sw.position.y;
+      }
     }
+    }
+    applyEndpointViews();
     await editPreviewScans(nodes,rtSweeps,route,sdk);
+    // Saved route edits must not replace the POI's selected starting view.
+    applyEndpointViews();
+    if(navmeTourUrl && endpointScan(startId)){
+      removeOpeningBacktrack(nodes,tourGroundPath,window.WFNavmeshRoute);
+    }
     const ids = nodes.map(n => n.id);
     sweepIds = ids;
     sweepNodes = nodes;
@@ -3336,10 +3420,9 @@ function wfDbg(level, source, message, meta) {
     }
     const pose = await sdk.Camera.getPose().catch(() => null);
     if (run != null && !playbackCurrent(run)) return false;
-    const from = pose?.position;
-    const yaw = yawSdk(from, to);
-    if (yaw == null) return true;
-    try { await sdk.Camera.setRotation({y:yaw},{speed:turnMs}); }
+    const rotation = pose?.position && to && facingRotationNavme(pose.position,to);
+    if (!rotation || sdk!==mpSdk) return true;
+    try { await sdk.Camera.setRotation(rotation,{speed:turnMs}); }
     catch (e) { console.warn("NavMe camera turn failed", e); }
     return run == null || playbackCurrent(run);
   }
@@ -3524,7 +3607,7 @@ function wfDbg(level, source, message, meta) {
   }
 
   async function finishArrivalFacing(i,elevator,run){
-    if(elevator.elevatorRide && i<sweepIds.length-1){
+    if(navmeTourUrl && i<sweepIds.length-1){
       if(run!=null){const turnMs=previewBudget?.legs[i]?.turnMs??650;if(!(await playbackPhase(turnMs,()=>faceNavmeNextStop(i+1,run,turnMs),run)))return false;}
       else await faceNavmeNextStop(i+1);
     }
@@ -3620,7 +3703,7 @@ function wfDbg(level, source, message, meta) {
     const planningGeneration=openGen,planningSdk=mpSdk;
     previewBudget=null;previewPreparing=true;
     setStatus('Preparing preview…');
-    if(navmeTourUrl)entryMs=1200;
+    if(navmeTourUrl)entryMs=0;
     if(sweepNodes[0]?.instruction)tailMs=Math.max(tailMs,scheduledDwellMs(0));
     if(navmeTourUrl){
       const legs={};
@@ -3658,7 +3741,14 @@ function wfDbg(level, source, message, meta) {
       if (leadMs && !(await playbackPhase(leadMs, () => playbackDelay(leadMs, run), run))) return;
       const tr = mpSdk.Sweep && mpSdk.Sweep.Transition;
       const options = {transition:(tr && tr.FLY) || "transition.fly", transitionTime:entryMs};
-      if(navmeTourUrl){options.previewFlightMs=entryMs;options.previewTurnMs=entryTurnMs;}
+      if(navmeTourUrl){
+        // Position at the selected origin before starting the journey.
+        // Flying here from the previous destination bypassed all route stops.
+        options.transition="instant";
+        options.transitionTime=0;
+        options.previewFlightMs=0;
+        options.previewTurnMs=entryTurnMs;
+      }
       const heading = headingToward(0);
       if (heading != null && Number.isFinite(heading)) options.rotation = {x:0,y:heading};
       if (navmeTourUrl) renderRouteGuidance(0,false);
@@ -5428,7 +5518,7 @@ function wfDbg(level, source, message, meta) {
     if (gen !== walkGen) return false;
     if (!navmeTourUrl) try { await faceAlongRoute(targetIdx); } catch (_) { /* ignore */ }
     if (gen !== walkGen) return false;
-    if(legOptions.elevatorRide && targetIdx<sweepIds.length-1){
+    if(navmeTourUrl && targetIdx<sweepIds.length-1){
       await faceNavmeNextStop(targetIdx+1);
       if(gen!==walkGen)return false;
     }
