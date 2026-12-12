@@ -344,8 +344,73 @@ function wfDbg(level, source, message, meta) {
       then:arrived?null:next?.step};
   }
 
-  function renderRouteGuidance(index,isLast=false,progress=null) {
-    const info=routeGuidanceAt(index,isLast,progress);
+  let cameraGuideCache;
+  function cameraGuidePath(){
+    if(cameraGuideCache?.nodes===sweepNodes && cameraGuideCache.ground===tourGroundPath)return cameraGuideCache;
+    const points=[],stops=[],distances=[],scans=new Map((_sweepCache||[]).map(s=>[String(s.sid),s]));
+    function append(p){
+      const prev=points.at(-1),d=prev?Math.hypot(p.x-prev.x,p.y-prev.y,(p.z||0)-(prev.z||0)):0;
+      if(prev && d<.001)return;
+      points.push(p);distances.push((distances.at(-1)||0)+d);
+    }
+    for(let i=0;i<sweepNodes.length;i++){
+      const n=sweepNodes[i],prev=sweepNodes[i-1];
+      for(let j=(prev?.routeIndex??n.routeIndex)+1;j<n.routeIndex;j++){
+        const p=scans.get(String(tourGroundPath[j]?.scanId))?.position;
+        if(p)append({x:p.x,y:-p.z,z:p.y});
+      }
+      append(n);stops.push(points.length-1);
+    }
+    return cameraGuideCache={nodes:sweepNodes,ground:tourGroundPath,points,stops,distances};
+  }
+
+  function cameraGuidanceAt(index,isLast,pose,targetIndex){
+    const {points,stops,distances}=cameraGuidePath(),last=points.length-1;
+    if(last<0)return null;
+    const reverse=targetIndex!=null && targetIndex<index,dir=reverse?-1:1;
+    let k=stops[index]??0,at=distances[k];
+    if(pose && targetIndex!=null){
+      const end=stops[targetIndex];
+      let best=Infinity;
+      for(let i=k;i!==end && Number.isInteger(end);i+=dir){
+        const a=points[i],b=points[i+dir],dx=b.x-a.x,dy=b.y-a.y,dz=(b.z||0)-(a.z||0);
+        const x=pose.x-a.x,y=-pose.z-a.y,z=pose.y-(a.z||0),len=Math.hypot(dx,dy,dz);
+        const t=Math.max(0,Math.min(1,(x*dx+y*dy+z*dz)/(len*len)));
+        const error=Math.hypot(x-t*dx,y-t*dy,z-t*dz);
+        if(error<best){best=error;k=i;at=distances[i]+dir*t*len;}
+      }
+    }
+    const remaining=Math.max(0,distances[last]-at);
+    const seconds=distances[last] && routeWalkingSeconds!=null?remaining/distances[last]*routeWalkingSeconds:remaining/1.35;
+    const arrived=isLast || (!reverse && k===last);
+    if(arrived)return {arrived:true,text:'You have arrived',icon:'location_on',distance:0,remaining:0,seconds:0};
+    if(reverse && k===0)return {text:'At starting point',icon:'location_on',distance:0,arrived:false,remaining,seconds,then:null};
+    function movement(i){
+      const a=points[i],b=points[i+dir],x=b.x-a.x,y=b.y-a.y,z=(b.z||0)-(a.z||0);
+      return {x,y,vertical:Math.abs(z)>1 && Math.hypot(x,y)<Math.abs(z)*.5?Math.sign(z):0};
+    }
+    const vertical=v=>({text:v>0?'Move up':'Move down',icon:v>0?'arrow_upward':'arrow_downward'});
+    let prev=movement(k),initial=prev,finish=reverse?0:last,then=reverse?null:{text:'Arrive at destination',icon:'location_on'};
+    for(let i=k+dir;i!==finish;i+=dir){
+      const next=movement(i);
+      if(prev.vertical!==next.vertical){
+        finish=i;then=next.vertical?vertical(next.vertical):{text:'Go straight',icon:'straight'};break;
+      }
+      const bend=Math.atan2(prev.x*next.y-prev.y*next.x,prev.x*next.x+prev.y*next.y)*180/Math.PI;
+      if(!prev.vertical && Math.abs(bend)>=20){
+        finish=i;
+        then=Math.abs(bend)>=160?{text:'Turn around',icon:'u_turn_left'}:
+          bend>0?{text:'Turn left',icon:'turn_left'}:{text:'Turn right',icon:'turn_right'};
+        break;
+      }
+      prev=next;
+    }
+    return {...(initial.vertical?vertical(initial.vertical):{text:'Go straight',icon:'straight'}),
+      arrived:false,distance:Math.abs(distances[finish]-at),remaining,seconds,then};
+  }
+
+  function renderRouteGuidance(index,isLast=false,progress=null,pose=null,targetIndex=null) {
+    const info=navmeTourUrl?cameraGuidanceAt(index,isLast,pose,targetIndex):routeGuidanceAt(index,isLast,progress);
     if(!info)return;
     let banner=$('mpRouteGuidance');
     if(!banner){
@@ -356,9 +421,9 @@ function wfDbg(level, source, message, meta) {
     }
     banner.hidden=false;document.body.classList.add('route-guidance-active');
     banner.querySelector('.guidance-icon').textContent=info.icon;
-    banner.querySelector('.guidance-distance').textContent=info.arrived?'Destination':info.distance<.5?'Now':fmtMeters(info.distance);
-    banner.querySelector('.guidance-action').textContent=info.text;
-    banner.querySelector('.guidance-destination').textContent=destName?'To '+destName:'';
+    banner.querySelector('.guidance-distance').textContent=navmeTourUrl && !info.arrived?'':info.arrived?'Destination':info.distance<.5?'Now':fmtMeters(info.distance);
+    banner.querySelector('.guidance-action').textContent=navmeTourUrl && !info.arrived?info.text+' for '+fmtMeters(info.distance):info.text;
+    banner.querySelector('.guidance-destination').textContent=!navmeTourUrl && destName?'To '+destName:'';
     const then=banner.querySelector('.guidance-then');then.hidden=!info.then;
     if(info.then){then.querySelector('.ms').textContent=info.then.icon||'straight';then.querySelector('.guidance-next').textContent=info.then.text;}
     const arrival=new Date(Date.now()+info.seconds*1000).toLocaleTimeString([], {hour:'numeric',minute:'2-digit'});
@@ -2342,7 +2407,10 @@ function wfDbg(level, source, message, meta) {
       performance.now()-(active.guidancePaint||0)>250){
       const target=active.guidanceIndex,from=Math.max(0,target-1);
       const lo=sweepNodes[from]?.routeIndex,hi=sweepNodes[target]?.routeIndex;
-      if(Number.isInteger(lo) && Number.isInteger(hi) && hi>lo){
+      if(navmeTourUrl){
+        renderRouteGuidance(from,false,null,pose.position,target);
+        active.guidancePaint=performance.now();
+      }else if(Number.isInteger(lo) && Number.isInteger(hi) && hi>lo){
         const p={x:pose.position.x,y:-pose.position.z,z:pose.position.y};
         let distance=0,best=Infinity,progress=0;
         for(let j=1;j<tourGroundPath.length && j<=hi;j++){
@@ -5250,6 +5318,7 @@ function wfDbg(level, source, message, meta) {
     stepI = 0;
     lastConfirmedSweep = null;
     updateStep();
+    if(navmeTourUrl && sweepIds.length)renderRouteGuidance(0);
     return sweepIds.length;
   }
 
@@ -5313,6 +5382,16 @@ function wfDbg(level, source, message, meta) {
         try { onStep({ index: targetIdx, remainingM: interp, nextLegM: nextLegDistM(targetIdx), landed: false }); } catch (_) { /* ignore */ }
       }, 120);
     }
+    let guidanceSub;
+    if(navmeTourUrl){
+      renderRouteGuidance(fromIdx,false,null,null,targetIdx);
+      let lastPaint=-Infinity;
+      guidanceSub=mpSdk.Camera?.pose?.subscribe(pose=>{
+        if(gen!==walkGen || !pose?.position || performance.now()-lastPaint<250)return;
+        lastPaint=performance.now();
+        renderRouteGuidance(fromIdx,false,null,pose.position,targetIdx);
+      });
+    }
     try {
       try {
         await mpSdk.Sweep.moveTo(id, legOptions);
@@ -5323,7 +5402,7 @@ function wfDbg(level, source, message, meta) {
       if (tickTimer) clearInterval(tickTimer);
       console.warn("Sweep.moveTo failed", id, e2);
       return false;
-    }
+    }finally{guidanceSub?.cancel?.();}
     if (tickTimer) clearInterval(tickTimer);
     if (gen !== walkGen) return false;
     if (!navmeTourUrl) try { await faceAlongRoute(targetIdx); } catch (_) { /* ignore */ }
