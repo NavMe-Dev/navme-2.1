@@ -25,6 +25,20 @@
 window.WF_ROUTE_ALIASES={"/gcu-omr":{b:"gcu",mp:"1"},"/unc-charlotte":{b:"uncc-main-campus",mp:"1"}};
 window.WFQuery=function(){var q=new URLSearchParams(location.search),p=location.pathname.replace(/\/$/,"")||"/",a=window.WF_ROUTE_ALIASES[p];if(a)Object.keys(a).forEach(function(k){if(!q.has(k))q.set(k,a[k]);});return q;};
 </script>
+<style>
+html.navme-starting::before{content:"";position:fixed;inset:0;z-index:2147483645;background:#f4f8fc}
+html.navme-starting::after{content:"";position:fixed;left:50%;top:50%;margin:-33px 0 0 -18px;width:30px;height:30px;border:3px solid #c6d8ed;border-top-color:#1769cd;border-radius:50%;z-index:2147483646;animation:navme-start-spin .9s linear infinite}
+#campusLoadingLabel{display:none}
+html.navme-starting #campusLoadingLabel{display:block;position:fixed;top:calc(50% + 16px);left:0;right:0;z-index:2147483647;text-align:center;color:#233954;font:600 15px/1.4 system-ui,sans-serif}
+@keyframes navme-start-spin{to{transform:rotate(1turn)}}
+@media(prefers-reduced-motion:reduce){html.navme-starting::after{animation:none}}
+</style>
+<script>
+if(WFQuery().get("mp")==="1"){
+  document.documentElement.classList.add("navme-starting");
+  window.NavmeExperienceBoot={finish(){document.documentElement.classList.remove("navme-starting");}};
+}
+</script>
 <script src="viewer_lifecycle.js?v=20261116lifecycle1"></script>
 <script src="wf-config.js"></script>
 <script src="photo-locator-config.js"></script>
@@ -49,6 +63,7 @@ window.WFQuery=function(){var q=new URLSearchParams(location.search),p=location.
 <script>if(WFQuery().get("mp")!=="1")document.write('<script src="https://js.arcgis.com/4.34/"><\/script>');</script>
 </head>
 <body class="booting">
+<div id="campusLoadingLabel" role="status">Loading campus map…</div>
 <script src="poi-description-drafts.js?v=20261208"></script>
 <script src="department-categories.js?v=20261208"></script>
 <div id="viewDiv" role="application" aria-label="Map" data-i18n-aria-label="viewer.map"></div>

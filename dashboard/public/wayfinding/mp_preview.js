@@ -4458,6 +4458,17 @@ function wfDbg(level, source, message, meta) {
       setStatus("Connecting to NavMe map…");
       const sdk = await connectSdk(iframe, session.epoch, current);
       if (!current() || !sdk) { setStatus(connectError || "NavMe map could not load", true); return fail(); }
+      if(new URL(iframe.src).origin===location.origin){
+        const frame=iframe.contentWindow?.navmeOverviewFirstFrame;
+        if(frame){
+          let timeout;
+          const drawn=await Promise.race([frame,new Promise(resolve=>{
+            timeout=setTimeout(()=>resolve(false),90000);
+          })]).finally(()=>clearTimeout(timeout));
+          if(!current())return false;
+          if(!drawn)return fail();
+        }
+      }
       if (startup) { startup.modelVisible(gen); startup.modelReady(gen); if (session.chromeReady) startup.uiReady(gen); }
       else document.body.classList.add("mp-frame-loaded");
       session.ready = true;

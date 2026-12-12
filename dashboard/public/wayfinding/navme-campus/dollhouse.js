@@ -82,7 +82,8 @@ export async function createDollhouse(host,{assetUrl,M,S,ROOMS,PLAN,onSweep,onTa
   // dh5 spans the whole campus and distributes each progressive chunk across it.
   const satellite=new URLSearchParams(location.search).get('basemap')==='esri' &&
     window.parent.WF?.building?.slug==='uncc-main-campus';
-  let overview,updateSatellite;
+  let overview,updateSatellite,finishFirstFrame;
+  window.navmeOverviewFirstFrame=new Promise(resolve=>{finishFirstFrame=resolve;});
   if(satellite){
     // The public scan catalog already contains the extent needed for framing.
     const bounds=new THREE.Box3();
@@ -332,6 +333,9 @@ export async function createDollhouse(host,{assetUrl,M,S,ROOMS,PLAN,onSweep,onTa
     const now=performance.now();
     if(!satellite || changed || tilesChanged || flying || now-lastSatellitePaint>=1000){
       renderer.render(scene,cam);lastSatellitePaint=now;
+      if(finishFirstFrame && (!satellite || tilesChanged)){
+        finishFirstFrame(true);finishFirstFrame=null;
+      }
     }
     if(changed){lastKey=key;layoutLabels();}}
   function easeInOut(t){return t<0.5?2*t*t:1-Math.pow(-2*t+2,2)/2;}
