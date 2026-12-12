@@ -1154,7 +1154,16 @@ Promise.all(['meta.json','rooms.json','plan.json','tour.json'].map(f=>fetch(A(f)
   const startMode=Q.get('mode');
   let booting=false;
   const boot=async()=>{if(ready||booting)return;booting=true;
-    if(startMode&&MODES[startMode.toUpperCase()])await setMode(MODES[startMode.toUpperCase()],{transition:'instant'});
+    if(startMode&&MODES[startMode.toUpperCase()]){
+      try{await setMode(MODES[startMode.toUpperCase()],{transition:'instant'});}
+      catch(error){
+        if(MODES[startMode.toUpperCase()]!==MODES.DOLLHOUSE || !viewer.isLoaded())throw error;
+        console.warn('Campus overview unavailable; opening the loaded panorama.',error);
+        window.navmeOverviewFirstFrame=undefined;
+        dhLoading=null;
+        await setMode(MODES.INSIDE,{transition:'instant'});
+      }
+    }
     ready=true;readyQ.splice(0).forEach(f=>f());window.navmeReady=true;};
   // multires scenes can finish loading synchronously inside pannellum.viewer(), before listeners attach
   if(viewer.isLoaded()&&cur<0){onSceneLoaded();boot();}
