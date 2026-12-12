@@ -375,8 +375,8 @@
     }
     function turnWordFor(d) {
       var m = instructionAngle(d);
-      // Gentle bends stay in the path but do not create spoken/listed steps.
-      if (m < Math.max(MIN_TURN_DEG,50)) return null;
+      if (Math.abs(d) < MIN_TURN_DEG) return null;
+      if (m < 50) return d > 0 ? t("viewer.dirBearRight") : t("viewer.dirBearLeft");
       if (m < 110) return d > 0 ? t("viewer.dirTurnRight") : t("viewer.dirTurnLeft");
       return d > 0 ? t("viewer.dirSharpRight") : t("viewer.dirSharpLeft");
     }

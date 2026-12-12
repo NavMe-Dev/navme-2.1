@@ -2221,6 +2221,7 @@ function wfDbg(level, source, message, meta) {
   }
 
   function renderDirections(r) {
+    const showTravel=isMpMode() && r.source==='navmesh';
     const steps = S.navSteps.map((s, i) => {
       let extra = "";
       if (s.type === "stairs" || s.type === "level" || s.type === "elevator") {
@@ -2241,8 +2242,10 @@ function wfDbg(level, source, message, meta) {
           extra = `<div class="fcard plain"><img src="${th}" alt="${esc(t("viewer.viewAtTurn") || "View at this turn")}" loading="lazy" decoding="async"></div>`;
         }
       }
-      return `<li class="${s.type}" data-i="${i}" tabindex="0" role="button" aria-label="${esc(t("viewer.stepN", { n: i + 1, text: s.text }))}${s.dist > 0.5 ? esc(t(usesFeet() ? "viewer.afterFeet" : "viewer.afterMetres", { m: Math.round(usesFeet() ? s.dist / 0.3048 : s.dist) })) : ""}"><span class="si"><span class="ms ${s.type === "arrive" ? "fill" : ""}">${s.icon}</span></span>
-        <div class="step-body"><div class="step-copy"><div class="st1">${esc(s.text)}</div>${s.dist > 0.5 ? `<div class="st2">${fmtDist(s.dist)}</div>` : ""}</div>${extra}</div></li>`;
+      const travel=showTravel && s.dist>=1
+        ? `<li class="walk"><span class="si"><span class="ms">straight</span></span><div class="step-body"><div class="st1">Go straight for ${fmtDist(s.dist)}</div></div></li>` : '';
+      return travel+`<li class="${s.type}" data-i="${i}" tabindex="0" role="button" aria-label="${esc(t("viewer.stepN", { n: i + 1, text: s.text }))}${s.dist > 0.5 ? esc(t(usesFeet() ? "viewer.afterFeet" : "viewer.afterMetres", { m: Math.round(usesFeet() ? s.dist / 0.3048 : s.dist) })) : ""}"><span class="si"><span class="ms ${s.type === "arrive" ? "fill" : ""}">${s.icon}</span></span>
+        <div class="step-body"><div class="step-copy"><div class="st1">${esc(s.text)}</div>${!showTravel && s.dist > 0.5 ? `<div class="st2">${fmtDist(s.dist)}</div>` : ""}</div>${extra}</div></li>`;
     }).join("");
     const tm = tourModeFlags();
     const bundleBtn = tm.bundle_scene
@@ -2335,7 +2338,7 @@ function wfDbg(level, source, message, meta) {
     wireStartArButton($("dStartAr"));
     $("dShare").onclick = share;
     if ($("dJson")) $("dJson").onclick = () => $("btnExport").click();
-    $("sheetBody").querySelectorAll(".steps li").forEach(li => { const go = () => focusStep(+li.dataset.i); li.onclick = go; li.onkeydown = (e) => { if (e.key === "Enter") go(); }; });
+    $("sheetBody").querySelectorAll(".steps li[data-i]").forEach(li => { const go = () => focusStep(+li.dataset.i); li.onclick = go; li.onkeydown = (e) => { if (e.key === "Enter") go(); }; });
   }
   function focusStep(i) {
     const s = S.navSteps[i]; if (!s || !s.pt) return;

@@ -390,19 +390,32 @@ function wfDbg(level, source, message, meta) {
       return {x,y,vertical:Math.abs(z)>1 && Math.hypot(x,y)<Math.abs(z)*.5?Math.sign(z):0};
     }
     const vertical=v=>({text:v>0?'Move up':'Move down',icon:v>0?'arrow_upward':'arrow_downward'});
+    const straight={text:'Go straight',icon:'straight'};
+    function turn(incoming,outgoing){
+      if(incoming.vertical || outgoing.vertical)return null;
+      const angle=Math.atan2(incoming.x*outgoing.y-incoming.y*outgoing.x,
+        incoming.x*outgoing.x+incoming.y*outgoing.y)*180/Math.PI;
+      if(Math.abs(angle)<20)return null;
+      if(Math.abs(angle)>=160)return {text:'Turn around',icon:'u_turn_left'};
+      return angle>0?{text:'Turn left',icon:'turn_left'}:{text:'Turn right',icon:'turn_right'};
+    }
+    // The incoming and outgoing legs share the same vertex. Keep its cue
+    // through the stationary rotation, then clear it when translation resumes.
+    for(const vertex of [k,k+dir]){
+      if(vertex<=0 || vertex>=last)continue;
+      const offset=(at-distances[vertex])*dir;
+      if(offset<-.35 || offset>.75)continue;
+      const action=turn(movement(vertex-dir),movement(vertex));
+      if(action)return {...action,now:true,arrived:false,distance:0,remaining,seconds,then:straight};
+    }
     let prev=movement(k),initial=prev,finish=reverse?0:last,then=reverse?null:{text:'Arrive at destination',icon:'location_on'};
     for(let i=k+dir;i!==finish;i+=dir){
       const next=movement(i);
       if(prev.vertical!==next.vertical){
-        finish=i;then=next.vertical?vertical(next.vertical):{text:'Go straight',icon:'straight'};break;
+        finish=i;then=next.vertical?vertical(next.vertical):straight;break;
       }
-      const bend=Math.atan2(prev.x*next.y-prev.y*next.x,prev.x*next.x+prev.y*next.y)*180/Math.PI;
-      if(!prev.vertical && Math.abs(bend)>=20){
-        finish=i;
-        then=Math.abs(bend)>=160?{text:'Turn around',icon:'u_turn_left'}:
-          bend>0?{text:'Turn left',icon:'turn_left'}:{text:'Turn right',icon:'turn_right'};
-        break;
-      }
+      const action=turn(prev,next);
+      if(action){finish=i;then=action;break;}
       prev=next;
     }
     return {...(initial.vertical?vertical(initial.vertical):{text:'Go straight',icon:'straight'}),
@@ -422,7 +435,7 @@ function wfDbg(level, source, message, meta) {
     banner.hidden=false;document.body.classList.add('route-guidance-active');
     banner.querySelector('.guidance-icon').textContent=info.icon;
     banner.querySelector('.guidance-distance').textContent=navmeTourUrl && !info.arrived?'':info.arrived?'Destination':info.distance<.5?'Now':fmtMeters(info.distance);
-    banner.querySelector('.guidance-action').textContent=navmeTourUrl && !info.arrived?info.text+' for '+fmtMeters(info.distance):info.text;
+    banner.querySelector('.guidance-action').textContent=info.now?'Now '+info.text.toLowerCase():navmeTourUrl && !info.arrived?info.text+' for '+fmtMeters(info.distance):info.text;
     banner.querySelector('.guidance-destination').textContent=!navmeTourUrl && destName?'To '+destName:'';
     const then=banner.querySelector('.guidance-then');then.hidden=!info.then;
     if(info.then){then.querySelector('.ms').textContent=info.then.icon||'straight';then.querySelector('.guidance-next').textContent=info.then.text;}
