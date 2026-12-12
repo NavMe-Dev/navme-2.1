@@ -42,6 +42,13 @@ export async function addEsriOverview(scene,overview,host,cam){
       extent.expandByPoint(new THREE.Vector2(a*hit.x+b*hit.y+tx,c*hit.x+d*hit.y+ty));
     }
     const span=Math.max(extent.max.x-extent.min.x,extent.max.y-extent.min.y,1);
+    const boot=window.parent.NavmeExperienceBoot;
+    if(boot){
+      const center=extent.getCenter(new THREE.Vector2());
+      const latitude=(2*Math.atan(Math.exp(center.y/6378137))-Math.PI/2)*180/Math.PI;
+      boot.mapTarget={longitude:center.x/6378137*180/Math.PI,latitude,
+        z:span*Math.cos(latitude*Math.PI/180)/(2*Math.tan(55*Math.PI/360))};
+    }
     const pixels=Math.min(1600,Math.max(host.clientWidth,host.clientHeight));
     const zoom=Math.max(0,Math.min(19,Math.round(Math.log2(2*halfWorld*pixels/(256*span)))));
     const count=2**zoom,size=2*halfWorld/count;
@@ -49,11 +56,13 @@ export async function addEsriOverview(scene,overview,host,cam){
     const left=index(extent.min.x+halfWorld),right=index(extent.max.x+halfWorld);
     const top=index(halfWorld-extent.max.y),bottom=index(halfWorld-extent.min.y);
     const now=performance.now();
+    let complete=true;
     for(let col=left;col<=right;col++)for(let row=top;row<=bottom;row++){
       const key=[zoom,row,col].join('/');
       let tile=tiles.get(key);
       if(!tile){tile={};tiles.set(key,tile);}
       tile.seen=now;
+      if(!tile.mesh)complete=false;
       if(tile.mesh||tile.loading||tile.retry>now||active>=6)continue;
       tile.loading=true;active++;
       loader.load('https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/'+key,texture=>{
@@ -71,6 +80,7 @@ export async function addEsriOverview(scene,overview,host,cam){
         tile.mesh.renderOrder=-100+zoom;group.add(tile.mesh);tilesChanged=true;tile.loading=false;active--;
       },undefined,()=>{tile.loading=false;tile.retry=performance.now()+5000;active--;});
     }
+    tick.ready=complete;
     if(tiles.size>96){
       for(const [key,tile] of [...tiles].sort((a,b)=>a[1].seen-b[1].seen)){
         if(tiles.size<=80||tile.seen===now)break;
@@ -81,9 +91,11 @@ export async function addEsriOverview(scene,overview,host,cam){
     }
   };
   let lastUpdate=-Infinity;
-  return ()=>{
+  const tick=()=>{
     const now=performance.now();
     if(now-lastUpdate>=100){lastUpdate=now;update();}
     const changed=tilesChanged;tilesChanged=false;return changed;
   };
+  tick.ready=false;
+  return tick;
 }

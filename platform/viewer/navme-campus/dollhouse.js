@@ -3,7 +3,7 @@
 // decluttered room labels, clickable sweep markers and tags. Falls back to legacy dollhouse.bin if dh2.json is missing.
 import * as THREE from './vendor/three.module.min.js';
 import {createOverheadRoute} from './overhead-route.js';
-import {addEsriOverview} from './esri-overview.js';
+import {addEsriOverview} from './esri-overview.js?v=matched-frame2';
 import {frameCampusOverview,frameMarkersInViewport} from './campus-geometry.js';
 import {loadCampusOverview} from './campus-overview.js';
 import {OrbitControls} from './vendor/OrbitControls.js';
@@ -333,6 +333,15 @@ export async function createDollhouse(host,{assetUrl,M,S,ROOMS,PLAN,onSweep,onTa
     const now=performance.now();
     if(!satellite || changed || tilesChanged || flying || now-lastSatellitePaint>=1000){
       renderer.render(scene,cam);lastSatellitePaint=now;
+      const boot=window.parent.NavmeExperienceBoot;
+      if(boot?.wantsMapFrame && !homeMotion && !viewportMotion && (!satellite || updateSatellite?.ready)){
+        try{
+          const rect=renderer.domElement.getBoundingClientRect();
+          const parentRect=window.frameElement?.getBoundingClientRect()||{left:0,top:0};
+          boot.setMapFrame(renderer.domElement.toDataURL('image/png'),{
+            left:rect.left+parentRect.left,top:rect.top+parentRect.top,width:rect.width,height:rect.height});
+        }catch{}
+      }
       if(finishFirstFrame && (!satellite || tilesChanged)){
         finishFirstFrame(true);finishFirstFrame=null;
       }

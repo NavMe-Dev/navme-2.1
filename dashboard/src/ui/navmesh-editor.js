@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { vegetationColor } from './navmesh-obstacles.mjs';
 import { paintConnectedBrush } from './navmesh-brush.mjs';
 import { createSurfaceIndex } from './navmesh-surface-index.mjs';
 import { init, importNavMesh, getNavMeshPositionsAndIndices } from 'recast-navigation';
@@ -49,7 +50,7 @@ export function mountNavmeshEditor(mapReady = Promise.resolve()) {
   const panel=document.createElement('section');
   panel.id='navmesh-editor';
   panel.style.cssText='position:fixed;z-index:1001;right:12px;top:12px;background:white;color:#172033;padding:12px;border-radius:12px;width:min(320px,calc(100vw - 48px));max-height:calc(100dvh - 48px);overflow:auto;box-shadow:0 2px 14px #0003';
-  panel.innerHTML='<strong>Update navigation mesh</strong><p><label>Route mesh <select data-profile disabled><option value="default">Normal route (stairs allowed)</option><option value="step_free">No stairs (accessible route)</option></select></label></p><p><label><input type="checkbox" data-wireframe> Wireframe</label> <button data-generate type="button">Generate from building</button></p><p><button data-fit disabled>Fit mesh</button> <label><input data-xray type="checkbox" checked> Show through building</label></p><p><select aria-label="Action"><option>Orbit</option><option>Draw</option><option>Erase</option><option>Set start</option><option>Set end</option><option>Elevator stop</option><option>Pick drawing height</option></select> <select aria-label="Shape"><option>Pencil</option><option>Rectangle</option><option>Circle</option></select> <label>Radius (m) <input type="number" value="0.6" min=".1" max="10" step=".1" style="width:4em"></label></p><p><label>Draw on <select data-draw-mode><option value="surface">Building surface</option><option value="space">Space / bridge gap</option></select></label></p><p data-plane-settings hidden><label>Height Y (m) <input data-height type="number" value="0" step=".05" style="width:5em"></label> <button data-pick-height>Pick floor height</button><br><small>Pick a floor first, then draw across the gap at that height. Use Orbit to change the viewing angle.</small></p><p><label>Generation <select data-quality><option value="fast">Fast (15 cm grid)</option><option value="detail">Detailed (7.5 cm grid)</option></select></label></p><div style="border-top:1px solid #ddd;padding:8px 0"><strong>Test route</strong><p style="display:flex;gap:6px;margin:6px 0"><button data-start disabled>Set Start</button><button data-end disabled>Set End</button><button data-navigate disabled>Navigate</button></p><small data-endpoints>Choose Start and End on the mesh.</small><p data-route-status aria-live="polite" style="margin:6px 0"></p></div><details open><summary>Elevators</summary><small>Place stops on each floor landing. Orbit to change floors, then choose Elevator stop to continue.</small><p><button data-elevator>Add elevator</button> <button data-finish-elevator disabled>Finish stops</button> <button data-cancel-elevator disabled>Cancel</button></p><div data-stops></div><div data-elevators></div></details><button data-undo disabled>Undo</button> <button data-save disabled>Save mesh</button> <button data-close>Close</button><p role="status"></p>';
+  panel.innerHTML='<strong>Update navigation mesh</strong><p><label>Route mesh <select data-profile disabled><option value="default">Normal route (stairs allowed)</option><option value="step_free">No stairs (accessible route)</option></select></label></p><p><label><input type="checkbox" data-wireframe> Wireframe</label> <button data-generate type="button">Generate from building</button></p><p><button data-fit disabled>Fit mesh</button> <label><input data-xray type="checkbox" checked> Show through building</label></p><p><select aria-label="Action"><option>Orbit</option><option>Draw</option><option>Erase</option><option>Set start</option><option>Set end</option><option>Elevator stop</option><option>Pick drawing height</option></select> <select aria-label="Shape"><option>Pencil</option><option>Rectangle</option><option>Circle</option></select> <label>Radius (m) <input type="number" value="0.6" min=".1" max="10" step=".1" style="width:4em"></label></p><p><label>Draw on <select data-draw-mode><option value="surface">Building surface</option><option value="space">Space / bridge gap</option></select></label></p><p data-plane-settings hidden><label>Height Y (m) <input data-height type="number" value="0" step=".05" style="width:5em"></label> <button data-pick-height>Pick floor height</button><br><small>Pick a floor first, then draw across the gap at that height. Use Orbit to change the viewing angle.</small></p><p><label>Generation <select data-quality><option value="fast">Fast (15 cm grid)</option><option value="detail">Detailed (7.5 cm grid)</option></select></label></p><div style="border-top:1px solid #ddd;padding:8px 0"><strong>Test route</strong><p style="display:flex;gap:6px;margin:6px 0"><button data-start disabled>Set Start</button><button data-end disabled>Set End</button><button data-navigate disabled>Navigate</button></p><label><input type="checkbox" data-widths> Show curve measurements</label><br><small data-width-key hidden>Cyan: measured width · White cross: midpoint · Orange cross: incomplete sample</small><br><small data-endpoints>Choose Start and End on the mesh.</small><p data-route-status aria-live="polite" style="margin:6px 0"></p></div><details open><summary>Elevators</summary><small>Place stops on each floor landing. Orbit to change floors, then choose Elevator stop to continue.</small><p><button data-elevator>Add elevator</button> <button data-finish-elevator disabled>Finish stops</button> <button data-cancel-elevator disabled>Cancel</button></p><div data-stops></div><div data-elevators></div></details><button data-undo disabled>Undo</button> <button data-save disabled>Save mesh</button> <button data-close>Close</button><p role="status"></p>';
   document.body.append(panel);
   const [action,shape]=panel.querySelectorAll('select[aria-label]'), status=panel.querySelector('[role=status]');
   const undo=panel.querySelector('[data-undo]'),save=panel.querySelector('[data-save]'),generate=panel.querySelector('[data-generate]'),wireframe=panel.querySelector('[data-wireframe]');
@@ -62,9 +63,39 @@ export function mountNavmeshEditor(mapReady = Promise.resolve()) {
   const history=[], events=new AbortController();
   const navigate=panel.querySelector('[data-navigate]'),routeStatus=panel.querySelector('[data-route-status]');
   let routeStart=null,routeEnd=null,startMarker=null,endMarker=null,routeLine=null,revision=0;
+  let obstacleFaces;
   let worker=null,jobId=0,builtRevision=-1,generatedPreviewRevision=-1;
   const jobs=new Map();
+  const widths=panel.querySelector('[data-widths]');
+  let widthLines=null;
+  widths.onchange=()=>{
+    if(widthLines)widthLines.visible=widths.checked;
+    panel.querySelector('[data-width-key]').hidden=!widths.checked;
+  };
+  function drawWidths(samples){
+    const vertices=[],colors=[];
+    const line=(x,z,u,v,y,color)=>{
+      vertices.push(x,y,z,u,y,v);
+      colors.push(...color,...color);
+    };
+    for(const {p,nx,nz,left,right} of samples){
+      const full=left!=null && right!=null;
+      const offset=full?(left-right)/2:0;
+      const x=p.x+(nx||0)*offset,z=p.z+(nz||0)*offset,y=p.y+.11;
+      if(full)line(p.x+nx*left,p.z+nz*left,p.x-nx*right,p.z-nz*right,y,[0,1,1]);
+      const tint=full?[1,1,1]:[1,.35,0];
+      line(x-.18,z-.18,x+.18,z+.18,y,tint);
+      line(x-.18,z+.18,x+.18,z-.18,y,tint);
+    }
+    if(!vertices.length)return;
+    const geometry=new THREE.BufferGeometry();
+    geometry.setAttribute('position',new THREE.Float32BufferAttribute(vertices,3));
+    geometry.setAttribute('color',new THREE.Float32BufferAttribute(colors,3));
+    widthLines=new THREE.LineSegments(geometry,new THREE.LineBasicMaterial({vertexColors:true,transparent:true,depthTest:false,depthWrite:false,toneMapped:false}));
+    widthLines.renderOrder=106;widthLines.visible=widths.checked;getMultisetAnchor().add(widthLines);
+  }
   function clearRoute(){
+    if(widthLines){widthLines.removeFromParent();widthLines.geometry.dispose();widthLines.material.dispose();widthLines=null;}
     if(routeLine){routeLine.removeFromParent();routeLine.geometry.dispose();routeLine.material.dispose();routeLine=null;}
   }
   function invalidateRoute(){revision++;clearRoute();if(routeStart&&routeEnd)routeStatus.textContent='Mesh changed. Click Navigate to check the new route.';}
@@ -121,6 +152,7 @@ export function mountNavmeshEditor(mapReady = Promise.resolve()) {
       else{data.positions=new Float32Array(triangles.length*9);let at=0;
         for(const tri of triangles)for(const p of tri){data.positions[at++]=p.x;data.positions[at++]=p.y;data.positions[at++]=p.z;}
       }
+      if(data.positions && (triangles===generatedSurfaceTriangles || generatedPreviewRevision===revision))data.obstacleFaces=obstacleFaces;
       transfers.push(data.positions.buffer);
     }
     return new Promise((resolve,reject)=>{jobs.set(id,{resolve,reject,revision,buildKey});worker.postMessage(data,transfers);});
@@ -138,10 +170,11 @@ export function mountNavmeshEditor(mapReady = Promise.resolve()) {
     if(busy||!routeStart||!routeEnd)return;setBusy(true);clearRoute();routeStatus.textContent='Checking the edited mesh…';
     try{
       const result=await runMeshJob('route');if(events.signal.aborted)return;
+      drawWidths(result.measurements||[]);
       const points=result.path.map(p=>new THREE.Vector3(p.x,p.y+.08,p.z));
       // Tube width is visible on mobile, unlike platform-dependent line widths.
       if(points.length>1){const path=new THREE.CurvePath();for(let i=1;i<points.length;i++)path.add(new THREE.LineCurve3(points[i-1],points[i]));
-        routeLine=new THREE.Mesh(new THREE.TubeGeometry(path,Math.min(4096,Math.max(points.length*3,Math.ceil(result.metres*4))),.05,6,false),new THREE.MeshBasicMaterial({color:0x2563eb,depthTest:false}));
+        routeLine=new THREE.Mesh(new THREE.TubeGeometry(path,Math.min(4096,Math.max(points.length*3,Math.ceil(result.metres*4))),.08,8,false),new THREE.MeshBasicMaterial({color:0xfffa72,transparent:true,opacity:1,depthTest:false,depthWrite:false,toneMapped:false}));
         routeLine.renderOrder=105;getMultisetAnchor().add(routeLine);}
       startMarker=marker(new THREE.Vector3(result.start.x,result.start.y,result.start.z),'Start','#15803d',startMarker);
       endMarker=marker(new THREE.Vector3(result.end.x,result.end.y,result.end.z),'End','#dc2626',endMarker);
@@ -237,14 +270,28 @@ export function mountNavmeshEditor(mapReady = Promise.resolve()) {
     map.traverse(object=>{if(object.isMesh&&object.geometry?.attributes?.position)meshes.push(object);});
     const count=meshes.reduce((sum,object)=>sum+(object.geometry.index?.count||object.geometry.attributes.position.count),0);
     const result=new Float32Array(count*3),point=new THREE.Vector3();let at=0;
+    obstacleFaces=new Uint8Array(count/3);
     let budget=performance.now();
     for(const object of meshes){
       const position=object.geometry.attributes.position,index=object.geometry.index;
       // Keep the building transform, including the campus Z-up to Y-up rotation.
       const matrix=new THREE.Matrix4().multiplyMatrices(inverse,object.matrixWorld);
+      const colors=object.geometry.attributes.color;
+      const materials=Array.isArray(object.material)?object.material:[object.material];
+      const obstacleName=/\b(grass|lawn|turf|bush(?:es)?|shrub(?:s)?|hedge|table(?:top)?s?)\b/i;
+      const namedObstacle=name=>obstacleName.test(String(name||'').replace(/[_-]/g,' '));
+      const objectBlocked=namedObstacle(object.name);
+      const groups=object.geometry.groups;
+      let group=0;
       const count=index?index.count:position.count;
       for(let i=0;i+2<count;i+=3){
-        for(let k=0;k<3;k++){point.fromBufferAttribute(position,index?index.getX(i+k):i+k).applyMatrix4(matrix);result[at++]=point.x;result[at++]=point.y;result[at++]=point.z;}
+        while(group+1<groups.length && i>=groups[group].start+groups[group].count)group++;
+        const face=at/9;
+        let green=0;
+        for(let k=0;k<3;k++){const vertex=index?index.getX(i+k):i+k;
+          if(colors && vegetationColor(colors.getX(vertex),colors.getY(vertex),colors.getZ(vertex)))green++;
+          point.fromBufferAttribute(position,vertex).applyMatrix4(matrix);result[at++]=point.x;result[at++]=point.y;result[at++]=point.z;}
+        obstacleFaces[face]=objectBlocked || namedObstacle(materials[groups[group]?.materialIndex||0]?.name) || green>=2;
         if(i%768===0&&performance.now()-budget>8){
           await new Promise(resolve=>setTimeout(resolve,0));
           if(events.signal.aborted)throw Error('Editor closed');

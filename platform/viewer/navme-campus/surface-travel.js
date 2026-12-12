@@ -311,7 +311,7 @@ export async function createSurfaceTravel({host,assetUrl,S,mobile,onPose,preferP
     if(!legs.length)return ()=>{};
     // Never rescale individual legs: that changes acceleration from stop to stop.
     stats.onPathPauses=legs.length-1;
-    const y=pose.yaw*Math.PI/180,p=pose.pitch*Math.PI/180;
+    let y=pose.yaw*Math.PI/180,p=pose.pitch*Math.PI/180;
     const direction=new THREE.Vector3(Math.cos(y)*Math.cos(p),-Math.sin(y)*Math.cos(p),Math.sin(p)),target=new THREE.Vector3();
     let k=0; // Distance only advances within this flight.
     const at=d=>{while(k<points.length-2&&d>=lengths[k+1])k++;const u=Math.min(1,(d-lengths[k])/(lengths[k+1]-lengths[k]||1)),a=points[k],b=points[k+1];return{x:a.x+(b.x-a.x)*u,y:a.y+(b.y-a.y)*u,z:a.z+(b.z-a.z)*u,metres:d,progress:total>0?d/total:1,segmentProgress:u,nextIndex:k+1,segment:k};};
@@ -391,15 +391,23 @@ export async function createSurfaceTravel({host,assetUrl,S,mobile,onPose,preferP
     };
     // Compile and upload every route geometry while the stationary panorama still covers us.
     if(!compiled && renderer.compileAsync){await renderer.compileAsync(scene,camera);compiled=true;}
-    draw(at(0),false);
     stats.prepareMs=Math.round(performance.now()-begin);
     if(pose.turn)await pose.turn;
+    // Match the panorama's rendered pose after its stationary turn. Even a
+    // sub-degree difference looks like a kick when swapping full-screen views.
+    const shown=pose.departureView?.();
+    if(shown){
+      y=shown.yaw*Math.PI/180;p=shown.pitch*Math.PI/180;
+      pose.hfov=shown.hfov;flightPose.hfov=shown.hfov;
+    }
+    await new Promise(resolve=>requestAnimationFrame(resolve));
+    draw(at(0),false);
     el.style.display='block';
-    await new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)));
-    if(onStart)onStart();
-    try{await new Promise((resolve,reject)=>{const started=performance.now();let frames=0,elapsed=0,lastFrame=started,legIndex=0;
+    if(onStart)onStart(shown||pose);
+    try{await new Promise((resolve,reject)=>{const animationStart=performance.now();let frames=0,elapsed=0,lastFrame=null,legIndex=0;
       const tick=now=>{try{if(lost)throw new Error('Surface renderer context lost');// A decode or GPU stall must not consume unseen camera travel on mobile.
-        elapsed=mobile?elapsed+Math.min(50,Math.max(0,now-lastFrame)):now-started;
+        // Begin at rest even if loading the next panorama delayed the first frame.
+        if(lastFrame!==null)elapsed+=Math.min(50,Math.max(0,now-lastFrame));
         lastFrame=now;
         const t=Math.min(1,elapsed/duration);
         while(legIndex+1<legs.length && legs[legIndex+1].start<=elapsed)legIndex++;
@@ -407,6 +415,16 @@ export async function createSurfaceTravel({host,assetUrl,S,mobile,onPose,preferP
         const point=at(leg.from+distanceAt(leg.profile,elapsed-leg.start));
 
         const held=elapsed-leg.start-leg.moveMs;
+        if(leg.holdMs>0 && held>=0 && leg.photoId!=null && !panoramas.has(leg.photoId)){
+          // Stop the playback clock until this actual scan's photo is ready.
+          elapsed=leg.start+leg.moveMs;
+          wantedPhotos.add(leg.photoId);
+          requestPhoto(leg.photoId,stats).then(()=>{
+            lastFrame=null;
+            requestAnimationFrame(tick);
+          },reject);
+          return;
+        }
         holdView.visible=leg.holdMs>0 && held>=0 && leg.photoId!=null && panoramas.has(leg.photoId);
         if(holdView.visible){
           holdUniforms.uPhoto.value=panoramas.get(leg.photoId).atlas;
@@ -414,7 +432,7 @@ export async function createSurfaceTravel({host,assetUrl,S,mobile,onPose,preferP
           holdUniforms.uOpacity.value=Math.min(1,held/180,(leg.holdMs-held)/180);
           if(stats.instructionPhotos.at(-1)!==leg.photoId)stats.instructionPhotos.push(leg.photoId);
         }
-        draw(point);frames++;if(t<1)requestAnimationFrame(tick);else{stats.frames=frames;stats.flightMs=Math.round(now-started);resolve();}
+        draw(point);frames++;if(t<1)requestAnimationFrame(tick);else{stats.frames=frames;stats.flightMs=Math.round(now-animationStart);resolve();}
       }catch(error){reject(error);}};requestAnimationFrame(tick);});
       return ()=>{el.style.display='none';panoramaBlobs.clear();if(onPose)onPose(null);};
     }catch(error){el.style.display='none';if(onPose)onPose(null);throw error;}

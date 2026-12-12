@@ -1,3 +1,4 @@
+import '../../platform/viewer/wf_navmesh_route.js';
 /**
  * From → To routing over the project's Recast navmesh, using real NavMe POIs.
  *
@@ -133,7 +134,7 @@ export function computeRoute(from, to) {
   const raw = Array.isArray(res) ? res : res?.path;
   if (!raw?.length) return { ok: false, error: 'No path between those points' };
 
-  const path = raw.map((p) => new THREE.Vector3(p.x, p.y, p.z));
+  const path = globalThis.WFNavmeshRoute.centerPath(q, raw).map((p) => new THREE.Vector3(p.x, p.y, p.z));
   let lengthM = 0;
   for (let i = 1; i < path.length; i += 1) lengthM += path[i].distanceTo(path[i - 1]);
 

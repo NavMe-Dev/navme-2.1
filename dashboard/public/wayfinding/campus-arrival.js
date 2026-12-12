@@ -1,107 +1,99 @@
-/* Lightweight geographic arrival animation; no map SDK, textures or network. */
-(function () {
-  const root = document.getElementById("navmeExperienceBoot");
-  if (!root) return;
-  const canvas = document.createElement("canvas");
-  canvas.setAttribute("aria-hidden", "true");
-  root.prepend(canvas);
-  const style = document.createElement("style");
-  style.textContent = `
-    #navmeExperienceBoot canvas{position:absolute;inset:0;width:100%;height:100%;z-index:-1}
-    #navmeExperienceBoot:after{display:none}
-    #navmeExperienceBoot .navme-boot-card{position:absolute;bottom:max(6vh,24px);gap:10px}
-    #navmeExperienceBoot .navme-boot-orbit{display:none}
-    #navmeExperienceBoot .navme-boot-mark{width:44px;height:44px;animation:none}
-    #navmeExperienceBoot .navme-boot-sub{max-width:340px}
-  `;
-  document.head.append(style);
-  const ctx = canvas.getContext("2d"), title = root.querySelector(".navme-boot-title");
-  const sub = root.querySelector(".navme-boot-sub");
-  title.textContent = "Finding your campus";
-  sub.textContent = "Preparing your map";
-  const reduced = matchMedia("(prefers-reduced-motion: reduce)").matches;
-  // Coarse continent outlines are decorative; the campus pin uses its published coordinates.
-  const land = [
-    [[-168,65],[-140,70],[-125,58],[-110,72],[-75,78],[-53,50],[-66,44],[-80,25],[-90,20],[-98,16],[-118,32],[-130,50],[-168,65]],
-    [[-81,10],[-65,10],[-50,0],[-35,-8],[-45,-25],[-68,-55],[-76,-35],[-81,10]],
-    [[-17,36],[10,37],[34,31],[43,12],[51,10],[40,-15],[20,-35],[10,-5],[-15,10],[-17,36]],
-    [[-10,36],[-10,60],[20,71],[50,70],[95,78],[170,65],[180,50],[140,35],[120,20],[105,0],[80,8],[65,25],[43,12],[34,31],[-10,36]],
-    [[112,-12],[135,-10],[153,-25],[145,-39],[115,-35],[112,-12]],
-    [[-52,60],[-20,70],[-35,83],[-60,80],[-52,60]]
-  ];
-  let width, height, raf, finished = false, last = -Infinity;
-  const start = performance.now();
-  function resize() {
-    width = innerWidth; height = innerHeight;
-    const ratio = Math.min(devicePixelRatio || 1, 1.5);
-    canvas.width = width * ratio; canvas.height = height * ratio;
-    ctx.setTransform(ratio, 0, 0, ratio, 0, 0);
+(function(){
+  const root=document.getElementById('campusLoadingLabel');
+  if(!document.documentElement.classList.contains('navme-starting') || !root)return;
+  const atlas=root.querySelector('.arrival-map'),credit=root.querySelector('.arrival-credit');
+  root.querySelector('canvas')?.remove();
+  const container=document.createElement('div');
+  container.style.cssText='position:absolute;inset:0;pointer-events:none;opacity:0';
+  root.prepend(container);
+  const reduce=matchMedia('(prefers-reduced-motion:reduce)').matches;
+  const lat=Number(root.dataset.lat),lon=Number(root.dataset.lon);
+  let view=null,appReady=false,mapReady=false,closed=false,failed=false,frameReady=false,handoffStarted=false;
+  function finish(){
+    if(closed || !appReady || !mapReady)return;
+    if(!frameReady && !failed){
+      window.NavmeExperienceBoot.wantsMapFrame=true;
+      return;
+    }
+    closed=true;clearTimeout(timeout);
+    root.classList.add('leaving');
+    setTimeout(()=>{
+      view?.destroy();view=null;
+      document.documentElement.classList.remove('navme-starting');
+      root.remove();
+    },reduce?0:360);
   }
-  function paint(now) {
-    if (finished) return;
-    raf = requestAnimationFrame(paint);
-    if (now - last < 33 || document.hidden) return;
-    last = now;
-    const building = window.WF?.building || window.WF?.cfg || {};
-    const center = building.center || window.WF?.cfg?.center;
-    const located = center && Number.isFinite(center.lat) && Number.isFinite(center.lon);
-    const progress = reduced ? 1 : Math.min((now - start) / 5200, 1);
-    const ease = progress * progress * (3 - 2 * progress);
-    const lat = located ? center.lat : 15, lon = located ? center.lon : -30;
-    const bearing = (lon + (1 - ease) * 70) * Math.PI / 180;
-    const tilt = lat * ease * Math.PI / 180;
-    const radius = Math.min(width * .36, height * .26) * (1 + ease * .62);
-    const cx = width / 2, cy = height * .38;
-    const project = (lng, lt) => {
-      const a = lng * Math.PI / 180 - bearing, b = lt * Math.PI / 180;
-      const x = Math.cos(b) * Math.sin(a), y = Math.sin(b), z = Math.cos(b) * Math.cos(a);
-      return [cx + radius * x, cy - radius * (y * Math.cos(tilt) - z * Math.sin(tilt)), y * Math.sin(tilt) + z * Math.cos(tilt)];
+  window.NavmeExperienceBoot.finish=function(){appReady=true;finish();};
+  window.NavmeExperienceBoot.setMapFrame=function(url,rect){
+    if(closed || handoffStarted || !appReady || !mapReady)return;
+    handoffStarted=true;
+    window.NavmeExperienceBoot.wantsMapFrame=false;
+    const image=new Image();
+    image.style.cssText='position:absolute;object-fit:fill;opacity:0;transition:opacity .45s ease;left:'+rect.left+'px;top:'+rect.top+'px;width:'+rect.width+'px;height:'+rect.height+'px';
+    image.onload=()=>{
+      if(closed)return;
+      root.insertBefore(image,root.querySelector('.arrival-brand'));
+      requestAnimationFrame(()=>{image.style.opacity='1';});
+      setTimeout(()=>{frameReady=true;finish();},reduce?0:460);
     };
-    ctx.clearRect(0, 0, width, height);
-    const gradient = ctx.createRadialGradient(cx-radius*.3, cy-radius*.3, 0, cx, cy, radius);
-    gradient.addColorStop(0, "#23657a"); gradient.addColorStop(1, "#091e35");
-    ctx.beginPath(); ctx.arc(cx, cy, radius, 0, Math.PI*2);
-    ctx.fillStyle = gradient; ctx.fill(); ctx.strokeStyle = "#69c9df"; ctx.lineWidth = 1; ctx.stroke();
-    ctx.save(); ctx.clip();
-    function line(points, fill) {
-      ctx.beginPath(); let previous = false;
-      for (const [lng, lt] of points) {
-        const [x,y,z] = project(lng,lt);
-        if (z >= 0) { if (previous) ctx.lineTo(x,y); else ctx.moveTo(x,y); }
-        previous = z >= 0;
-      }
-      if (fill && points.every(p => project(...p)[2] >= 0)) { ctx.closePath(); ctx.fillStyle = "#3b8f89"; ctx.fill(); }
-      ctx.stroke();
-    }
-    ctx.strokeStyle = "#6fa8a94d";
-    for (let lt=-60;lt<=60;lt+=30) line(Array.from({length:181},(_,i)=>[-180+i*2,lt]));
-    for (let lng=-180;lng<180;lng+=30) line(Array.from({length:91},(_,i)=>[lng,-90+i*2]));
-    ctx.strokeStyle = "#83c4ae"; ctx.lineWidth=1.4;
-    land.forEach(points=>line(points,true));
-    ctx.restore();
-    if (located) {
-      const [x,y,z] = project(lon,lat);
-      if (z>0) {
-        ctx.beginPath(); ctx.arc(x,y,12+(reduced?0:4*Math.sin(now/500)),0,Math.PI*2);
-        ctx.strokeStyle="#9ce9da"; ctx.stroke();
-        ctx.beginPath(); ctx.arc(x,y,5,0,Math.PI*2); ctx.fillStyle="#c6fff1"; ctx.fill();
-      }
-      title.textContent = building.name || "Your campus";
-      sub.textContent = "Preparing your campus map";
-    }
+    image.onerror=()=>{handoffStarted=false;};
+    image.src=url;
+  };
+  function fallback(){
+    if(closed || failed)return;
+    failed=true;
+    view?.destroy();view=null;container.remove();
+    const metres=6378137,x=metres*lon*Math.PI/180,y=metres*Math.log(Math.tan(Math.PI/4+lat*Math.PI/360));
+    const ratio=Math.max(.48,Math.min(2.2,innerWidth/innerHeight));
+    const params=new URLSearchParams({bbox:[x-900*ratio,y-900,x+900*ratio,y+900].join(','),bboxSR:'3857',imageSR:'3857',size:'720,720',format:'jpg',f:'image'});
+    atlas.onload=()=>{atlas.classList.add('ready');credit.hidden=false;mapReady=true;finish();};
+    atlas.onerror=()=>{mapReady=true;finish();};
+    atlas.src='https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/export?'+params;
+    // A network failure must not trap a ready application behind the overlay.
+    setTimeout(()=>{mapReady=true;finish();},5000);
   }
-  function cleanup() { cancelAnimationFrame(raf); removeEventListener("resize",resize); }
-  window.NavmeExperienceBoot = {finish() {
-    if (finished) return;
-    finished = true; cleanup(); clearTimeout(deadline);
-    root.classList.add("is-leaving");
-    setTimeout(()=>{root.hidden=true;}, reduced ? 0 : 650);
-  }};
-  // Hand off to the existing loader/error surface if startup takes unusually long.
-  // This does not declare the map ready or expose unfinished navigation controls.
-  const deadline = setTimeout(()=>window.NavmeExperienceBoot.finish(),30000);
-  addEventListener("resize",resize);
-  addEventListener("pagehide",cleanup,{once:true});
-  resize(); raf=requestAnimationFrame(paint);
+  const timeout=setTimeout(fallback,20000);
+  async function start(){
+    try{
+      const [Map,SceneView,reactiveUtils]=await new Promise((resolve,reject)=>{
+        window.require(['esri/Map','esri/views/SceneView','esri/core/reactiveUtils'],(...modules)=>resolve(modules),reject);
+      });
+      if(closed || failed)return;
+      view=new SceneView({
+        container,map:new Map({basemap:'satellite'}),viewingMode:'global',
+        camera:{position:{longitude:lon-35,latitude:lat*.6,z:22000000},tilt:0,heading:0},
+        qualityProfile:'low',ui:{components:['attribution']},
+        environment:{atmosphereEnabled:true,starsEnabled:false}
+      });
+      await view.when();
+      if(closed || failed)return;
+      await reactiveUtils.whenOnce(()=>!view.updating);
+      if(closed || failed)return;
+      await new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)));
+      container.style.opacity='1';
+      // Use the app's framed extent when available.
+      const waitUntil=performance.now()+5000;
+      while(!window.NavmeExperienceBoot.mapTarget && !appReady && performance.now()<waitUntil && !failed){
+        await new Promise(resolve=>setTimeout(resolve,100));
+      }
+      if(closed || failed)return;
+      const target=window.NavmeExperienceBoot.mapTarget||{longitude:lon,latitude:lat,z:1700};
+      await view.goTo({position:target,tilt:0,heading:0},
+        {animate:!reduce,duration:3200,easing:'in-out-cubic'});
+      if(closed || failed)return;
+      await reactiveUtils.whenOnce(()=>!view.updating);
+      if(closed || failed)return;
+      clearTimeout(timeout);mapReady=true;finish();
+      setTimeout(()=>{if(!frameReady && !closed){failed=true;finish();}},8000);
+    }catch(error){fallback();}
+  }
+  if(!document.querySelector('link[href*="js.arcgis.com/4.34/esri/themes"]')){
+    const style=document.createElement('link');style.rel='stylesheet';
+    style.href='https://js.arcgis.com/4.34/esri/themes/light/main.css';document.head.append(style);
+  }
+  if(typeof window.require==='function')start();
+  else{
+    const script=document.createElement('script');script.src='https://js.arcgis.com/4.34/';
+    script.onload=start;script.onerror=fallback;document.head.append(script);
+  }
 })();
-

@@ -1,3 +1,4 @@
+import '../../../platform/viewer/wf_navmesh_route.js';
 /**
  * NavigationRoute — dashboard port of the ZComponent NavigationRoute.
  *
@@ -90,7 +91,7 @@ function computePath(navQuery, startPoint, endPoint) {
         error: { name: 'Unable to compute path on nav mesh' },
       };
     }
-    return { success: true, path: result.path, error: null };
+    return { success: true, path: globalThis.WFNavmeshRoute.centerPath(navQuery, result.path), error: null };
   } catch (err) {
     return {
       success: false,

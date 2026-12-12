@@ -1,5 +1,6 @@
 import '../../../platform/viewer/wf_navmesh_route.js';
 import {init,exportNavMesh,getNavMeshPositionsAndIndices,NavMeshQuery} from 'recast-navigation';
+import {excludeObstacleTops} from './navmesh-obstacles.mjs';
 import {repairDetailHeights} from './navmesh-height-validation.mjs';
 import {generateTiledNavMesh} from '@recast-navigation/generators';
 let mesh=null,revision=-1;
@@ -22,6 +23,7 @@ self.onmessage=({data})=>{queue=queue.catch(()=>{}).then(async()=>{
       const {clearance,climb,links}=data;
       const pos=data.positions;
       if(!pos?.length)throw Error('The mesh needs a walkable surface.');
+      if(data.obstacleFaces)excludeObstacleTops(pos,data.obstacleFaces);
       const indices=Uint32Array.from({length:pos.length/3},(_,i)=>i);
       const config={cs:data.cellSize===.075?.075:.15,ch:.025,tileSize:128,walkableRadius:0,walkableHeight:Math.max(3,Math.round(clearance/.025)),walkableClimb:data.profile==='step_free'?3:Math.max(0,Math.round(climb/.025)),walkableSlopeAngle:data.profile==='step_free'?15:45,minRegionArea:0};
       let built=generateTiledNavMesh(pos,indices,config);
@@ -78,9 +80,10 @@ self.onmessage=({data})=>{queue=queue.catch(()=>{}).then(async()=>{
       if(!a?.point||!b?.point||!a.polyRef||!b.polyRef||distance(a.point,data.from)>1||distance(b.point,data.to)>1)throw Error('Place Start and End on the painted mesh (within 1 m).');
       const result=query.computePath(a.point,b.point,{maxPathPolys:4096});
       if(!result.success||!result.path?.length||distance(result.path.at(-1),b.point)>.25)throw Error('No connected route. Paint across the gap, then click Navigate again.');
-      const path=globalThis.WFNavmeshRoute.centerPath(query,result.path);
+      const measurements=[];
+      const path=globalThis.WFNavmeshRoute.centerPath(query,result.path,measurements);
       let metres=0;for(let i=1;i<path.length;i++)metres+=distance(path[i-1],path[i]);
-      reply({id:data.id,path,metres,start:a.point,end:b.point});
+      reply({id:data.id,path,metres,measurements,start:a.point,end:b.point});
     }finally{
       if(query){const filter=query.defaultFilter;query.destroy();filter?.destroy?.();}
       for(const [ref,flags] of disabled)mesh.setPolyFlags(ref,flags);

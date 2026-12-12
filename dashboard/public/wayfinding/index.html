@@ -26,13 +26,27 @@ window.WF_ROUTE_ALIASES={"/gcu-omr":{b:"gcu",mp:"1"},"/unc-charlotte":{b:"uncc-m
 window.WFQuery=function(){var q=new URLSearchParams(location.search),p=location.pathname.replace(/\/$/,"")||"/",a=window.WF_ROUTE_ALIASES[p];if(a)Object.keys(a).forEach(function(k){if(!q.has(k))q.set(k,a[k]);});return q;};
 </script>
 <style>
-html.navme-starting::before{content:"";position:fixed;inset:0;z-index:2147483645;background:#f4f8fc}
 #campusLoadingLabel{display:none}
-html.navme-starting #campusLoadingLabel{display:grid;justify-items:center;gap:8px;position:fixed;left:50%;top:50%;transform:translate(-50%,-50%);z-index:2147483647;color:#233954;font:600 15px/1.4 system-ui,sans-serif;white-space:nowrap}
-#campusLoadingLabel svg{width:136px;height:66px}
-#campusLoadingLabel .travel-line{stroke-dasharray:1;animation:navme-trace 2.4s ease-in-out infinite}
-@keyframes navme-trace{0%{stroke-dashoffset:1}75%,100%{stroke-dashoffset:0}}
-@media(prefers-reduced-motion:reduce){#campusLoadingLabel .travel-line{animation:none}}
+html.navme-starting{background:#091c2a}
+html.navme-starting #campusLoadingLabel{display:grid;place-items:center;position:fixed;inset:0;z-index:2147483647;isolation:isolate;overflow:hidden;background:#091c2a;color:white;font-family:system-ui,sans-serif;text-align:center;transition:opacity .36s ease}
+#campusLoadingLabel.leaving{opacity:0;pointer-events:none}
+#campusLoadingLabel .arrival-map,#campusLoadingLabel canvas{position:absolute;inset:0;width:100%;height:100%;pointer-events:none}
+.arrival-map{object-fit:cover;opacity:0}
+.arrival-map.ready{animation:arrival-satellite 1.3s ease-out both}
+@keyframes arrival-satellite{from{opacity:0;transform:scale(1.02)}to{opacity:.86;transform:scale(1.24)}}
+.arrival-brand{z-index:1;display:grid;justify-items:center;padding:24px;text-shadow:0 2px 10px #000,0 1px 22px #000}
+.arrival-logo{width:76px;height:76px;position:relative;filter:drop-shadow(0 4px 8px #0008);animation:arrival-lift .5s .68s both}
+.arrival-logo i{position:absolute;inset:0;background:url('img/navme-icon-192.png') center/contain no-repeat;animation:arrival-join .7s cubic-bezier(.2,.75,.2,1) both}
+.arrival-logo i:first-child{clip-path:inset(0 50% 0 0);--dx:-38px}
+.arrival-logo i:last-child{clip-path:inset(0 0 0 50%);--dx:38px}
+@keyframes arrival-join{from{opacity:0;transform:translateX(var(--dx))}to{opacity:1;transform:none}}
+@keyframes arrival-lift{to{transform:translateY(-8px)}}
+.arrival-brand strong,.arrival-brand small{animation:arrival-title .55s .7s both}
+.arrival-brand strong{font-size:clamp(22px,4vw,34px)}
+.arrival-brand small{font-size:clamp(14px,2.5vw,19px);font-weight:600}
+@keyframes arrival-title{from{opacity:0;transform:translateY(6px)}to{opacity:1;transform:none}}
+.arrival-credit{position:absolute;bottom:max(6px,env(safe-area-inset-bottom));right:8px;background:#091c2ac9;color:white;font-size:10px;padding:3px 5px}
+@media(prefers-reduced-motion:reduce){#campusLoadingLabel *{animation:none!important;transition:none!important}.arrival-map.ready{opacity:.86}}
 </style>
 <script>
 if(WFQuery().get("mp")==="1"){
@@ -55,7 +69,7 @@ if(WFQuery().get("mp")==="1"){
 <!-- Keep the established eager Recast runtime in the regular map viewer. Only mp=1
      defers it, preventing its WASM/binary import from competing with Matterport startup. -->
 <script>if(WFQuery().get("mp")!=="1")document.write('<script src="vendor/recast-navigation.js"><\/script>');</script>
-<script src="wf_navmesh_route.js?v=mesh-flight1"></script>
+<script src="wf_navmesh_route.js?v=reachability1"></script>
 <script src="wf_navmesh_bridge.js?v=20261026lazy1"></script>
 <script>if(WFQuery().get("mp")!=="1")document.write('<script src="navmesh_route.js?v=20260930access2"><\/script><script src="routing.js?v=20261116feet1"><\/script>');</script>
 <script src="tour_modes_config.js?v=20260930access2"></script>
@@ -64,13 +78,12 @@ if(WFQuery().get("mp")==="1"){
 <script>if(WFQuery().get("mp")!=="1")document.write('<script src="https://js.arcgis.com/4.34/"><\/script>');</script>
 </head>
 <body class="booting">
-<div id="campusLoadingLabel" role="status"><svg viewBox="0 0 136 66" aria-hidden="true" fill="none">
-  <path d="M5 29h126M5 49h126M33 7v52m40-52v52m30-52v52" stroke="#dce6ec" stroke-width="2"/>
-  <path d="M13 49h13q7 0 7-7v-6q0-7 7-7h56q7 0 7-7v-7" stroke="#cad9e8" stroke-width="4" stroke-linecap="round"/>
-  <path class="travel-line" d="M13 49h13q7 0 7-7v-6q0-7 7-7h56q7 0 7-7v-7" pathLength="1" stroke="#1769cd" stroke-width="4" stroke-linecap="round"/>
-  <circle cx="13" cy="49" r="4" fill="white" stroke="#1769cd" stroke-width="2"/>
-  <circle cx="103" cy="15" r="5" fill="#1769cd" stroke="white" stroke-width="2"/>
-</svg>Loading campus map…</div>
+<div id="campusLoadingLabel" role="status" data-lat="35.305" data-lon="-80.733">
+  <canvas aria-hidden="true"></canvas><img class="arrival-map" alt="">
+  <div class="arrival-brand"><span class="arrival-logo" aria-hidden="true"><i></i><i></i></span><strong>Wayfinding</strong><small>University of North Carolina at Charlotte</small></div>
+  <small class="arrival-credit" hidden>Imagery © Esri and contributors</small>
+</div>
+<script src="campus-arrival.js?v=matched-frame2"></script>
 <script src="poi-description-drafts.js?v=20261208"></script>
 <script src="department-categories.js?v=20261208"></script>
 <div id="viewDiv" role="application" aria-label="Map" data-i18n-aria-label="viewer.map"></div>
@@ -407,7 +420,7 @@ if(WFQuery().get("mp")==="1"){
 <script src="threed_nav.js?v=20261205hybrid1"></script>
 <script src="wf_chat.js?v=20261116nofloors1"></script>
 <script src="explore.js?v=20261116nofloors1"></script>
-<script src="ui.js?v=turn-now1"></script>
+<script src="ui.js?v=scan-facing2"></script>
 <script src="weather.js?v=20261116nochipmenu1"></script>
 </body>
 </html>
