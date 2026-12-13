@@ -1677,7 +1677,11 @@ function wfDbg(level, source, message, meta) {
             candidates.sort((u,v)=>u.offset-v.offset);
             for(const {sw,offset} of candidates){
               const p=sw.position;
-              const link=window.WFNavmeshRoute.route(rtToMp(foot),p,{shape:false});
+              // Sparse outdoor route vertices linearly interpolate elevation.
+              // Resolve the cross-section on the capture's actual landing.
+              const anchor=rtToMp(foot);
+              if(!stepFree && offset<=3)anchor.y=p.y;
+              const link=window.WFNavmeshRoute.route(anchor,p,{shape:false});
               if(!link.ok || link.partial || link.end_gap_m>.75 || link.start_gap_m>.75 || link.length_m>offset+2)continue;
               const index=start.routeIndex+i;
               const node={id:sw.sid,x:p.x,y:-p.z,z:p.y,routeIndex:index,instruction:false};
@@ -1715,7 +1719,7 @@ function wfDbg(level, source, message, meta) {
       const bx=next.x-near.x,by=next.y-near.y;
       const first=Math.hypot(ax,ay),second=Math.hypot(bx,by);
       if(first>8 || second<.1 || Math.abs(near.z-start.z)>.75 ||
-         Math.abs(next.z-start.z)>.75 ||
+         Math.abs(next.z-start.z)>Math.max(.75,second*.12) ||
          (first>.05 && (ax*bx+ay*by)/(first*second)>-.7))break;
       const direct=Math.hypot(next.x-start.x,next.y-start.y,next.z-start.z);
       const link=router.route({x:start.x,y:start.z,z:-start.y},
@@ -2212,11 +2216,11 @@ function wfDbg(level, source, message, meta) {
     const excluded=await editPreviewScans(nodes,rtSweeps,route,sdk);
     // Saved route edits must not replace the POI's selected starting view.
     applyEndpointViews();
-    if(navmeTourUrl && endpointScan(startId)){
-      removeOpeningBacktrack(nodes,tourGroundPath,window.WFNavmeshRoute);
-    }
     if(navmeTourUrl && route.source==='navmesh'){
       addDistanceStops(nodes,tourGroundPath,rtSweeps,excluded,route.routing_profile==='step_free'||route._stepFree===true);
+    }
+    if(navmeTourUrl && endpointScan(startId)){
+      removeOpeningBacktrack(nodes,tourGroundPath,window.WFNavmeshRoute);
     }
     const ids = nodes.map(n => n.id);
     sweepIds = ids;
