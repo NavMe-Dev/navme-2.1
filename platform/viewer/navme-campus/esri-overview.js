@@ -31,6 +31,38 @@ export async function addEsriOverview(scene,overview,host,cam){
   const loader=new THREE.TextureLoader(), tiles=new Map();
   const group=new THREE.Group();
   scene.add(group);
+  let worker=null;
+  const pending=new Map();
+  const tileBase='https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/';
+  function legacy(key,request){
+    loader.load(tileBase+key,request.loaded,undefined,request.failed);
+  }
+  if(typeof Worker==='function' && typeof createImageBitmap==='function'){
+    try{
+      worker=new Worker(new URL('./esri-tile-worker.js',import.meta.url));
+      worker.onmessage=({data:{key,bitmap}})=>{
+        const request=pending.get(key);
+        pending.delete(key);
+        if(!request){bitmap?.close();return;}
+        if(!bitmap){legacy(key,request);return;}
+        const texture=new THREE.Texture(bitmap);
+        texture.needsUpdate=true;
+        texture.addEventListener('dispose',()=>bitmap.close());
+        request.loaded(texture);
+      };
+      worker.onerror=()=>{
+        worker?.terminate();
+        worker=null;
+        for(const [key,request] of pending)legacy(key,request);
+        pending.clear();
+      };
+    }catch{}
+  }
+  function loadTile(key,loaded,failed){
+    if(!worker){legacy(key,{loaded,failed});return;}
+    pending.set(key,{loaded,failed});
+    worker.postMessage({key,url:tileBase+key});
+  }
   let active=0,tilesChanged=false;
   const update=()=>{
     if(!host.clientWidth||!host.clientHeight)return;
@@ -65,7 +97,7 @@ export async function addEsriOverview(scene,overview,host,cam){
       if(!tile.mesh)complete=false;
       if(tile.mesh||tile.loading||tile.retry>now||active>=6)continue;
       tile.loading=true;active++;
-      loader.load('https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/'+key,texture=>{
+      loadTile(key,texture=>{
         texture.colorSpace=THREE.SRGBColorSpace;
         const positions=[];
         for(const [u,v] of [[0,0],[1,0],[0,1],[1,1]]){
@@ -78,7 +110,7 @@ export async function addEsriOverview(scene,overview,host,cam){
         geo.setIndex([0,1,2,1,3,2]);
         tile.mesh=new THREE.Mesh(geo,new THREE.MeshBasicMaterial({map:texture,side:THREE.DoubleSide,depthWrite:false}));
         tile.mesh.renderOrder=-100+zoom;group.add(tile.mesh);tilesChanged=true;tile.loading=false;active--;
-      },undefined,()=>{tile.loading=false;tile.retry=performance.now()+5000;active--;});
+      },()=>{tile.loading=false;tile.retry=performance.now()+5000;active--;});
     }
     tick.ready=complete;
     if(tiles.size>96){

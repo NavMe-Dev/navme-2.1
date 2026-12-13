@@ -24,20 +24,13 @@
     },reduce?0:360);
   }
   window.NavmeExperienceBoot.finish=function(){appReady=true;finish();};
-  window.NavmeExperienceBoot.setMapFrame=function(url,rect){
+  // Fade directly into the live rendered frame at its exact viewport.
+  window.NavmeExperienceBoot.setMapFrame=function(){
     if(closed || handoffStarted || !appReady || !mapReady)return;
     handoffStarted=true;
     window.NavmeExperienceBoot.wantsMapFrame=false;
-    const image=new Image();
-    image.style.cssText='position:absolute;object-fit:fill;opacity:0;transition:opacity .45s ease;left:'+rect.left+'px;top:'+rect.top+'px;width:'+rect.width+'px;height:'+rect.height+'px';
-    image.onload=()=>{
-      if(closed)return;
-      root.insertBefore(image,root.querySelector('.arrival-brand'));
-      requestAnimationFrame(()=>{image.style.opacity='1';});
-      setTimeout(()=>{frameReady=true;finish();},reduce?0:460);
-    };
-    image.onerror=()=>{handoffStarted=false;};
-    image.src=url;
+    frameReady=true;
+    finish();
   };
   function fallback(){
     if(closed || failed)return;
@@ -72,7 +65,7 @@
       await new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)));
       container.style.opacity='1';
       // Use the app's framed extent when available.
-      const waitUntil=performance.now()+5000;
+      const waitUntil=performance.now()+350;
       while(!window.NavmeExperienceBoot.mapTarget && !appReady && performance.now()<waitUntil && !failed){
         await new Promise(resolve=>setTimeout(resolve,100));
       }
@@ -84,7 +77,7 @@
       await reactiveUtils.whenOnce(()=>!view.updating);
       if(closed || failed)return;
       clearTimeout(timeout);mapReady=true;finish();
-      setTimeout(()=>{if(!frameReady && !closed){failed=true;finish();}},8000);
+      setTimeout(()=>{if(!frameReady && !closed){failed=true;finish();}},2500);
     }catch(error){fallback();}
   }
   if(!document.querySelector('link[href*="js.arcgis.com/4.34/esri/themes"]')){
