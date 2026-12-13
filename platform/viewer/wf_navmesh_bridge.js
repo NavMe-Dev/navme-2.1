@@ -34,6 +34,7 @@
     return runtimePromise;
   }
 
+
   // Static GCU deployments use the same public metadata record as Studio.
   // Never substitute an old publication mesh when its active upload is missing.
   async function meshRecord(slug,requested,headers={}){
@@ -57,7 +58,7 @@
     opts = opts || {};
     ready = false;
     profile = opts.profile || 'default';
-    cfg = { explicitElevatorsOnly: true, floors: opts.floors || [], modelToLL: opts.modelToLL,
+    cfg = { slug, explicitElevatorsOnly: true, floors: opts.floors || [], modelToLL: opts.modelToLL,
             levelYs: opts.levelYs || [], sweeps: opts.sweeps || [] };
     await ensureRuntime();
     var nm = await meshRecord(slug,profile,opts.headers||{});
@@ -92,7 +93,7 @@
     for(const job of workerJobs.values()){clearTimeout(job.timer);job.reject(error);}
     workerJobs.clear();
   }
-  function workerEstimate(url,from,to,requested){
+  function workerEstimate(url,from,to,requested,corridor){
     if(workerFailed || typeof Worker==='undefined')return null;
     try{
       if(!estimateWorker){
@@ -103,7 +104,7 @@
       return new Promise((resolve,reject)=>{
         const id=++workerId,timer=setTimeout(()=>stopWorker(new Error('Route comparison timed out')),45000);
         workerJobs.set(id,{resolve,reject,timer});
-        estimateWorker.postMessage({id,url,from,to,profile:requested});
+        estimateWorker.postMessage({id,url,from,to,profile:requested,corridor});
       });
     }catch(error){stopWorker(error);return null;}
   }
@@ -112,8 +113,9 @@
   // the active mesh used by navigation or a running preview.
   var estimateQueue = Promise.resolve();
   var estimateCache = new Map();
-  WF.estimateProfile = function (slug, from, to, requested) {
-    var key = JSON.stringify([slug,from,to,requested]);
+  WF.estimateProfile = function (slug, from, to, requested, fromId, toId) {
+    const corridor=null;
+    var key = JSON.stringify([slug,from,to,requested,corridor]);
     // Re-resolve the uploaded mesh on every comparison; uploads replace its URL.
     var task = estimateQueue.then(async function () {
       await ensureRuntime();
@@ -123,7 +125,7 @@
         var url=/^\/[^/]+\.navmesh(?:\?.*)?$/.test(info.url)?new URL(info.url.slice(1),document.baseURI).href:info.url;
         var versionKey=key+":"+url;
         if(estimateCache.has(versionKey))return estimateCache.get(versionKey);
-        const background=workerEstimate(url,from,to,requested);
+        const background=workerEstimate(url,from,to,requested,corridor);
         if(background){
           const estimate=await background;
           if(estimate)estimateCache.set(versionKey,estimate);
@@ -133,7 +135,7 @@
         await new Promise(resolve=>setTimeout(resolve,0));
         await router.load(url,key);
         router.setElevatorsEnabled(requested==='step_free');
-        var result=router.route(from,to);
+        var result=router.route(from,to,{corridor});
         if(!result.ok || result.partial)return null;
         var estimate={time_s:Math.round(result.length_m/1.35),total_m:result.length_m};
         estimateCache.set(versionKey,estimate);
@@ -149,7 +151,7 @@
    * Route between two {x,y,z} Matterport-SDK points, purely on the navmesh.
    * Returns the viewer-shaped result plus `steps` (turn-by-turn) and the raw `path`.
    */
-  WF.routeNavmesh = function (from, to) {
+  WF.routeNavmesh = function (from, to, fromId, toId) {
     if (!ready) return null;
     var r = window.WFNavmeshRoute.route(from, to);
     if (!r.ok) return { error: r.error };

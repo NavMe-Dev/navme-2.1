@@ -858,7 +858,7 @@ require([
         let r = null;
         const fromPoi = (fromKey === "__loc") ? null : poiById[fromKey];
         if (window.WFNav && WFNav.navmeshReady() && fromPoi && fromPoi.sdk && to.sdk) {
-          const nr = WFNav.routeNavmesh(fromPoi.sdk, to.sdk);
+          const nr = WFNav.routeNavmesh(fromPoi.sdk, to.sdk, fromPoi.id, to.id);
           // nr.partial (navmesh path's own endGap > 2m, see wf_navmesh_route.js) means
           // Recast's computePath dead-ended short of the real destination — e.g. a gap
           // in navmesh connectivity between floors/wings. Accepting it anyway produced

@@ -8,7 +8,7 @@ self.onmessage=({data})=>{
     try{
       await router.load(data.url,data.url);
       router.setElevatorsEnabled(data.profile==='step_free');
-      const result=router.route(data.from,data.to);
+      const result=router.route(data.from,data.to,{corridor:data.corridor});
       self.postMessage({id:data.id,result:result.ok&&!result.partial?{time_s:Math.round(result.length_m/1.35),total_m:result.length_m}:null});
     }catch(error){self.postMessage({id:data.id,error:String(error.message||error)});}
   });

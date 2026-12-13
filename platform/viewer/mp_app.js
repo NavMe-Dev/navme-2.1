@@ -271,7 +271,7 @@
       }
       let r = null;
       if (WFNav.navmeshReady(profile) && from.sdk && to.sdk) {
-        const nr=WFNav.routeNavmesh(from.sdk,to.sdk); if(nr && !nr.error && !nr.partial) r=nr;
+        const nr=WFNav.routeNavmesh(from.sdk,to.sdk,from.id,to.id); if(nr && !nr.error && !nr.partial) r=nr;
       }
       if (!r) {
         lastRoute = null;

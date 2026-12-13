@@ -2285,7 +2285,7 @@ function wfDbg(level, source, message, meta) {
     const fromPoint = S.from === 'me' && wf.lastLoc ? {x:wf.lastLoc.x,y:wf.lastLoc.z??0,z:-wf.lastLoc.y} : sdkPoint(S.from);
     const toPoint = sdkPoint(S.to);
     if (fromPoint && toPoint && window.WFNav?.estimateProfile) {
-      WFNav.estimateProfile(meetingBuilding(), fromPoint, toPoint, alternative).then(result=>{
+      WFNav.estimateProfile(meetingBuilding(), fromPoint, toPoint, alternative, S.from?.id,S.to?.id).then(result=>{
         if(S.route!==r || !timeLabel?.isConnected)return;
         timeLabel.textContent=result?fmtMin(result.time_s):'No route';
         const button=timeLabel.closest('button');
