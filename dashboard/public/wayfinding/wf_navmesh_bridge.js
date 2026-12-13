@@ -15,6 +15,7 @@
   // so attaching here would be silently overwritten.
   var WF = window.WFNav = window.WFNav || {};
   var cfg = null;          // { floors:[{id,label,elevation}], modelToLL(x,y) }
+  const entrances={"23527c94-d87d-44a6-a87f-a79bb5314261":{"x":177.5,"y":0.4,"z":-6.6},"triple-uncc-lift-ramp-50":{"x":178.2,"y":0.4,"z":-21.4}};
   var ready = false;
   var profile = 'default';
   var elevatorLinks = [];
@@ -38,6 +39,11 @@
   // Static GCU deployments use the same public metadata record as Studio.
   // Never substitute an old publication mesh when its active upload is missing.
   async function meshRecord(slug,requested,headers={}){
+    const record=await campusRecord(slug,requested,headers);
+    const profiles=await (await fetch('/triple/profiles.json',{cache:'no-store'})).json();
+    return {...record,url:profiles.find(row=>row.id===(requested==='step_free'?'step_free':'default')).media_url};
+  }
+  async function campusRecord(slug,requested,headers={}){
     const source=window.WF_SUPABASE;
     if(source?.navmeshProject && source.buildingSlug===slug){
       const query=new URLSearchParams({select:'media_url,label,metadata',poi_type:'eq.'+source.navmeshProject,is_active:'eq.true',media_type:'eq.'+(requested==='step_free'?'navmesh_stepfree':'navmesh'),order:'created_at.desc,id.desc',limit:'1'});
@@ -114,6 +120,7 @@
   var estimateQueue = Promise.resolve();
   var estimateCache = new Map();
   WF.estimateProfile = function (slug, from, to, requested, fromId, toId) {
+    from=entrances[fromId]??from;to=entrances[toId]??to;
     const corridor=null;
     var key = JSON.stringify([slug,from,to,requested,corridor]);
     // Re-resolve the uploaded mesh on every comparison; uploads replace its URL.
@@ -152,6 +159,7 @@
    * Returns the viewer-shaped result plus `steps` (turn-by-turn) and the raw `path`.
    */
   WF.routeNavmesh = function (from, to, fromId, toId) {
+    from=entrances[fromId]??from;to=entrances[toId]??to;
     if (!ready) return null;
     var r = window.WFNavmeshRoute.route(from, to);
     if (!r.ok) return { error: r.error };

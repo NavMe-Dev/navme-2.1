@@ -39,3 +39,5 @@ platform/viewer/*_navmesh.navmesh
 Thumbs.db
 
 platform/photo_locator/indexes/
+
+/combined-dist/

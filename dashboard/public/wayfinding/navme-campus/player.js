@@ -42,6 +42,8 @@ function A(path) {
   const [, scan, suffix] = /^tiles\/(\d+)(.*)$/.exec(path);
   if (!S?.[Number(scan)]) throw new Error('Unavailable panorama ' + scan);
   if (!useVrPoses) return (PB || AB) + path;
+  const supplemental=S[Number(scan)];
+  if(supplemental.source)return 'https://kzpvhzyefdtrtidrbuxb.supabase.co/storage/v1/object/public/navme-maps-assets/mapsets/uncc-kit/v1/'+supplemental.source+'/tiles/'+pad(supplemental.tile)+suffix;
   const tile = vrTiles.get(Number(scan));
   if (!PB || tile === undefined) throw new Error('Missing VR panorama for scan ' + scan);
   return PB + 'tiles/' + pad(tile) + suffix;
@@ -490,10 +492,10 @@ async function goTo1(id,opts={}){
       // The textured model's capture positions can differ from those scans.
       const a=routeLeg?S[prev]:cameraPath[0],b=routeLeg?S[id]:cameraPath[1],flightYaw=(opts.elevatorRide||opts.lockHeading)?worldYaw(yaw0,prev):Math.atan2(-(b.y-a.y),b.x-a.x)*180/Math.PI;
       const scanEye=s=>(Number.isFinite(s.z)?s.z:(Number.isFinite(s.floor)?s.floor:0));
-      const flightPitch=(opts.elevatorRide||opts.lockHeading)?p0:Math.atan2(scanEye(b)-scanEye(a),Math.hypot(b.x-a.x,b.y-a.y))*180/Math.PI;
+      const flightPitch=opts.levelLift?0:(opts.elevatorRide||opts.lockHeading)?p0:Math.atan2(scanEye(b)-scanEye(a),Math.hypot(b.x-a.x,b.y-a.y))*180/Math.PI;
       const endA=cameraPath.at(-2),endB=cameraPath.at(-1);
       const endYaw=(routeLeg||opts.elevatorRide||opts.lockHeading)?flightYaw:Math.atan2(-(endB.y-endA.y),endB.x-endA.x)*180/Math.PI;
-      const endPitch=(routeLeg||opts.elevatorRide||opts.lockHeading)?flightPitch:Math.atan2(scanEye(endB)-scanEye(endA),Math.hypot(endB.x-endA.x,endB.y-endA.y))*180/Math.PI;
+      const endPitch=opts.levelLift?0:(routeLeg||opts.elevatorRide||opts.lockHeading)?flightPitch:Math.atan2(scanEye(endB)-scanEye(endA),Math.hypot(endB.x-endA.x,endB.y-endA.y))*180/Math.PI;
       // Turn in the panorama while stationary, then translate through the panorama-projected surfaces.
       const yawDelta=(flightYaw-worldYaw(yaw0,prev))*Math.PI/180;
       const yawChange=Math.abs(Math.atan2(Math.sin(yawDelta),Math.cos(yawDelta))*180/Math.PI);
@@ -504,7 +506,7 @@ async function goTo1(id,opts={}){
       let destinationReady;
       const departureView=routeLeg?()=>({yaw:worldYaw(viewer.getYaw(),prev),
         pitch:viewer.getPitch(),hfov:viewer.getHfov()}):undefined;
-      releaseSurface=await surface.flyRoute(path,{yaw:flightYaw,pitch:flightPitch,hfov:h0,cameraPath,turn,departureView,nextPhoto:opts.nextPhoto,durationMs:opts.previewFlightMs,lockHeading:!!(routeLeg||opts.elevatorRide||opts.lockHeading)},T,st,shown=>{
+      releaseSurface=await surface.flyRoute(path,{yaw:flightYaw,pitch:flightPitch,hfov:h0,cameraPath,turn,departureView,nextPhoto:opts.nextPhoto,playbackRate:opts.playbackRate,lockHeading:!!(routeLeg||opts.elevatorRide||opts.lockHeading)},T,st,shown=>{
         const localYaw=panoYaw(routeLeg?shown.yaw:endYaw,id);
         const localPitch=routeLeg?shown.pitch:endPitch;
         // Prepare the destination behind the opaque mesh while the flight is moving.
@@ -989,7 +991,7 @@ async function enterWalkthroughFromDollhouse(id,info={}){id=+id;if(!Number.isInt
   finally{dh?.finishEntry?.();dhEntering=false;}}
 let surfaceTravelLoading=null,surfacePose=null;
 function ensureSurfaceTravel(){
-  if(!surfaceTravelLoading)surfaceTravelLoading=import('./surface-travel.js?v=approved-scans1')
+  if(!surfaceTravelLoading)surfaceTravelLoading=import('./surface-travel.js?v=preview-rate1')
     .then(mod=>mod.createSurfaceTravel({host:$('#inside'),assetUrl:A,S,mobile:IS_MOBILE,preferPanoramaTiles:!!PB,onPose:(point,view)=>{surfacePose=point?{sweep:cur,mode,position:point,rotation:{x:view.pitch,y:panoYaw(view.yaw,cur)},worldRotation:{x:view.pitch,y:view.yaw},hfov:view.hfov}:null;lastPose='';if(!point){const s=S[cur],pose={sweep:cur,mode,position:{x:s.x,y:s.y,z:s.z},rotation:{x:viewer.getPitch(),y:viewer.getYaw()},worldRotation:{x:viewer.getPitch(),y:worldYaw(viewer.getYaw(),cur)},hfov:viewer.getHfov()};OB['camera.pose'].set(pose);emit('camera.move',pose);}}}))
     .catch(error=>{surfaceTravelLoading=null;throw error;});
   return surfaceTravelLoading;
@@ -1226,6 +1228,13 @@ const sources = ['meta.json','rooms.json','plan.json','tour.json'].map(A);
 if (useVrPoses) sources.push('./vr-scan-poses.json');
 Promise.all(sources.map(readJson)).then(async([meta,rooms,plan,tour,registry])=>{
   if (useVrPoses) registerVrPoses(meta, registry);
+  const extra=await readJson('/triple/catalog.json');
+  const levels=meta.floorplans.map(f=>({id:f.id,level:meta.sweeps.find(s=>s.floorId===f.id)?.floor}));
+  for(const scan of extra.scans){
+    scan.floorId=levels.reduce((a,b)=>Math.abs(b.level-scan.floor)<Math.abs(a.level-scan.floor)?b:a).id;
+    meta.sweeps.push(scan);
+  }
+  meta.edges.push(...extra.edges);
   M=meta;PLAN=plan;
   activeScans=meta.sweeps.filter(scan=>!window.UnccScanExclusions.has(scan.matterport_id));
   // Saved links, tile folders and SDK callers use the original numeric IDs.
