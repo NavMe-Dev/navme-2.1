@@ -384,12 +384,12 @@ function flightCameraPath(ids,scanStops){
   });
 }
 // Preview movement and timing share the same scan-to-scan camera path.
-function previewCameraPath(surface,ids,stops,distancePauses=false){
+function previewCameraPath(surface,ids,stops,distancePauses=false,reserved=new Set(ids.map(Number))){
   const photos=flightCameraPath(ids,stops).map(surface.capturePose);
   if(!distancePauses || photos.length<2)return photos;
   const spacing=20.1168;
   const scans=S.map(surface.capturePose);
-  const points=[photos[0]],used=new Set(ids.map(Number));
+  const points=[photos[0]],used=reserved;
   for(let i=1;i<photos.length;i++){
     const a=photos[i-1],b=photos[i];
     const dx=b.x-a.x,dy=b.y-a.y,dz=b.z-a.z;
@@ -453,13 +453,23 @@ async function goTo1(id,opts={}){
     if(Array.isArray(opts.path)&&opts.path.length){
       // The navigation service already supplied this route; the sparse scan graph
       // must not reject it or substitute a different route between its vertices.
-      const requested=[cur,...opts.path.map(Number),id].filter((n,i,a)=>i===0||n!==a[i-1]);
+      let visits=opts.path.map(Number);
+      if(Number.isInteger(opts.guidanceIndex) && visits[0]!==cur){
+        // A resumed leg can still include its old departure scan.
+        const currentIndex=visits.indexOf(cur);
+        visits=currentIndex>=0?visits.slice(currentIndex):visits.slice(1);
+      }
+      const requested=[cur,...visits,id].filter((n,i,a)=>i===0||n!==a[i-1]);
       if(requested.every(n=>Number.isInteger(n)&&S[n])){path=requested;st.pathSource='navigation';}
       else{path=null;st.pathError='Invalid scan in navigation route';}
     }else{path=scanFlightPath(cur,id);st.pathSource='scan-selection';}
     if(path&&path.length>1){let releaseSurface,turn;try{
       const surface=await ensureSurfaceTravel();
-      const cameraPath=previewCameraPath(surface,path,opts.scanStops,Number.isInteger(opts.guidanceIndex));
+      const planned=opts.plannedVisits;
+      const startAt=planned?.findIndex(stop=>stop.id===prev) ?? -1;
+      const cameraPath=startAt>=0 && planned.at(-1).id===id
+        ? planned.slice(startAt).map(stop=>surface.capturePose({...S[stop.id],...stop}))
+        : previewCameraPath(surface,path,opts.scanStops,Number.isInteger(opts.guidanceIndex));
       // Translate directly between captures and hold the heading during flight.
       const routeLeg=Number.isInteger(opts.guidanceIndex);
       // Match the stationary arrival turn, which uses the SDK scan positions.
@@ -1058,9 +1068,14 @@ const API={
       sweeps:S.map(s=>sweepInfo(s.id)),rooms:ROOMS.map(roomInfo),floors:OB['floor.data'].get(),bounds:M.bounds,
       plan:{alignment:{m_per_pt:PLAN.m_per_pt,rot_deg:PLAN.rot_deg,median_residual_m:PLAN.median_resid_m},source:PLAN.source},units:'metres, z-up'})},
   Sweep:{moveTo:(id,o)=>goTo(id,o||{}),current:()=>OB['sweep.current'].get(),getData:()=>S.map(s=>sweepInfo(s.id)),
-    measureRoute:async legs=>{
+    measureRoute:async (legs,excluded=[])=>{
       const surface=await ensureSurfaceTravel();
-      return legs.map(leg=>surface.measureRoute(previewCameraPath(surface,leg.path,leg.scanStops,true)));
+      const reserved=new Set([...excluded,...legs.flatMap(leg=>leg.path)].map(Number));
+      return legs.map(leg=>{
+        const points=previewCameraPath(surface,leg.path,leg.scanStops,true,reserved);
+        const visits=points.map(({id,pause,holdMs,photoId})=>({id,pause,holdMs,photoId}));
+        return {...surface.measureRoute(points),visits};
+      });
     }},
   Camera:{getPose:async(options={})=>{
     if(options.thumbnail)return {image:await renderCardPhoto(options.thumbnail)};

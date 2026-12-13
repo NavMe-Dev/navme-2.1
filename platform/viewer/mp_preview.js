@@ -26,6 +26,7 @@ function wfDbg(level, source, message, meta) {
   let stopped = true;
   let stepI = 0;
   let sweepIds = [];
+  let excludedPreviewScans = [];
   let tourGroundPath = [];
   let sweepNodes = []; // {id,x,y,z} ordered, kind===sweep
   let routeDest = null; // final look target (last path node)
@@ -640,10 +641,10 @@ function wfDbg(level, source, message, meta) {
           }
           return raw.Sweep.moveTo(targetId, mapped);
         },
-        measureRoute:async legs => raw.Sweep.measureRoute(await Promise.all(legs.map(async leg=>({
+        measureRoute:async (legs,excluded=[]) => raw.Sweep.measureRoute(await Promise.all(legs.map(async leg=>({
           path:await Promise.all(leg.path.map(navmeSweepId)),ground:leg.ground,
           scanStops:await Promise.all((leg.scanStops||[]).map(async stop=>({...stop,id:await navmeSweepId(stop.id)})))
-        })))),
+        }))),await Promise.all(excluded.map(navmeSweepId))),
         Transition:{FLY:"fly",FADE:"fade",INSTANT:"instant"} },
       Camera:{ ...raw.Camera,
         pose:observe(raw.Camera.pose, pose),
@@ -1661,6 +1662,7 @@ function wfDbg(level, source, message, meta) {
         let travelled=0,target=spacing;
         for(let i=1;i<path.length;i++){
           const a=path[i-1],b=path[i],dx=b.x-a.x,dy=b.y-a.y,dz=b.z-a.z,length=Math.hypot(dx,dy,dz);
+          let lastAlong=0;
           while(target<=travelled+length && length>0){
             const t=(target-travelled)/length;
             target+=spacing/3;
@@ -1672,10 +1674,13 @@ function wfDbg(level, source, message, meta) {
             for(const sw of sweeps){
               const id=String(sw.sid),p=sw.position,offset=Math.hypot(p.x-foot.x,-p.z-foot.y);
               if(offset>(stepFree?2:15) || reserved.has(id) || excluded?.has(id) || Math.abs(p.y-foot.z)>(stepFree ? .65 : 2.8))continue;
-              candidates.push({sw,offset});
+              // A nearby panorama may be behind the last stop or past the bend.
+              const along=((p.x-a.x)*dx+(-p.z-a.y)*dy+(p.y-a.z)*dz)/length;
+              if(along<=lastAlong || along>=length)continue;
+              candidates.push({sw,offset,along});
             }
             candidates.sort((u,v)=>u.offset-v.offset);
-            for(const {sw,offset} of candidates){
+            for(const {sw,offset,along} of candidates){
               const p=sw.position;
               // Sparse outdoor route vertices linearly interpolate elevation.
               // Resolve the cross-section on the capture's actual landing.
@@ -1686,6 +1691,7 @@ function wfDbg(level, source, message, meta) {
               const index=start.routeIndex+i;
               const node={id:sw.sid,x:p.x,y:-p.z,z:p.y,routeIndex:index,instruction:false};
               result.push(node);
+              lastAlong=along;
               if(!insertions.has(index))insertions.set(index,[]);
               insertions.get(index).push({node,point:{...foot,scanId:sw.sid,photoId:sw.sid,pause:true,holdMs:350}});
               reserved.add(String(sw.sid));
@@ -2221,6 +2227,7 @@ function wfDbg(level, source, message, meta) {
     }
     applyEndpointViews();
     const excluded=await editPreviewScans(nodes,rtSweeps,route,sdk);
+    excludedPreviewScans=Array.from(excluded||[]);
     // Saved route edits must not replace the POI's selected starting view.
     applyEndpointViews();
     if(navmeTourUrl && route.source==='navmesh'){
@@ -2270,6 +2277,7 @@ function wfDbg(level, source, message, meta) {
     routeWalkingSeconds=Number.isFinite(route?.time_s)?route.time_s:null;
     previewBudget = null;
     tourGroundPath = [];
+    excludedPreviewScans=[];
     navPathTour = false;
     const ids = dedupeConsecutive(route && route.sweep_ids);
     const allNodes = (route && route.nodes) || [];
@@ -3547,7 +3555,7 @@ function wfDbg(level, source, message, meta) {
     // During the preview introduction stepI already names the next stop.
     const from = options.fromIndex ?? (i === stepI && i > 0 && lastConfirmedSweep === sweepIds[i-1] ? i-1 : stepI);
     if(playing && previewBudget?.legs[i])options={...options,
-      nextPhoto:ids[i+1],previewFlightMs:previewBudget.legs[i].moveMs,previewTurnMs:previewBudget.legs[i].turnMs};
+      plannedVisits:previewBudget.legs[i].visits,nextPhoto:ids[i+1],previewFlightMs:previewBudget.legs[i].moveMs,previewTurnMs:previewBudget.legs[i].turnMs};
     if (from === i) return options;
     const path = from < i ? ids.slice(from,i+1) : ids.slice(i,from+1).reverse();
     const a = nodes[from]?.routeIndex, b = nodes[i]?.routeIndex;
@@ -3801,12 +3809,12 @@ function wfDbg(level, source, message, meta) {
         try{measured=await mpSdk.Sweep.measureRoute(sweepIds.slice(1).map((_,j)=>{
           const options=navmeLegOptions(j+1,{fromIndex:j});
           return {path:options.path||sweepIds.slice(j,j+2),scanStops:options.scanStops,ground:options.ground};
-        }));}catch(error){console.warn('Preview timing unavailable',error);previewPreparing=false;setStatus('Preview timing could not load. Please retry.',true);return;}
+        }),excludedPreviewScans);}catch(error){console.warn('Preview timing unavailable',error);previewPreparing=false;setStatus('Preview timing could not load. Please retry.',true);return;}
       }
       for(let i=1;i<sweepIds.length;i++){
         const elevator=navmeLegOptions(i,{fromIndex:i-1}).elevatorRide;
         const moveMs=Number.isFinite(measured[i-1]?.durationMs)?measured[i-1].durationMs:scheduledMoveMs(i),dwellMs=scheduledDwellMs(i);
-        legs[i]={moveMs,dwellMs,turnMs:350,elevator};
+        legs[i]={moveMs,dwellMs,turnMs:350,elevator,visits:measured[i-1]?.visits};
       }
       // Measured times use the same acceleration/braking profile as the renderer.
       // 90 seconds is a target; never squeeze stops or alter acceleration to force it.
