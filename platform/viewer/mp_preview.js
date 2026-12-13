@@ -1648,6 +1648,66 @@ function wfDbg(level, source, message, meta) {
     return {nodes,ground};
   }
 
+  // Fill long camera legs after applying route edits. Search along the actual
+  // walking polyline so bends do not hide photos far from the endpoint chord.
+  function addDistanceStops(nodes,ground,sweeps,excluded,stepFree){
+    const spacing=20.1168;
+    const reserved=new Set(nodes.map(n=>String(n.id)));
+    const result=[],insertions=new Map();
+    for(const end of nodes){
+      const start=result.at(-1);
+      if(start && end.routeIndex>start.routeIndex && Math.hypot(end.x-start.x,end.y-start.y,end.z-start.z)>spacing){
+        const path=[start,...ground.slice(start.routeIndex+1,end.routeIndex),end];
+        let travelled=0,target=spacing;
+        for(let i=1;i<path.length;i++){
+          const a=path[i-1],b=path[i],dx=b.x-a.x,dy=b.y-a.y,dz=b.z-a.z,length=Math.hypot(dx,dy,dz);
+          while(target<=travelled+length && length>0){
+            const t=(target-travelled)/length;
+            target+=spacing/3;
+            const foot={x:a.x+t*dx,y:a.y+t*dy,z:a.z+t*dz};
+            const previous=result.at(-1);
+            if(Math.hypot(foot.x-previous.x,foot.y-previous.y)<spacing*.78 ||
+               Math.hypot(foot.x-end.x,foot.y-end.y)<spacing*.4)continue;
+            const candidates=[];
+            for(const sw of sweeps){
+              const id=String(sw.sid),p=sw.position,offset=Math.hypot(p.x-foot.x,-p.z-foot.y);
+              if(offset>(stepFree?2:15) || reserved.has(id) || excluded?.has(id) || Math.abs(p.y-foot.z)>(stepFree ? .65 : 2.8))continue;
+              candidates.push({sw,offset});
+            }
+            candidates.sort((u,v)=>u.offset-v.offset);
+            for(const {sw,offset} of candidates){
+              const p=sw.position;
+              const link=window.WFNavmeshRoute.route(rtToMp(foot),p,{shape:false});
+              if(!link.ok || link.partial || link.end_gap_m>.75 || link.start_gap_m>.75 || link.length_m>offset+2)continue;
+              const index=start.routeIndex+i;
+              const node={id:sw.sid,x:p.x,y:-p.z,z:p.y,routeIndex:index,instruction:false};
+              result.push(node);
+              if(!insertions.has(index))insertions.set(index,[]);
+              insertions.get(index).push({node,point:{...foot,scanId:sw.sid,photoId:sw.sid,pause:true,holdMs:350}});
+              reserved.add(String(sw.sid));
+              break;
+            }
+          }
+          travelled+=length;
+        }
+      }
+      result.push(end);
+    }
+    if(!insertions.size)return;
+    const rebuilt=[],indices=[];
+    for(let i=0;i<ground.length;i++){
+      for(const {node,point} of insertions.get(i)||[]){
+        node.routeIndex=rebuilt.length;
+        rebuilt.push(point);
+      }
+      indices[i]=rebuilt.length;
+      rebuilt.push(ground[i]);
+    }
+    for(const n of nodes)n.routeIndex=indices[n.routeIndex];
+    ground.splice(0,ground.length,...rebuilt);
+    nodes.splice(0,nodes.length,...result);
+  }
+
   function removeOpeningBacktrack(nodes,ground,router){
     while(nodes.length>2){
       const [start,near,next]=nodes;
@@ -2016,9 +2076,12 @@ function wfDbg(level, source, message, meta) {
       panel.remove();
     }
     if(Object.keys(saved).length){
-      const {ordered,ground}=buildPreview(readStops(saved));
+      const chosen=readStops(saved);
+      const excluded=excludedScans(chosen);
+      const {ordered,ground}=buildPreview(chosen);
       nodes.splice(0,nodes.length,...ordered);
       tourGroundPath=ground;
+      return excluded;
     }
   }
 
@@ -2046,6 +2109,18 @@ function wfDbg(level, source, message, meta) {
         if(view.position)return rtNearestSweep(rtSweeps,view.position);
       }
       const draft=campusDrafts?.building===window.WF?.building?.slug && campusDrafts.pois?.[poiId];
+      const poi=[route._fromPoi,route._toPoi].find(p=>p && p.id===poiId);
+      if(poi && Number.isFinite(poi.x) && Number.isFinite(poi.y)){
+        const target=modelToSdk(poi);
+        const authored=capturedViewpoint(poi.camera_viewpoint);
+        if(authored?.model_id===modelId){
+          const p=authored.camera_position;
+          return rtNearestSweep(rtSweeps,{x:p.x,y:target.y,z:p.z});
+        }
+        const look=[poi.expected_x,poi.expected_y,poi.expected_z].every(Number.isFinite)
+          ? modelToSdk({x:poi.expected_x,y:poi.expected_y,z:poi.expected_z}) : target;
+        return rtFramedSweep(rtSweeps,target,look);
+      }
       return draft?.scanSource==='saved_viewpoint' ? rtSweeps.find(s=>String(s.sid)===String(draft.scanId)) : null;
     }
     const startId=route._fromPoi?.id ?? routeStartPoiId;
@@ -2134,11 +2209,14 @@ function wfDbg(level, source, message, meta) {
     }
     }
     applyEndpointViews();
-    await editPreviewScans(nodes,rtSweeps,route,sdk);
+    const excluded=await editPreviewScans(nodes,rtSweeps,route,sdk);
     // Saved route edits must not replace the POI's selected starting view.
     applyEndpointViews();
     if(navmeTourUrl && endpointScan(startId)){
       removeOpeningBacktrack(nodes,tourGroundPath,window.WFNavmeshRoute);
+    }
+    if(navmeTourUrl && route.source==='navmesh'){
+      addDistanceStops(nodes,tourGroundPath,rtSweeps,excluded,route.routing_profile==='step_free'||route._stepFree===true);
     }
     const ids = nodes.map(n => n.id);
     sweepIds = ids;
@@ -3755,7 +3833,11 @@ function wfDbg(level, source, message, meta) {
       if (navmeTourUrl && startView?.rotation && String(startView.sweepId)===String(sweepIds[0])) {
         options.rotation={x:startView.rotation.pitch,y:startView.rotation.yaw};
       }
-      if (!(await timedCameraMove(sweepIds[0], options, run))) return;
+      const pose=navmeTourUrl ? await planningSdk.Camera.getPose().catch(()=>null) : null;
+      if(!playbackCurrent(run))return;
+      const alreadyAtStart=pose && /inside|panorama/i.test(String(pose.mode))
+        && String(pose.sweep)===String(sweepIds[0]);
+      if (!alreadyAtStart && !(await timedCameraMove(sweepIds[0], options, run))) return;
       lastConfirmedSweep = sweepIds[0];
       if (tailMs && !(await playbackPhase(tailMs, () => playbackDelay(tailMs, run), run))) return;
       if (!navmeTourUrl && !startView && !(await timedFacing(0, run))) return;
@@ -5227,7 +5309,8 @@ function wfDbg(level, source, message, meta) {
         if(window.requestIdleCallback)requestIdleCallback(captureWhenIdle,{timeout:1500});
         else setTimeout(captureWhenIdle,250);
         const sweeps = await rtReadSweeps(sdk);
-        const scan = pose?.position ? rtNearestSweep(sweeps, pose.position) : null;
+        const scan = sweeps.find(s=>String(s.sid)===String(pose?.sweep))
+          || (pose?.position ? rtNearestSweep(sweeps, pose.position) : null);
         if (current() && scan && pose.rotation) savedPoiViews.set(String(poi.id), {
           poiId:String(poi.id),modelId:activeModel,sweepId:String(scan.sid),
           position:{...scan.position},
