@@ -1,11 +1,12 @@
 import * as THREE from 'three';
+import { showToast } from './toast.js';
 import { vegetationColor } from './navmesh-obstacles.mjs';
 import { paintConnectedBrush } from './navmesh-brush.mjs';
 import { createSurfaceIndex } from './navmesh-surface-index.mjs';
 import { init, importNavMesh, getNavMeshPositionsAndIndices } from 'recast-navigation';
 import { getCanvas, getCamera, frameCameraToBounds, getMultisetAnchor, raycastMapPoint } from '../ar/scene.js';
-import { fetchAllMedia, updateMediaRow, insertMediaRow } from '../services/supabase.js';
-import { compressNavmeshFile, uploadProjectMedia } from '../services/media-storage.js';
+import { fetchAllMedia, updateMediaRow, insertNavmeshRow } from '../services/supabase.js';
+import { saveEditedMesh } from '../services/media-storage.js';
 import { navmeshProfile, resolveMediaDisplayUrl, isNavmeshMediaRow } from '../ar/media.js';
 import { getPoiType } from '../config/poi-session.js';
 
@@ -54,6 +55,7 @@ export function mountNavmeshEditor(mapReady = Promise.resolve()) {
   document.body.append(panel);
   const [action,shape]=panel.querySelectorAll('select[aria-label]'), status=panel.querySelector('[role=status]');
   const undo=panel.querySelector('[data-undo]'),save=panel.querySelector('[data-save]'),generate=panel.querySelector('[data-generate]'),wireframe=panel.querySelector('[data-wireframe]');
+  let savedBytes;
   let row, overlay, outline, canvas, triangles, generatedSurfaceTriangles, links=[], clearance=1.6, climb=.25, start, last, snapshot, busy=false;
   const drawMode=panel.querySelector('[data-draw-mode]'),heightInput=panel.querySelector('[data-height]'),quality=panel.querySelector('[data-quality]');
   let profileSelect, dirty=false;
@@ -206,7 +208,7 @@ export function mountNavmeshEditor(mapReady = Promise.resolve()) {
       ray.setFromCamera(new THREE.Vector2((e.clientX-rect.left)/rect.width*2-1,-(e.clientY-rect.top)/rect.height*2+1),camera);
       const intersection=ray.intersectObject(overlay,false)[0];
       if(intersection)return getMultisetAnchor().worldToLocal(intersection.point);
-      if(action.value==='Set start'||action.value==='Set end')return null;
+      if(action.value!=='Pick drawing height')return null;
     }
     if(drawMode.value==='space'&&(action.value==='Draw'||action.value==='Erase')){
       const height=Number(heightInput.value);if(!Number.isFinite(height))return null;
@@ -500,12 +502,26 @@ export function mountNavmeshEditor(mapReady = Promise.resolve()) {
       option.disabled=false;
       if(option.disabled)option.textContent+=' · not uploaded';
     }
-    selector.onchange=()=>{
-      if(busy || !mayLeave()){selector.value=row?navmeshProfile(row):(selected.profile||'default');return;}
-      const matches=meshes.filter(item=>navmeshProfile(item)===selector.value);
+    const openProfile=profile=>{
+      const matches=meshes.filter(item=>navmeshProfile(item)===profile);
       const next=matches.find(item=>item.is_active!==false)||matches[0];
-      sessionStorage.setItem('navme-edit-mesh',JSON.stringify({...selected,id:next?.id,profile:selector.value}));
+      sessionStorage.setItem('navme-edit-mesh',JSON.stringify({...selected,id:next?.id,profile}));
       dispose();mountNavmeshEditor();
+    };
+    selector.onchange=()=>{
+      const target=selector.value;
+      selector.value=row?navmeshProfile(row):(selected.profile||'default');
+      if(busy)return;
+      if(!dirty&&!draftStops){openProfile(target);return;}
+      const dialog=document.createElement('dialog');
+      dialog.innerHTML='<form method="dialog"><p>Save changes to the current mesh before switching?</p><button value="keep" autofocus>Keep editing</button> <button value="save">Save and switch</button> <button value="discard">Discard and switch</button></form>';
+      panel.append(dialog);
+      dialog.addEventListener('close',async()=>{
+        const choice=dialog.returnValue;
+        dialog.remove();
+        if(choice==='discard'||(choice==='save'&&await saveMesh()))openProfile(target);
+      },{once:true});
+      dialog.showModal();
     };
     selector.disabled=false;
     if(!generatedOnly){
@@ -514,7 +530,8 @@ export function mountNavmeshEditor(mapReady = Promise.resolve()) {
       let bytes=new Uint8Array(await response.arrayBuffer());
       if(bytes[0]===31 && bytes[1]===139)bytes=new Uint8Array(await new Response(new Blob([bytes]).stream().pipeThrough(new DecompressionStream('gzip'))).arrayBuffer());
       await init();
-      const mesh=importNavMesh(bytes).navMesh;
+      savedBytes=bytes;
+    const mesh=importNavMesh(bytes).navMesh;
       try{
       links=elevatorLinks(mesh);
       for(let i=0;i<mesh.getMaxTiles();i++){
@@ -561,24 +578,24 @@ export function mountNavmeshEditor(mapReady = Promise.resolve()) {
   }
   async function saveMesh(){
     if(busy||!overlay)return;
-    if(draftStops){status.textContent='Finish or cancel the elevator stops before saving.';return;}
+    if(draftStops){status.textContent='Finish or cancel the elevator stops before saving.';showToast(status.textContent,'info');return false;}
     setBusy(true);
     try{
       status.textContent='Building the edited mesh…';
       const {bytes}=await runMeshJob('save');
       const file=new File([bytes],'edited-'+Date.now()+'.navmesh');
-      const packed=await compressNavmeshFile(file);
       const profile=profileSelect.value;
-      const uploaded=await uploadProjectMedia(packed.file,selected.project,profile==='step_free'?'navmesh_stepfree':'navmesh');
+      const uploaded=await saveEditedMesh(bytes,savedBytes,row?.media_url,selected.project,profile,file);
       const current=row&&(await fetchAllMedia({poiType:selected.project})).find(r=>String(r.id)===String(row.id));
       if(row && (!current || current.media_url!==row.media_url))throw Error('This mesh was replaced. Reopen it from Access.');
-      const replacement={poi_type:selected.project,media_url:uploaded.publicUrl,media_type:profile==='step_free'?'navmesh_stepfree':'navmesh',mime_type:'application/octet-stream',label:profile==='step_free'?'Generated no-stairs mesh':'Generated normal mesh',is_active:true,metadata:{...current?.metadata,routing_profile:profile,compression:packed.compressed?'gzip':'none',original_file_name:file.name,elevators}};
-      const updated=row?await updateMediaRow(row.id,replacement):await insertMediaRow(replacement);
+      const replacement={poi_type:selected.project,media_url:uploaded.publicUrl,media_type:profile==='step_free'?'navmesh_stepfree':'navmesh',mime_type:'application/octet-stream',label:profile==='step_free'?'Generated no-stairs mesh':'Generated normal mesh',is_active:true,metadata:{...current?.metadata,routing_profile:profile,compression:uploaded.compressed?'gzip':'none',original_file_name:file.name,elevators}};
+      const updated=row?await updateMediaRow(row.id,replacement,row.media_url):await insertNavmeshRow(replacement);
       if(!updated?.length)throw Error('The mesh was not saved. Check project access and retry.');
       row=updated[0];dirty=false;
       sessionStorage.setItem('navme-edit-mesh',JSON.stringify({...selected,id:row.id,profile}));
-      history.length=0;status.textContent='Replaced the selected '+(profile==='step_free'?'no-stairs':'normal')+' mesh. Wayfinding will use this saved version.';
-    }catch(e){status.textContent=e.message;}finally{if(!events.signal.aborted)setBusy(false);}
+      savedBytes=bytes;history.length=0;status.textContent=(profile==='step_free'?'Without stairs':'Stairs allowed')+' mesh saved for this project.';
+      showToast(status.textContent,'success');return true;
+    }catch(e){status.textContent='Mesh save failed. '+e.message;showToast(status.textContent,'error');return false;}finally{if(!events.signal.aborted)setBusy(false);}
   };
   save.onclick=saveMesh;
   load().catch(e=>status.textContent=e.message);

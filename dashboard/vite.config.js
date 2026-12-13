@@ -1,4 +1,5 @@
 import path from 'node:path';
+import {localMeshSave} from './scripts/local-mesh-save.mjs';
 import fs from 'node:fs';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { defineConfig } from 'vite';
@@ -166,6 +167,12 @@ function matterportMeshesProxyPlugin() {
   };
 }
 
+// Keep shared links (including meeting-point fragments) intact at the public root.
+function publicHome(html) {
+  const defaults = '<script>(function(){var u=new URL(location.href);for(var [key,value] of Object.entries({mp:"1",b:"uncc-main-campus",tourProvider:"navme"})){if(!u.searchParams.has(key))u.searchParams.set(key,value)}history.replaceState(history.state,"",u)})();</script>';
+  return html.replace('<head>', '<head>' + defaults);
+}
+
 function spaWayfindingDevFallbackPlugin() {
   return {
     name: 'spa-wayfinding-dev-fallback',
@@ -198,8 +205,9 @@ function spaWayfindingDevFallbackPlugin() {
       server.middlewares.use((req, res, next) => {
         const raw = req.url || '';
         const pathOnly = raw.split('?')[0];
-        if (req.method !== 'GET' || !(pathOnly === '/wayfinding' || pathOnly.startsWith('/wayfinding/'))) return next();
-        const suffix = pathOnly === '/wayfinding' || pathOnly === '/wayfinding/' ? 'index.html' : pathOnly.slice('/wayfinding/'.length);
+        const home = pathOnly === '/' || pathOnly === '/index.html';
+        if (!['GET','HEAD'].includes(req.method) || !(home || pathOnly === '/wayfinding' || pathOnly.startsWith('/wayfinding/'))) return next();
+        const suffix = home || pathOnly === '/wayfinding' || pathOnly === '/wayfinding/' ? 'index.html' : pathOnly.slice('/wayfinding/'.length);
         const file = path.resolve(viewerDir, suffix);
         if (!file.startsWith(viewerDir + path.sep) || !fs.existsSync(file) || !fs.statSync(file).isFile()) { res.statusCode = 404; res.end('Wayfinding asset not found'); return; }
         res.statusCode = 200; res.setHeader('Content-Type', mime[path.extname(file).toLowerCase()] || 'application/octet-stream');
@@ -220,7 +228,7 @@ function spaWayfindingDevFallbackPlugin() {
             body=Buffer.from(body.toString().replace('<script src="./player.js', '<script>Object.assign(window.NAVME_TOUR_CONFIG,'+config+');</script><script src="./player.js'));
           }
         }
-        res.end(body);
+        res.end(home ? publicHome(body.toString()) : body);
       });
       // The copied viewer contains a few same-origin public API requests. Proxy
       // those to the local Wayfinding API so viewer-data, categories and route
@@ -292,6 +300,7 @@ function matterportTagsProxyPlugin() {
 export default defineConfig({
   worker: { format: 'es' },
   plugins: [
+    localMeshSave(),
     {name:'photo-locator-hosted-config',writeBundle(){
       const endpoint = process.env.VITE_PHOTO_LOCATE_URL || '';
       if(endpoint && new URL(endpoint).protocol !== 'https:') throw new Error('Hosted photo locator must use HTTPS');
@@ -319,11 +328,13 @@ export default defineConfig({
         // Render/Cloudflare: missing SPA paths should still serve the app shell.
         fs.copyFileSync(indexHtml, path.join(distDir, '404.html'));
         // Explicit copies help hosts that do not apply render.yaml rewrites for /access.
-        for (const dir of ['access', 'media']) {
+        for (const dir of ['access', 'access/studio', 'media', 'analytics']) {
           const targetDir = path.join(distDir, dir);
           fs.mkdirSync(targetDir, { recursive: true });
           fs.copyFileSync(indexHtml, path.join(targetDir, 'index.html'));
         }
+        const viewer = fs.readFileSync(path.join(distDir,'wayfinding','index.html'),'utf8');
+        fs.writeFileSync(indexHtml,publicHome(viewer));
         const logo = path.join(__dirname, 'public', 'NavMe_wb.png');
         if (fs.existsSync(logo)) {
           fs.copyFileSync(logo, path.join(distDir, 'favicon.ico'));

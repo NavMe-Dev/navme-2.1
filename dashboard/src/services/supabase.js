@@ -807,6 +807,10 @@ export async function fetchAllMedia(opts = {}) {
   return rows;
 }
 
+export function insertNavmeshRow(body) {
+  return mutate('POST', 'navme_media', withOwnershipInsert(body));
+}
+
 export function insertMediaRow(body) {
   const poiType = String(body.poi_type ?? getPoiType() ?? '').trim();
   if (!poiType) {
@@ -844,9 +848,9 @@ export function insertMediaRow(body) {
   );
 }
 
-export function updateMediaRow(id, data) {
-  // navme_media has no updated_at column in the dashboard database.
-  return mutate('PATCH', `navme_media?id=eq.${encodeURIComponent(id)}`, data);
+export function updateMediaRow(id, data, previousUrl) {
+  const version = previousUrl ? '&media_url=eq.' + encodeURIComponent(previousUrl) : '';
+  return mutate('PATCH', `navme_media?id=eq.${encodeURIComponent(id)}${version}`, data);
 }
 
 /** Space links use the columns shared by the localhost and published media schemas. */

@@ -14,25 +14,28 @@ services:
         destination: /3d-view/index.html
       - type: rewrite
         source: /access
-        destination: /index.html
+        destination: /access/index.html
       - type: rewrite
         source: /access/*
-        destination: /index.html
+        destination: /access/index.html
       - type: rewrite
         source: /media
-        destination: /index.html
+        destination: /access/index.html
       - type: rewrite
         source: /media/*
-        destination: /index.html
+        destination: /access/index.html
       - type: rewrite
         source: /c
-        destination: /index.html
+        destination: /access/index.html
       - type: rewrite
         source: /c/*
+        destination: /access/index.html
+      - type: rewrite
+        source: /
         destination: /index.html
       - type: rewrite
         source: /*
-        destination: /index.html
+        destination: /access/index.html
     envVars:
       - key: NODE_VERSION
         value: '20'

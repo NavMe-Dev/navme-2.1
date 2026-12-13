@@ -1221,8 +1221,13 @@ body:not(.large) .route-summary .route-actions-primary .route-share{width:32px;h
  body:not(.large) .sheet.route-summary .handle{padding:7px 0 5px}
 }
 
-/* Navigation and arrival banners use equal safe-area margins. */
-.route-guidance{left:max(10px,env(safe-area-inset-left,0px));right:max(10px,env(safe-area-inset-right,0px));width:auto;max-width:none}
+@media (max-width:767px){
+  .route-guidance{left:max(10px,env(safe-area-inset-left,0px));right:max(10px,env(safe-area-inset-right,0px));width:auto;max-width:none}
+}
+@media (min-width:768px){
+  .mp-overlay{padding:0}
+  .mp-panel{max-width:none;min-width:0;margin:0;border-radius:0}
+}
 
 /* Secondary panels match the compact campus UI without iPhone input zoom. */
 body.nav #btnAmenities,body.nav #btnMe,body.route-guidance-active #btnAmenities,body.route-guidance-active #btnMe{display:none!important}

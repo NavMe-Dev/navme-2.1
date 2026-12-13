@@ -176,7 +176,7 @@ export function initUserAnalyticsPage(container) {
           <span class="theme-toggle-icon theme-toggle-icon--sun">${iconSun()}</span>
           <span class="theme-toggle-icon theme-toggle-icon--moon">${iconMoon()}</span>
         </button>
-        <a href="/" class="btn-secondary">← ${BRAND_NAME}</a>
+        <a href="/access/studio" class="btn-secondary">← ${BRAND_NAME}</a>
         <button type="button" class="btn-logout" id="ua-logout">${t('userAnalyticsPage.logOut')}</button>
       </div>
     </header>

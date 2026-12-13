@@ -50,7 +50,7 @@ export function initMediaAdminPage(container) {
           <span class="theme-toggle-icon theme-toggle-icon--sun">${iconSun()}</span>
           <span class="theme-toggle-icon theme-toggle-icon--moon">${iconMoon()}</span>
         </button>
-        <a href="/" class="btn-secondary">${t('mediaAdmin.backToBrand', { brand: BRAND_NAME })}</a>
+        <a href="/access/studio" class="btn-secondary">${t('mediaAdmin.backToBrand', { brand: BRAND_NAME })}</a>
         <button type="button" class="btn-logout" id="media-admin-logout">${t('mediaAdmin.logout')}</button>
       </div>
     </header>

@@ -119,7 +119,7 @@ export function initWayfindingPage(container) {
   page.className = 'wf-page';
   page.innerHTML = `
     <header class="wf-bar">
-      <a href="/" class="wf-back" aria-label="${t('wayfindingPage.backAriaLabel')}">
+      <a href="/access/studio" class="wf-back" aria-label="${t('wayfindingPage.backAriaLabel')}">
         <span class="wf-back-chevron" aria-hidden="true">‹</span>
         <img src="/NavMe_wb.png" alt="${BRAND_NAME}" class="wf-bar-logo" />
       </a>

@@ -329,7 +329,7 @@ export function initAccessControlPage(container) {
           <span class="access-icon-slot" aria-hidden="true">${iconDownload()}</span>
           <span>Download Supabase</span>
         </button>
-        <a href="/" class="topbar-action-btn access-editor-link btn-ripple-host" title="${t('accessControl.header.backToBrand', { brand: BRAND_NAME })}">
+        <a href="/access/studio" class="topbar-action-btn access-editor-link btn-ripple-host" title="${t('accessControl.header.backToBrand', { brand: BRAND_NAME })}">
           <span class="access-icon-slot" aria-hidden="true">${iconArrowLeft()}${iconEditor3d()}</span>
           <span>${BRAND_NAME}</span>
         </a>
@@ -1296,7 +1296,7 @@ export function initAccessControlPage(container) {
       forceGeometricMesh: Boolean(navmeshEditor),
       organizationId: getDefaultOrganizationId(),
     });
-    window.location.href = navmeshEditor ? '/?editor=navmesh' : '/';
+    window.location.href = navmeshEditor ? '/access/studio?editor=navmesh' : '/access/studio';
   }
 
   function launch2dEditor(login) {
@@ -2850,7 +2850,7 @@ export function initAccessControlPage(container) {
 
   page.querySelector('#access-logout').addEventListener('click', () => {
     clearSuperadminSession();
-    window.location.href = '/';
+    window.location.href = '/access';
   });
 
   page.querySelector('#btn-add-project').addEventListener('click', () => openProjectDialog());

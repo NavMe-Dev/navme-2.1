@@ -1,7 +1,7 @@
 import "./master-login-bridge.js";
 /**
  * NavMe Spatial Studio — POI editor + media (NavMe enterprise UI).
- * Routes: `/` editor, `/media` manager, `/access` superadmin, `/analytics` user analytics,
+ * Routes: `/` public wayfinding, `/access/studio` editor, `/media` manager, `/access` superadmin, `/analytics` user analytics,
  *         `/wayfinding` route planner, `/c/:id` credentials.
  */
 import './styles/global.css';
@@ -205,6 +205,8 @@ if (appRoute === 'media-admin') {
   initWayfindingPage(app);
 } else if (appRoute === 'credential') {
   initCredentialPage(app);
+} else if (!hasSuperadminSession() && !getProjectSession() && !getPendingProjectLogin()) {
+  window.location.replace('/access');
 } else {
   bootEditor(app);
 }

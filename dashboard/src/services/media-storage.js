@@ -3,6 +3,7 @@
  */
 
 import { getSupabaseAnonKey, getSupabaseUrl, isSupabaseConfigured } from './supabase.js';
+import { encodeMeshDelta } from './mesh-delta.mjs';
 import { buildStorageObjectPath } from '../utils/media-files.js';
 
 const BUCKET = 'project-media';
@@ -149,5 +150,34 @@ export async function deleteProjectMediaFile(objectPath) {
 
   if (!res.ok) {
     throw new Error(`Could not delete file from storage (${res.status})`);
+  }
+}
+
+export async function saveEditedMesh(bytes, base, baseUrl, poiType, profile, file) {
+  const kind = profile === 'step_free' ? 'navmesh_stepfree' : 'navmesh';
+  if (import.meta.env.DEV && ['localhost','127.0.0.1','[::1]'].includes(location.hostname)) {
+    ensureConfig();
+    const path = buildStorageObjectPath(poiType, kind, file.name);
+    const allowedBase = base && baseUrl && baseUrl.startsWith(storageUrl().replace(/\/$/, '')+'/storage/v1/object/public/project-media/');
+    const patch = encodeMeshDelta(allowedBase ? base : new Uint8Array(), bytes);
+    const digest = new Uint8Array(await crypto.subtle.digest('SHA-256', bytes));
+    const headers = {apikey:storageKey(), 'x-mesh-path':path, 'x-mesh-digest':Array.from(digest,b=>b.toString(16).padStart(2,'0')).join('')};
+    if (allowedBase) headers['x-mesh-base'] = baseUrl;
+    let body = patch;
+    if (typeof CompressionStream === 'function') {
+      body = await new Response(patch.stream().pipeThrough(new CompressionStream('gzip'))).blob();
+      headers['x-mesh-encoding']='gzip';
+    }
+    const response = await fetch('/__navme-mesh-save',{method:'POST',headers,body});
+    if (!response.ok) throw Error(await response.text() || 'Local mesh upload failed');
+    return { publicUrl:getPublicMediaUrl(path), compressed:true };
+  }
+  const packed = await compressNavmeshFile(file);
+  for (let attempt=0;;attempt++) {
+    try { return {...await uploadProjectMedia(packed.file,poiType,kind), compressed:packed.compressed}; }
+    catch(error) {
+      if(attempt>=2 || !/network error|Storage upload (429|5\d\d)/i.test(error.message))throw error;
+      await new Promise(resolve=>setTimeout(resolve,500*(attempt+1)));
+    }
   }
 }
