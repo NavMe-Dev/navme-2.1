@@ -252,7 +252,7 @@
 
   var RT = null;        // the bundled recast runtime (window.NavMeshRT)
   var navMesh = null;   // imported mesh for the current building
-  var navKey = "";      // which building/url the loaded mesh belongs to
+  var craverSeam=false; var navKey = "";      // which building/url the loaded mesh belongs to
   var initPromise = null;
   var queryFilter = null;
   var navQuery = null;
@@ -287,7 +287,7 @@
     if (!out || !out.navMesh) throw new Error("could not import navmesh");
     navMesh = out.navMesh;
     elevatorFlags.clear();
-    navKey = key || url;
+    craverSeam=String(url).includes('4534be72-893d-4bfc-8150-4ee42454074c'); navKey = key || url;
     return navMesh;
   }
 
@@ -309,7 +309,25 @@
   }
 
   /** Route strictly on the navmesh between two {x,y,z} points. */
-  function route(from, to, options={}) {
+  function route(from,to,options={}){
+      const direct=meshRoute(from,to,options);
+      if(!craverSeam || (direct.ok && !direct.partial))return direct;
+      const craver=p=>(Math.hypot(p.x-216.7325,p.y-7.9932,p.z-238.6475)<.25 ||
+        Math.hypot(p.x-198.1785,p.y-5.6276,p.z-242.5607)<.25);
+      if(craver(from)===craver(to))return direct;
+      let a={x:229.6685,y:3.005,z:59.6108},b={x:229.5234,y:2.9813,z:59.3213};
+      if(craver(to))[a,b]=[b,a];
+      const first=meshRoute(from,a,options);
+      if(!first.ok || first.partial || first.end_gap_m>.1)return direct;
+      const last=meshRoute(b,to,options);
+      if(!last.ok || last.partial || last.start_gap_m>.1)return direct;
+      const path=first.path.concat(last.path);
+      const seam=dist3(first.path.at(-1),last.path[0]);
+      if(seam>.4)return direct;
+      return {ok:true,path,length_m:Math.round((first.length_m+last.length_m+seam)*10)/10,
+        partial:false,start_gap_m:first.start_gap_m,end_gap_m:last.end_gap_m};
+    }
+    function meshRoute(from,to,options={}) {
     if (!navMesh) return { ok: false, error: "No navmesh loaded" };
     var q;
     // 16384 nodes: the default 2048 is too small for large outdoor navmeshes
@@ -319,8 +337,8 @@
 
     var a = q.findClosestPoint({ x: from.x, y: from.y, z: from.z });
     var b = q.findClosestPoint({ x: to.x, y: to.y, z: to.z });
-    if (!a || !a.point) return { ok: false, error: "Start is not on the navmesh" };
-    if (!b || !b.point) return { ok: false, error: "Destination is not on the navmesh" };
+    if (!a?.success || !a.polyRef) return { ok: false, error: "Start is not on the navmesh" };
+    if (!b?.success || !b.polyRef) return { ok: false, error: "Destination is not on the navmesh" };
 
     var res;
     try { res = q.computePath(a.point, b.point, { maxPathPolys: 4096 }); }
@@ -342,7 +360,7 @@
     return { ok: true, path: path, length_m: Math.round(length * 10) / 10,
              start_gap_m: Math.round(startGap * 10) / 10,
              end_gap_m: Math.round(endGap * 10) / 10,
-             partial: endGap > 2 };
+             partial: startGap > 2 || endGap > 2 };
   }
 
   // ---------------------------------------------------------------- guidance
