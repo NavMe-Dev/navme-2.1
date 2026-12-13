@@ -290,6 +290,7 @@ export async function createSurfaceTravel({host,assetUrl,S,mobile,onPose,preferP
   let wantedPhotos=new Set();
   const pendingPhotos=new Map();
   function requestPhoto(id,stats){
+    if(!S[id])throw new Error('Unavailable panorama '+id);
     if(panoramas.has(id))return Promise.resolve();
     if(!pendingPhotos.has(id)){
       const task=panorama(id,stats).then(photo=>{

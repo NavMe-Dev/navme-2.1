@@ -11,7 +11,7 @@ function setup({fail=false, pending=false, ios=false, provider="hybrid"}={}) {
   const frame=node();frame.id='mpFrame';body.appendChild(frame);
   const native={disconnect(){disconnected++}},navme={name:'navme'};
   const ctx={URL,URLSearchParams,location:{search:"?tourProvider="+provider},console:{warn(){}},document:{body,createElement:node},window:{MP_SDK:{connect:async()=>{connects++;return native}}},
-    isIOSClient:()=>ios,viewerIdentity:()=> 'building',navmeTourUrl:'https://navme-maps.onrender.com/maps/uncc-main-campus/',mpSdk:navme,focusGen:0,
+    isIOSClient:()=>ios,viewerIdentity:()=> 'building',navmeTourUrl:'https://navme-maps.onrender.com/maps/gcu-omr/',mpSdk:navme,focusGen:0,
     $:id=>elements.find(x=>x.id===id),cancelWalkTo(){},cancelPlayback(){},toast(){},resolveConfig:async()=>({applicationKey:'public-key',modelId:'resolved-model'}),
     showcaseUrl:(_,s)=>'https://my.matterport.com/show/?m=model'+(s?'&ss='+s:''),loadSdkScript:async()=>{},waitPlaying:()=>ready,
     getLiveConnection:()=>({sdk:ctx.mpSdk,iframe:ctx.$('mpFrame')}),setTimeout(fn){timers.set(++timer,fn);return timer},clearTimeout(id){timers.delete(id)}};
@@ -28,17 +28,12 @@ test('no eager Matterport load; repeated selection uses one session; route exit 
   assert.equal((await c.enterMatterportRoute()).sdk,x.native);assert.equal(x.counts().connects,1);await c.returnToNavme();c.disposeHybrid();
 });
 test('failed preparation leaves NavMe usable and releases failed iframe',async()=>{const x=setup({fail:true});assert.equal(await x.ctx.enterMatterportRoute(),null);assert.equal(x.ctx.mpSdk,x.navme);assert.equal(x.frame.id,'mpFrame');assert.equal(x.counts().disconnected,1)});
-test('hybrid routes use the VR panorama model for UNCC and the configured model elsewhere',async()=>{
-  for (const [slug,model] of [['uncc-main-campus','4Lo8wcNHtxM'],['gcu-omr','kQBN52JqFE9']]) {
-    const x=setup();
-    x.ctx.resolveConfig=async()=>({applicationKey:'public-key',modelId:'kQBN52JqFE9'});
-    x.ctx.navmeTourUrl='https://navme-maps.onrender.com/maps/'+slug+'/';
-    await x.ctx.warmMatterport('original-sweep');
-    const url=new URL(x.elements.find(node=>node.id==='mpWarmFrame').src);
-    assert.equal(url.searchParams.get('m'),model);
-    assert.equal(url.searchParams.get('ss'),'original-sweep');
-    x.ctx.disposeHybrid();
-  }
+test('UNCC keeps hybrid routes in the player that excludes unavailable scans',async()=>{
+  const x=setup();
+  x.ctx.navmeTourUrl='https://navme-maps.onrender.com/maps/uncc-main-campus/';
+  assert.equal(await x.ctx.warmMatterport('original-sweep'),null);
+  assert.equal((await x.ctx.enterMatterportRoute()).sdk,x.navme);
+  assert.equal(x.counts().connects,0);
 });
 test('cancel during loading cannot activate a late Matterport result',async()=>{const x=setup({pending:true});const work=x.ctx.enterMatterportRoute();await new Promise(setImmediate);x.ctx.returnToNavme();x.resolveReady(true);assert.equal(await work,null);assert.equal(x.ctx.mpSdk,x.navme);x.ctx.disposeHybrid()});
 test('idle expiry releases prepared renderer',async()=>{const x=setup();await x.ctx.warmMatterport();for(const fn of [...x.timers.values()])fn();assert.equal(x.counts().disconnected,1);assert.equal(x.ctx.mpSdk,x.navme)});

@@ -76,6 +76,10 @@ require([
       // swapping UI chrome text.
       J("/api/v1/public/buildings/" + encodeURIComponent(wfSlug()) + "/translations").catch(() => ({ poi_names: {}, category_names: {} }))]); })
     .then(([georef, floorsData, nav, walkgrid, pois, rawGraph, navmesh, navmePois, navmeCategories, navmeStairChains, navmeShops, arRef, navmeTranslations]) => {
+      if (wfSlug() === 'uncc-main-campus') {
+        nav = window.UnccScanExclusions.filterGraph(nav);
+        rawGraph = window.UnccScanExclusions.filterGraph(rawGraph);
+      }
       if (!floorsData) floorsData = lightweightFloors(georef, nav);
       if ((!Array.isArray(navmePois) || !navmePois.length) && Array.isArray(CFG.pois) && CFG.pois.length) {
         const toNavmeShape = (p) => ({

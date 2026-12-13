@@ -1198,7 +1198,7 @@ function wfDbg(level, source, message, meta) {
     return p.step_free_from_parking ? `<span class="badge sf" title="${esc(t("viewer.stepFreeTitle"))}"><span class="ms">accessible</span>${short ? t("viewer.stepFreeShort") : t("viewer.stepFreeAccess")}</span>`
       : `<span class="badge st" title="${esc(t("viewer.stepsTitle"))}"><span class="ms">stairs</span>${short ? t("viewer.stepsShort") : t("viewer.stepsOnRoute")}</span>`;
   }
-  function thumbFor(nodeId) { return thumbs.has(nodeId) ? WF.D(`thumbs/${nodeId}.jpg`) : null; }
+  function thumbFor(nodeId) { return !window.UnccScanExclusions?.blocksRouteId(nodeId) && thumbs.has(nodeId) ? WF.D(`thumbs/${nodeId}.jpg`) : null; }
   let poiPhotoHydrateTimer = 0;
   let poiPhotoNodes = [];
   function hydrateMatterportPoiPhotos(attempt) {
@@ -2121,7 +2121,7 @@ function wfDbg(level, source, message, meta) {
     // rarely passes through a node literally tagged kind:"sweep". The real sweep positions
     // (990 of them here) live on the full nav graph, so search that instead.
     let best = null, bd = 1e9;
-    ((wf.nav && wf.nav.nodes) || S.route.nodes || []).forEach(n => { if (n.kind !== "sweep") return; const d = Math.hypot(n.x - pt.x, n.y - pt.y) + (n.floor === pt.floor ? 0 : 3); if (d < bd) { bd = d; best = n; } });
+    ((wf.nav && wf.nav.nodes) || S.route.nodes || []).forEach(n => { if (n.kind !== "sweep" || window.UnccScanExclusions?.blocksRouteId(n.id)) return; const d = Math.hypot(n.x - pt.x, n.y - pt.y) + (n.floor === pt.floor ? 0 : 3); if (d < bd) { bd = d; best = n; } });
     return best;
   }
 

@@ -720,7 +720,7 @@
    * isn't on the backend's path at all.
    */
   function backendPathFrom(fromSweep, toSweep) {
-    if (backendSweepIds.length < 2) return null;
+    if (backendSweepIds.length < 2 || backendSweepIds.some(id=>window.UnccScanExclusions?.blocksRouteId(id))) return null;
     var idx = backendSweepIds.indexOf(fromSweep.sid);
     if (idx < 0) return null;
     var pathIds = backendSweepIds.slice(idx);
@@ -2487,11 +2487,15 @@
 
   async function open(route) {
     const pendingOpen = ++openGen;
+    const uncc = window.UnccScanExclusions?.isCurrentCampus();
+    if (uncc && !window.MpPreview?.getLiveConnection(true)) {
+      if (!await window.MpPreview?.showBackground() || pendingOpen !== openGen) return;
+    }
     if (window.MpPreview?.enterMatterportRoute) {
       const connection = await window.MpPreview.enterMatterportRoute();
       if (pendingOpen !== openGen) return;
       if (connection) return openUsingLiveConnection(route, connection);
-      if (document.body.classList.contains("navme-tour-bg")) return;
+      if (uncc || document.body.classList.contains("navme-tour-bg")) return;
     }
     var live = window.MpPreview && window.MpPreview.getLiveConnection && window.MpPreview.getLiveConnection();
     if (live) return openUsingLiveConnection(route, live);

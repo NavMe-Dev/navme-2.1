@@ -39,8 +39,9 @@ const useVrPoses = CFG.panoramaSourceModelId === '4Lo8wcNHtxM';
 const vrTiles = new Map();
 function A(path) {
   if (!path.startsWith('tiles/')) return AB + path;
-  if (!useVrPoses) return (PB || AB) + path;
   const [, scan, suffix] = /^tiles\/(\d+)(.*)$/.exec(path);
+  if (!S?.[Number(scan)]) throw new Error('Unavailable panorama ' + scan);
+  if (!useVrPoses) return (PB || AB) + path;
   const tile = vrTiles.get(Number(scan));
   if (!PB || tile === undefined) throw new Error('Missing VR panorama for scan ' + scan);
   return PB + 'tiles/' + pad(tile) + suffix;
@@ -71,7 +72,7 @@ function fmtImperial(m){let inch=m/0.0254,ft=Math.floor(inch/12);inch=Math.round
 const fmtDist=m=>`${m.toFixed(2)} m · ${fmtImperial(m)}`;
 
 /* ---------- state ---------- */
-let M,S,NB={},ROOMS=[],ROOM_BY_ID={},ROOM_OF={},FLOORS=[],viewer,cur=-1,mode=MODES.INSIDE,PLAN,TOUR=[];
+let M,S,activeScans,NB={},ROOMS=[],ROOM_BY_ID={},ROOM_OF={},FLOORS=[],viewer,cur=-1,mode=MODES.INSIDE,PLAN,TOUR=[];
 layoutClass();syncModeClass(mode);
 const cam=()=>{const s=S[cur];return[s.x,s.y,s.z]};
 
@@ -241,7 +242,7 @@ $('#tagpop .x').onclick=()=>closeTag();
 async function refreshVoiceStrings(){if(!API.Voice||!API.Voice.getStrings)return;try{voiceLang=API.Voice.getLanguage();voiceStrings=await API.Voice.getStrings(voiceLang);if(openTagId)$('#tagpop').style.display!=='none'&&openTag(openTagId,openTagEl);}catch(e){}}
 const uid=()=>'t'+Date.now().toString(36)+Math.random().toString(36).slice(2,6);
 async function bestViewSweep(P){ // nearest sweep with clear line of sight to P
-  const cand=S.map(s=>({s,d:Math.hypot(s.x-P[0],s.y-P[1])})).sort((a,b)=>a.d-b.d).slice(0,8);
+  const cand=activeScans.map(s=>({s,d:Math.hypot(s.x-P[0],s.y-P[1])})).sort((a,b)=>a.d-b.d).slice(0,8);
   for(const {s,d} of cand){if(d>10)break;try{const D=await loadDepth(s.id,false);const v=sub(P,[s.x,s.y,s.z]);const dd=sampleDepth(D,norm(v));if(!dd||dd>len(v)-0.35)return s.id;}catch(e){}}
   return cand[0].s.id;}
 
@@ -250,7 +251,7 @@ let moving=null;
 function visibleFromCur(s){if(NB[cur]&&NB[cur].includes(s.id))return true;const D=depthLo.get(cur);if(!D)return false;
   const v=sub([s.x,s.y,s.z],cam()),d=len(v);if(d>25)return false;const dd=sampleDepth(D,norm(v));return dd>0&&dd>d-0.5;}
 function sweepForPoint(P){const c=S[cur],dc=Math.hypot(c.x-P[0],c.y-P[1]);let best=null,bs=1e9;
-  for(const s of S){if(s.id===cur)continue;const d=Math.hypot(s.x-P[0],s.y-P[1]);if(d>dc-0.25)continue;
+  for(const s of activeScans){if(s.id===cur)continue;const d=Math.hypot(s.x-P[0],s.y-P[1]);if(d>dc-0.25)continue;
     if(!visibleFromCur(s))continue;const score=d+0.08*Math.hypot(s.x-c.x,s.y-c.y);if(score<bs){bs=score;best=s.id;}}
   if(best==null){ // click between camera and the next sweep: step to the visible neighbour best aligned with the click direction
     const dir=norm([P[0]-c.x,P[1]-c.y,0]);let ba=40;
@@ -397,7 +398,7 @@ function previewCameraPath(surface,ids,stops,distancePauses=false,reserved=new S
   const photos=flightCameraPath(ids,stops).map(surface.capturePose);
   if(!distancePauses || photos.length<2)return photos;
   const spacing=20.1168;
-  const scans=S.map(surface.capturePose);
+  const scans=activeScans.map(surface.capturePose);
   const points=[photos[0]],used=reserved;
   for(let i=1;i<photos.length;i++){
     const a=photos[i-1],b=photos[i];
@@ -426,7 +427,9 @@ function previewCameraPath(surface,ids,stops,distancePauses=false,reserved=new S
 }
 
 async function goTo1(id,opts={}){
-  id=+id;if(!(id>=0&&id<S.length))throw new Error('unknown sweep '+id);
+  id=+id;if(!Number.isInteger(id)||!S[id])throw new Error('Unavailable sweep '+id);
+  if(opts.path?.some(scan=>!S[scan]) || opts.plannedVisits?.some(stop=>!S[stop.id] || (stop.photoId!=null && !S[stop.photoId])) ||
+     opts.scanStops?.some(stop=>!S[stop.id])) throw new Error('Route contains an unavailable sweep');
   if(mode===MODES.DOLLHOUSE&&!opts.fromDollhouse&&!['instant','transition.instant'].includes(opts.transition))
     return enterWalkthroughFromDollhouse(id,{...opts,queued:true});
   let kind=String(opts.transition||'fly').replace(/^transition\./,'');
@@ -599,7 +602,7 @@ function sweepInCone(dir,maxAng){
   const maxA=(maxAng!=null?maxAng:40)*D2R;
   let best=null,bs=1e9;
   const neigh=new Set(NB[cur]||[]);
-  for(const s of S){
+  for(const s of activeScans){
     if(s.id===cur)continue;
     if(!neigh.has(s.id)&&!visibleFromCur(s))continue;
     const v=norm([s.x-c.x,s.y-c.y,0]);
@@ -613,7 +616,7 @@ let ringSweep=-1,ringIds=[];
 function nearbyFloorScans(){
   if(ringSweep!==cur){
     const current=S[cur];
-    ringIds=S.filter(s=>s.id!==cur&&Math.abs(s.z-current.z)<1.5)
+    ringIds=activeScans.filter(s=>s.id!==cur&&Math.abs(s.z-current.z)<1.5)
       .map(s=>({id:s.id,d:Math.hypot(s.x-current.x,s.y-current.y,s.z-current.z)}))
       .filter(s=>s.d>.4&&s.d<10).sort((a,b)=>a.d-b.d).slice(0,8).map(s=>s.id);
     ringSweep=cur;
@@ -639,7 +642,7 @@ function editableScans(){
     candidateExclusions=exclusions;candidateScope=scope;
     const hidden=new Set(JSON.parse(exclusions));
     const neighbors=new Set(NB[cur]||[]);
-    candidateIds=S.filter(s=>s.id!==cur && !hidden.has(String(s.id)) && !hidden.has('s'+s.id) && !hidden.has(String(s.matterport_id)) && ((scope!=='browse' && Math.abs(s.floor-S[cur].floor)<=3 && Math.abs(s.z-S[cur].z)<=3 && Math.hypot(s.x-S[cur].x,s.y-S[cur].y)<=8 && visibleFromCur(s)) ||
+    candidateIds=activeScans.filter(s=>s.id!==cur && !hidden.has(String(s.id)) && !hidden.has('s'+s.id) && !hidden.has(String(s.matterport_id)) && ((scope!=='browse' && Math.abs(s.floor-S[cur].floor)<=3 && Math.abs(s.z-S[cur].z)<=3 && Math.hypot(s.x-S[cur].x,s.y-S[cur].y)<=8 && visibleFromCur(s)) ||
       (scope==='browse' && (neighbors.has(s.id) || (Math.abs(s.floor-S[cur].floor)<=0.7 && visibleFromCur(s)))))).map(s=>s.id);
     if(scope!=='browse'){
       candidateIds.sort((a,b)=>Math.hypot(S[a].x-S[cur].x,S[a].y-S[cur].y)-Math.hypot(S[b].x-S[cur].x,S[b].y-S[cur].y));
@@ -678,7 +681,7 @@ function distantEditStep(direction){
   if(id==null){
     // Sparse scan exports can omit links across a doorway or raised landing.
     // Allow a nearby panorama pick, but never fabricate a flight through geometry.
-    const nearby=S.filter(scan=>scan.id!==cur && allowed(scan) && Math.hypot(scan.x-origin.x,scan.y-origin.y)<=25);
+    const nearby=activeScans.filter(scan=>scan.id!==cur && allowed(scan) && Math.hypot(scan.x-origin.x,scan.y-origin.y)<=25);
     const spatialId=adjacentInDirection(nearby,origin,direction);
     return spatialId==null?null:{id:spatialId,unlinked:true};
   }
@@ -770,7 +773,7 @@ function nearestSweepWorld(view,cx,cy,radius){
   const pt=view.svg.createSVGPoint();pt.x=cx;pt.y=cy;
   const w=pt.matrixTransform(ctm.inverse());const P=[w.x,-w.y];
   let best=null,bd=radius;
-  for(const s of S){if(view.floorSeq!=null&&s.floorSequence!==view.floorSeq)continue;
+  for(const s of activeScans){if(view.floorSeq!=null&&s.floorSequence!==view.floorSeq)continue;
     const dd=Math.hypot(s.x-P[0],s.y-P[1]);if(dd<bd){bd=dd;best=s.id;}}
   return best;}
 function bindSvgTap(view,opts){
@@ -864,17 +867,17 @@ function planSVG(host,opts){
     if(!opts.small){const t=svgEl('text',{x:r.label[0],y:-r.label[1],class:'rl'+(r.scanned?'':' un')},lg);t.textContent=r.name;
       const n=svgEl('tspan',{x:r.label[0],dy:0.6,class:'n'},t);n.textContent=r.number+(r.scanned?'':' · not scanned');}}
   const dots={};const R=opts.small?(IS_TOUCH?0.42:0.28):(IS_TOUCH?1.05:0.8);
-  for(const s of S){const c=svgEl('circle',{cx:s.x,cy:-s.y,r:R,class:'sd'},sg);dots[s.id]=c;c.style.cursor='pointer';c.addEventListener('click',e=>{e.stopPropagation();goTo(s.id,{});});}
+  for(const s of activeScans){const c=svgEl('circle',{cx:s.x,cy:-s.y,r:R,class:'sd'},sg);dots[s.id]=c;c.style.cursor='pointer';c.addEventListener('click',e=>{e.stopPropagation();goTo(s.id,{});});}
   const wedge=svgEl('path',{fill:'rgba(229,57,53,.35)'},me),dot=svgEl('circle',{r:opts.small?0.55:1.5,class:'me'},me);
   return{svg,g,polys,dots,wedge,dot,scan,lg,tg,links,R,floorSeq:null};}
 let mini,fpv,fpVB;
 function setPlanFloor(v,seq){const f=M.floorplans?.find(p=>p.sequence===seq);if(!v||!f||v.floorSeq===seq)return;
   v.floorSeq=seq;v.scan.setAttribute('href',A(f.image));
   for(const k of ['x','y','width','height'])v.scan.setAttribute(k,f[k]);
-  for(const s of S)v.dots[s.id].style.display=s.floorSequence===seq?'':'none';
+  for(const s of activeScans)v.dots[s.id].style.display=s.floorSequence===seq?'':'none';
   v.dot.style.display=cur>=0&&S[cur].floorSequence===seq?'':'none';
   v.wedge.style.display=v.dot.style.display;
-  if(v===fpv){const points=S.filter(s=>s.floorSequence===seq);if(points.length){
+  if(v===fpv){const points=activeScans.filter(s=>s.floorSequence===seq);if(points.length){
     const xs=points.map(s=>s.x),ys=points.map(s=>-s.y),pad=8;
     fpVB=[Math.min(...xs)-pad,Math.min(...ys)-pad,Math.max(...xs)-Math.min(...xs)+2*pad,Math.max(...ys)-Math.min(...ys)+2*pad];
   }else fpVB=[f.x,f.y,f.width,f.height];
@@ -969,7 +972,7 @@ window.navmeOverviewMarkers=markers=>{
 function snapshotDh(){if(!dh||!dh.renderer)return false;const gl=dh.renderer.domElement;if(!gl||!gl.width)return false;
   const c=xfCanvas();if(c.width!==gl.width||c.height!==gl.height){c.width=gl.width;c.height=gl.height;}
   xfx.drawImage(gl,0,0,c.width,c.height);c.style.transition='none';c.style.transform='none';c.style.opacity='1';return true;}
-async function enterWalkthroughFromDollhouse(id,info={}){id=+id;if(!(id>=0&&id<S.length))throw new Error('unknown sweep '+id);
+async function enterWalkthroughFromDollhouse(id,info={}){id=+id;if(!Number.isInteger(id)||!S[id])throw new Error('Unavailable sweep '+id);
   if(dhEntering)return id;dhEntering=true;
   try{await ensureDollhouse();const s=S[id];const point=info.point||{x:s.x,y:s.y,z:s.floor};
     emit('dollhouse.pick',{sweep:id,point,source:info.source||'click',hitType:info.hitType||info.type||'sweep',screen:info.screen||null});
@@ -986,14 +989,14 @@ async function enterWalkthroughFromDollhouse(id,info={}){id=+id;if(!(id>=0&&id<S
   finally{dh?.finishEntry?.();dhEntering=false;}}
 let surfaceTravelLoading=null,surfacePose=null;
 function ensureSurfaceTravel(){
-  if(!surfaceTravelLoading)surfaceTravelLoading=import('./surface-travel.js?v=vr-scan-heights1')
+  if(!surfaceTravelLoading)surfaceTravelLoading=import('./surface-travel.js?v=approved-scans1')
     .then(mod=>mod.createSurfaceTravel({host:$('#inside'),assetUrl:A,S,mobile:IS_MOBILE,preferPanoramaTiles:!!PB,onPose:(point,view)=>{surfacePose=point?{sweep:cur,mode,position:point,rotation:{x:view.pitch,y:panoYaw(view.yaw,cur)},worldRotation:{x:view.pitch,y:view.yaw},hfov:view.hfov}:null;lastPose='';if(!point){const s=S[cur],pose={sweep:cur,mode,position:{x:s.x,y:s.y,z:s.z},rotation:{x:viewer.getPitch(),y:viewer.getYaw()},worldRotation:{x:viewer.getPitch(),y:worldYaw(viewer.getYaw(),cur)},hfov:viewer.getHfov()};OB['camera.pose'].set(pose);emit('camera.move',pose);}}}))
     .catch(error=>{surfaceTravelLoading=null;throw error;});
   return surfaceTravelLoading;
 }
 function ensureDollhouse(){if(dh)return Promise.resolve(dh);if(dhLoading)return dhLoading;
   const dhFile=/^dh[2345]$/.test(Q.get('dh')||'')?Q.get('dh'):undefined;
-  dhLoading=import('./dollhouse.js?v=vr-scan-heights1').then(mod=>mod.createDollhouse($('#dh'),{assetUrl:A,M,S,ROOMS,PLAN,dhFile,mobile:IS_MOBILE,touch:IS_TOUCH,onSweep:(id,info)=>enterWalkthroughFromDollhouse(id,Object.assign({source:'click'},info||{})),
+  dhLoading=import('./dollhouse.js?v=approved-scans1').then(mod=>mod.createDollhouse($('#dh'),{assetUrl:A,M,S,ROOMS,PLAN,dhFile,mobile:IS_MOBILE,touch:IS_TOUCH,onSweep:(id,info)=>enterWalkthroughFromDollhouse(id,Object.assign({source:'click'},info||{})),
     onTag:id=>String(id).startsWith('category:overviewpoi:')?window.parent.dispatchEvent(new CustomEvent('navme-overview-poi',{detail:String(id).slice(21)})):String(id).startsWith('category:')?emit('category.select',{id:String(id).slice(9)}):navigateTag(id),onTrimDrawn:b=>{trimAdd([Object.assign(b,{label:'Trim '+(OB['trim.data'].get().length+1)})]);}})).then(d=>{dh=d;d.setCurrent(cur);d.setTags(overviewMarkers||OB['tag.data'].get());d.setLabelsVisible(labelsVisible);
     d.setTrims(OB['trim.data'].get(),trimUI);$('#loading').style.display='none';return d;});
   return dhLoading;}
@@ -1061,7 +1064,7 @@ function tourStop(silent){tourPlaying=false;clearTimeout(tourTimer);setTourChrom
 function sweepInfo(id){const s=S[id];return{id:s.id,sid:'s'+s.id,matterport_id:s.matterport_id||null,position:{x:s.x,y:s.y,z:s.z},floorPosition:{x:s.x,y:s.y,z:s.floor},neighbors:NB[id].slice(),room:ROOM_OF[id]||null,floor:s.floorId};}
 function roomInfo(r){return r?{id:r.id,name:r.name,number:r.number,sf:r.sf,scanned:r.scanned,floor:S[r.sweeps[0]]?.floorId,label:{x:r.label[0],y:r.label[1]},sweeps:r.sweeps.slice(),polygon:r.polygon}:null;}
 async function navigateTag(id){const t=OB['tag.data'].get().find(x=>x.id===id);if(!t)throw new Error('no tag '+id);const A=xyz(t.anchorPosition);
-  const sid=t.sweep!=null?t.sweep:await bestViewSweep(A);const s=S[sid],v=sub(A,[s.x,s.y,s.z]);
+  const sid=S[t.sweep]?t.sweep:await bestViewSweep(A);const s=S[sid],v=sub(A,[s.x,s.y,s.z]);
   await goTo(sid,{rotation:{x:pitchOf(v),y:panoYaw(yawOf(v),sid)}});emit('tag.navigate',{id});return sid;}
 function renderCardPhoto(request){
   const scan=S[Number(request.scan)];
@@ -1077,10 +1080,13 @@ function renderCardPhoto(request){
 }
 const API={
   Model:{getData:()=>({sid:'kQBN52JqFE9',panoramaSourceModelId:CFG.panoramaSourceModelId||'kQBN52JqFE9',name:'UNCC Main Campus',
-      sweeps:S.map(s=>sweepInfo(s.id)),rooms:ROOMS.map(roomInfo),floors:OB['floor.data'].get(),bounds:M.bounds,
+      sweeps:activeScans.map(s=>sweepInfo(s.id)),rooms:ROOMS.map(roomInfo),floors:OB['floor.data'].get(),bounds:M.bounds,
       plan:{alignment:{m_per_pt:PLAN.m_per_pt,rot_deg:PLAN.rot_deg,median_residual_m:PLAN.median_resid_m},source:PLAN.source},units:'metres, z-up'})},
-  Sweep:{moveTo:(id,o)=>goTo(id,o||{}),current:()=>OB['sweep.current'].get(),getData:()=>S.map(s=>sweepInfo(s.id)),
+  Sweep:{moveTo:(id,o)=>goTo(id,o||{}),current:()=>OB['sweep.current'].get(),getData:()=>activeScans.map(s=>sweepInfo(s.id)),
     measureRoute:async (legs,excluded=[])=>{
+      for(const leg of legs) {
+        if(leg.path.some(id=>!S[id])) throw new Error('Route contains an unavailable sweep');
+      }
       const surface=await ensureSurfaceTravel();
       const reserved=new Set([...excluded,...legs.flatMap(leg=>leg.path)].map(Number));
       return legs.map(leg=>{
@@ -1204,36 +1210,42 @@ function registerVrPoses(meta, registry) {
   if (poses.size !== meta.sweeps.length) throw new Error('VR scan count mismatch');
   const levels = new Map(meta.sweeps.map(scan => [scan.floorId, scan.floor]));
   const plans = new Map(meta.floorplans.map(plan => [plan.id, plan]));
-  for (const plan of plans.values()) plan.scanCount = 0;
   for (const scan of meta.sweeps) {
     const pose = poses.get(scan.matterport_id);
     const plan = plans.get(pose?.floorId);
     if (!plan || !Number.isFinite(levels.get(plan.id)) || !Number.isFinite(pose.z) ||
         !Number.isFinite(pose.panoYaw) || !Number.isInteger(pose.id) || pose.id < 0)
       throw new Error('Missing VR pose for scan ' + scan.id);
+    if (window.UnccScanExclusions.has(scan.matterport_id)) continue;
     vrTiles.set(scan.id, pose.id);
     Object.assign(scan, {z:pose.z, panoYaw:pose.panoYaw, hasCapturePose:true,
       floor:levels.get(plan.id), floorId:plan.id, floorSequence:plan.sequence});
-    plan.scanCount++;
   }
 }
 const sources = ['meta.json','rooms.json','plan.json','tour.json'].map(A);
 if (useVrPoses) sources.push('./vr-scan-poses.json');
 Promise.all(sources.map(readJson)).then(async([meta,rooms,plan,tour,registry])=>{
   if (useVrPoses) registerVrPoses(meta, registry);
-  M=meta;S=meta.sweeps;PLAN=plan;ROOMS=rooms;TOUR=tour;
-  S.forEach(s=>NB[s.id]=[]);meta.edges.forEach(([a,b])=>{NB[a].push(b);NB[b].push(a);});
+  M=meta;PLAN=plan;
+  activeScans=meta.sweeps.filter(scan=>!window.UnccScanExclusions.has(scan.matterport_id));
+  // Saved links, tile folders and SDK callers use the original numeric IDs.
+  S=new Array(meta.sweeps.length);
+  for(const scan of activeScans) S[scan.id]=scan;
+  ROOMS=rooms.map(room=>({...room,sweeps:room.sweeps.filter(id=>S[id])}));
+  TOUR=Array.isArray(tour)?tour.filter(stop=>S[stop.sweep]):tour;
+  for(const floor of meta.floorplans) floor.scanCount=activeScans.filter(scan=>scan.floorId===floor.id).length;
+  activeScans.forEach(s=>NB[s.id]=[]);meta.edges.forEach(([a,b])=>{if(S[a]&&S[b]){NB[a].push(b);NB[b].push(a);}});
   ROOMS.forEach(r=>{ROOM_BY_ID[r.id]=r;r.sweeps.forEach(i=>ROOM_OF[i]=r.id);});
-  const xs=S.map(s=>s.x),ys=S.map(s=>s.y);M.bounds={min:[Math.min(...xs),Math.min(...ys),Math.min(...S.map(s=>s.floor))],max:[Math.max(...xs),Math.max(...ys),Math.max(...S.map(s=>s.z))+1.6]};
-  OB['sweep.data'].set(S.map(s=>sweepInfo(s.id)));OB['room.data'].set(ROOMS.map(roomInfo));
-  FLOORS=M.floorplans.map(f=>({id:f.id,name:f.name,sourceLabel:f.sourceLabel,sequence:f.sequence,level:S.find(s=>s.floorId===f.id)?.floor}));
+  const xs=activeScans.map(s=>s.x),ys=activeScans.map(s=>s.y);M.bounds={min:[Math.min(...xs),Math.min(...ys),Math.min(...activeScans.map(s=>s.floor))],max:[Math.max(...xs),Math.max(...ys),Math.max(...activeScans.map(s=>s.z))+1.6]};
+  OB['sweep.data'].set(activeScans.map(s=>sweepInfo(s.id)));OB['room.data'].set(ROOMS.map(roomInfo));
+  FLOORS=M.floorplans.map(f=>({id:f.id,name:f.name,sourceLabel:f.sourceLabel,sequence:f.sequence,level:activeScans.find(s=>s.floorId===f.id)?.floor}));
   OB['floor.data'].set(FLOORS);OB['floor.current'].set(FLOORS.find(f=>f.id===S[0].floorId)||FLOORS[0]);
   OB['label.data'].set(ROOMS.map(r=>({id:r.id,text:`${r.name} ${r.number}`,position:{x:r.label[0],y:r.label[1],z:S[0].floor},scanned:r.scanned})));
   OB['tour.data'].set(TOUR);
   let tags=null;try{tags=JSON.parse(localStorage.getItem(TAG_KEY)||'null');}catch(e){}
   if(!Array.isArray(tags))tags=await fetch(A('tags.json')).then(r=>r.json()).catch(()=>[]);
   const scenes={};
-  S.forEach(a=>{const n0=NB[a.id].length?S[NB[a.id][0]]:null;
+  activeScans.forEach(a=>{const n0=NB[a.id].length?S[NB[a.id][0]]:null;
     scenes['s'+a.id]={type:'multires',multiRes:Object.assign({basePath:A('tiles/'+pad(a.id))},TILE),hfov:EMBED?120:105,minHfov:EMBED?120:25,maxHfov:120,pitch:-5,northOffset:0,
       yaw:n0?panoYaw(yawOf([n0.x-a.x,n0.y-a.y,0]),a.id):0,hotSpots:[]};
     if (useVrPoses) {
@@ -1243,7 +1255,8 @@ Promise.all(sources.map(readJson)).then(async([meta,rooms,plan,tour,registry])=>
         cubeMap:[...'frblud'].map(face=>A('tiles/'+pad(a.id)+'/1/'+face+'0_0.webp'))});
     }
   });
-  const first=Math.max(0,Math.min(S.length-1,+(Q.get('s')||0)));
+  const requested=Number(Q.get('s') ?? Q.get('scan') ?? 0);
+  const first=S[requested]?.id ?? activeScans[0].id;
   viewer=pannellum.viewer('pano',{default:{firstScene:'s'+first,sceneFadeDuration:400,autoLoad:true,compass:false,keyboardZoom:false,disableKeyboardCtrl:true,mouseZoom:!EMBED,doubleClickZoom:!EMBED&&!IS_MOBILE,showZoomCtrl:!EMBED&&!IS_MOBILE,showFullscreenCtrl:!Q.has('embed')&&!IS_IOS},scenes});
   if(Q.has('debug'))window.__pv=viewer;
   viewer.on('load',onSceneLoaded);

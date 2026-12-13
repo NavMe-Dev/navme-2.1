@@ -33,6 +33,7 @@ const wfRoutingT = (key, vars) => (window.WFi18n && WFi18n.t) ? WFi18n.t(key, va
   WF.init = function (navData, gridData, navmeshData) {
     nav = navData; grid = gridData || null;
     graph = createGraph();
+    nodes = {};
     nav.nodes.forEach(n => { nodes[n.id] = n; graph.addNode(n.id, n); });
     nav.edges.forEach(e => {
       // Elevator length already includes wait+climb metres-equivalent; no STAIR_PENALTY.
@@ -64,6 +65,7 @@ const wfRoutingT = (key, vars) => (window.WFi18n && WFi18n.t) ? WFi18n.t(key, va
 
   // ---------- A* ----------
   WF.route = function (fromId, toId, opts = {}) {
+    if (!nodes[fromId] || !nodes[toId]) return null;
     const stepFree = !!opts.stepFree;
     const dest = nodes[toId];
     const alignW = (opts.destAlignWeight != null) ? +opts.destAlignWeight : DEST_ALIGN_WEIGHT;

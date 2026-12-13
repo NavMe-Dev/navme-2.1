@@ -42,6 +42,8 @@ function categoryIcon(key){
 }
 
 export async function createDollhouse(host,{assetUrl,M,S,ROOMS,PLAN,onSweep,onTag,dhFile,onTrimDrawn,mobile,touch}){
+  const activeScans=S.filter(Boolean);
+  const instanceById=new Map(activeScans.map((scan,index)=>[scan.id,index]));
   const A=assetUrl||(p=>'assets/'+p);const t0=performance.now();const stats={points:0,bytes:0};window.__dhStats=stats;
   const mobileDH=!!mobile;
   const coarse=!!(touch!=null?touch:mobileDH);
@@ -70,7 +72,7 @@ export async function createDollhouse(host,{assetUrl,M,S,ROOMS,PLAN,onSweep,onTa
   const cam=new THREE.PerspectiveCamera(45,1,0.1,3000);cam.up.set(0,0,1);
   const ctl=new OrbitControls(cam,renderer.domElement);ctl.enableDamping=true;ctl.maxPolarAngle=Math.PI*0.47;ctl.screenSpacePanning=!!mobile;ctl.zoomToCursor=!mobile;ctl.enablePan=true;
   const floorLevels=[];
-  for(const z of [...new Set(S.map(s=>s.floor))].sort((a,b)=>a-b)){
+  for(const z of [...new Set(activeScans.map(s=>s.floor))].sort((a,b)=>a-b)){
     if(!floorLevels.length||z-floorLevels[floorLevels.length-1]>1)floorLevels.push(z);
   }
   let floorZ=floorLevels[0],allFloors=true;
@@ -87,9 +89,10 @@ export async function createDollhouse(host,{assetUrl,M,S,ROOMS,PLAN,onSweep,onTa
   if(satellite){
     // The public scan catalog already contains the extent needed for framing.
     const bounds=new THREE.Box3();
-    for(const scan of S)bounds.expandByPoint(new THREE.Vector3(scan.x,scan.y,scan.floor));
+    for(const scan of activeScans)bounds.expandByPoint(new THREE.Vector3(scan.x,scan.y,scan.floor));
     overview={bounds,home:(camera,controls)=>frameCampusOverview(camera,controls,bounds,[bounds])};
     ctl.enableRotate=false;
+    ctl.maxDistance=90000000;
     ctl.screenSpacePanning=true;
     Object.assign(host.style,{inset:'0',width:'100%',height:'100%'});
     addEsriOverview(scene,overview,host,cam).then(update=>{updateSatellite=update||undefined;})
@@ -107,7 +110,7 @@ export async function createDollhouse(host,{assetUrl,M,S,ROOMS,PLAN,onSweep,onTa
     const p=new THREE.Points(g,mat);p.frustumCulled=false;ptsGroup.add(p);stats.points+=n;}
   let rest=Promise.resolve();
   if(overview){
-    stats.file=satellite?'esri-imagery':'campus-overview';stats.firstChunkMs=Math.round(performance.now()-t0);
+    stats.file=satellite?'esri-street-map':'campus-overview';stats.firstChunkMs=Math.round(performance.now()-t0);
     bb.copy(overview.bounds);if(overview.ready)rest=overview.ready;
     cam.fov=64;cam.updateProjectionMatrix();
   }else if(info){
@@ -149,12 +152,12 @@ export async function createDollhouse(host,{assetUrl,M,S,ROOMS,PLAN,onSweep,onTa
   function makeRingG(){return new THREE.RingGeometry(marker.inner,marker.radius,28);}
   function makeHitG(){return new THREE.CircleGeometry(marker.hitRadius,24);}
   const ringG=makeRingG();const mmat=new THREE.MeshBasicMaterial({color:0xffffff,transparent:true,opacity:0.78,side:THREE.DoubleSide,depthWrite:false});
-  const marks=new THREE.InstancedMesh(ringG,mmat,S.length);const m4=new THREE.Matrix4();
-  S.forEach((s,i)=>{m4.makeTranslation(s.x,s.y,s.floor+0.03);marks.setMatrixAt(i,m4);marks.setColorAt(i,new THREE.Color(0xffffff));});
+  const marks=new THREE.InstancedMesh(ringG,mmat,activeScans.length);const m4=new THREE.Matrix4();
+  activeScans.forEach((s,i)=>{m4.makeTranslation(s.x,s.y,s.floor+0.03);marks.setMatrixAt(i,m4);marks.setColorAt(i,new THREE.Color(0xffffff));});
   marks.instanceColor.needsUpdate=true;marks.renderOrder=2;scene.add(marks);
   const hmat=new THREE.MeshBasicMaterial({transparent:true,opacity:0,depthWrite:false,side:THREE.DoubleSide,colorWrite:false});
-  const hits=new THREE.InstancedMesh(makeHitG(),hmat,S.length);
-  S.forEach((s,i)=>{m4.makeTranslation(s.x,s.y,s.floor+0.04);hits.setMatrixAt(i,m4);});
+  const hits=new THREE.InstancedMesh(makeHitG(),hmat,activeScans.length);
+  activeScans.forEach((s,i)=>{m4.makeTranslation(s.x,s.y,s.floor+0.04);hits.setMatrixAt(i,m4);});
   hits.instanceMatrix.needsUpdate=true;hits.renderOrder=2;scene.add(hits);
   const curMark=new THREE.Mesh(new THREE.ConeGeometry(0.3,0.8,20),new THREE.MeshBasicMaterial({color:0xe53935}));curMark.rotation.x=-Math.PI/2;scene.add(curMark);
   const hoverDisc=new THREE.Mesh(new THREE.CircleGeometry(1,32),new THREE.MeshBasicMaterial({color:0xffb300,transparent:true,opacity:0.32,depthWrite:false,side:THREE.DoubleSide}));
@@ -187,13 +190,13 @@ export async function createDollhouse(host,{assetUrl,M,S,ROOMS,PLAN,onSweep,onTa
     }
     if(overview && allFloors){overview.home(cam,ctl);return;}
     const asp=Math.max(0.5,host.clientWidth/Math.max(1,host.clientHeight));const tilt=89.9*Math.PI/180;
-    const local=allFloors?S:S.filter(s=>Math.abs(s.floor-floorZ)<0.75);
+    const local=allFloors?activeScans:activeScans.filter(s=>Math.abs(s.floor-floorZ)<0.75);
     const xs=local.map(s=>s.x),ys=local.map(s=>s.y);
     const minX=xs.length?Math.min(...xs):c.x-sz.x/2,maxX=xs.length?Math.max(...xs):c.x+sz.x/2;
     const minY=ys.length?Math.min(...ys):c.y-sz.y/2,maxY=ys.length?Math.max(...ys):c.y+sz.y/2;
     const cx=(minX+maxX)/2,cy=(minY+maxY)/2;
-    const minZ=allFloors?Math.min(...S.map(s=>s.floor)):floorZ;
-    const maxZ=allFloors?Math.max(...S.map(s=>s.z))+2:floorZ+4;
+    const minZ=allFloors?Math.min(...activeScans.map(s=>s.floor)):floorZ;
+    const maxZ=allFloors?Math.max(...activeScans.map(s=>s.z))+2:floorZ+4;
     const midZ=(minZ+maxZ)/2;
     const half=Math.max((maxX-minX)/asp,(maxY-minY)*1.25,(maxZ-minZ)*1.4,20)*0.5;
     const dist=half/Math.tan(cam.fov*Math.PI/360)*1.2;
@@ -211,22 +214,22 @@ export async function createDollhouse(host,{assetUrl,M,S,ROOMS,PLAN,onSweep,onTa
   const fplane=new THREE.Plane(new THREE.Vector3(0,0,1),-floorZ);const hitP=new THREE.Vector3();
   function inPoly(x,y,poly){let n=0;for(let i=0,j=poly.length-1;i<poly.length;j=i++){const yi=poly[i][1],yj=poly[j][1],xi=poly[i][0],xj=poly[j][0];
     if(((yi>y)!==(yj>y))&&(x<(xj-xi)*(y-yi)/((yj-yi)||1e-12)+xi))n++;}return n%2===1;}
-  function nearestSweep(x,y){let best=-1,bd=Infinity;for(let i=0;i<S.length;i++){if(!allFloors&&Math.abs(S[i].floor-floorZ)>=0.75)continue;
-    const d=(S[i].x-x)*(S[i].x-x)+(S[i].y-y)*(S[i].y-y);if(d<bd){bd=d;best=i;}}return{id:best,dist:Math.sqrt(bd)};}
+  function nearestSweep(x,y){let best=-1,bd=Infinity;for(const scan of activeScans){if(!allFloors&&Math.abs(scan.floor-floorZ)>=0.75)continue;
+    const d=(scan.x-x)*(scan.x-x)+(scan.y-y)*(scan.y-y);if(d<bd){bd=d;best=scan.id;}}return{id:best,dist:Math.sqrt(bd)};}
   let bminX=Infinity,bminY=Infinity,bmaxX=-Infinity,bmaxY=-Infinity;
   for(const r of (ROOMS||[])){for(const p of (r.polygon||[])){if(p[0]<bminX)bminX=p[0];if(p[0]>bmaxX)bmaxX=p[0];if(p[1]<bminY)bminY=p[1];if(p[1]>bmaxY)bmaxY=p[1];}}
   function onModel(x,y){for(const r of (ROOMS||[])){if(r.polygon&&r.polygon.length>=3&&inPoly(x,y,r.polygon))return true;}
     if(nearestSweep(x,y).dist<1.25)return true;
     return x>=bminX-1&&x<=bmaxX+1&&y>=bminY-1&&y<=bmaxY+1;}
   function nearestSweepScreen(e,radiusPx){const r=renderer.domElement.getBoundingClientRect();let best=-1,bd=radiusPx*radiusPx;cam.updateMatrixWorld();
-    for(let i=0;i<S.length;i++){if(!allFloors&&Math.abs(S[i].floor-floorZ)>=0.75)continue;proj.set(S[i].x,S[i].y,S[i].floor+0.03).project(cam);if(proj.z<0||proj.z>1)continue;
-      const sx=(proj.x+1)/2*r.width+r.left,sy=(1-proj.y)/2*r.height+r.top;const d=(sx-e.clientX)*(sx-e.clientX)+(sy-e.clientY)*(sy-e.clientY);if(d<bd){bd=d;best=i;}}
+    for(const scan of activeScans){if(!allFloors&&Math.abs(scan.floor-floorZ)>=0.75)continue;proj.set(scan.x,scan.y,scan.floor+0.03).project(cam);if(proj.z<0||proj.z>1)continue;
+      const sx=(proj.x+1)/2*r.width+r.left,sy=(1-proj.y)/2*r.height+r.top;const d=(sx-e.clientX)*(sx-e.clientX)+(sy-e.clientY)*(sy-e.clientY);if(d<bd){bd=d;best=scan.id;}}
     return best>=0?{id:best,dist:Math.sqrt(bd)}:null;}
   function eventRect(e){const r=renderer.domElement.getBoundingClientRect();return{r,nx:(e.clientX-r.left)/Math.max(1,r.width),ny:(e.clientY-r.top)/Math.max(1,r.height)};}
   function pick(e,hover=false){const {r,nx,ny}=eventRect(e);v2.set(nx*2-1,-(ny*2-1));ray.setFromCamera(v2,cam);
     const screen={x:e.clientX,y:e.clientY,nx,ny};
     const mh=null;
-    if(mh&&mh.instanceId!=null){const s=S[mh.instanceId];return{type:'sweep',hitType:'marker',id:mh.instanceId,point:{x:s.x,y:s.y,z:s.floor},screen};}
+    if(mh&&mh.instanceId!=null){const s=activeScans[mh.instanceId];return{type:'sweep',hitType:'marker',id:s.id,point:{x:s.x,y:s.y,z:s.floor},screen};}
     const th=ray.intersectObjects(tagGroup.children)[0];
     if(th)return{type:'tag',hitType:'tag',id:th.object.userData.id,point:{x:th.point.x,y:th.point.y,z:th.point.z},screen};
     if(hitOpts.clickToWalkthrough){
@@ -242,7 +245,7 @@ export async function createDollhouse(host,{assetUrl,M,S,ROOMS,PLAN,onSweep,onTa
         });
         if(hit){
           const p=hit.point;let id=-1,distance=Infinity;
-          for(const s of S){
+          for(const s of activeScans){
             if(!allFloors && Math.abs(s.floor-floorZ)>=.75)continue;
             const d=(s.x-p.x)**2+(s.y-p.y)**2+(s.z-p.z)**2;
             if(d<distance){distance=d;id=s.id;}
@@ -259,7 +262,7 @@ export async function createDollhouse(host,{assetUrl,M,S,ROOMS,PLAN,onSweep,onTa
     }
     return null;}
   function pickAt(nx,ny){const r=renderer.domElement.getBoundingClientRect();return pick({clientX:r.left+nx*r.width,clientY:r.top+ny*r.height});}
-  function showHover(id){if(id!==hovered){if(hovered>=0&&hovered!==current)marks.setColorAt(hovered,new THREE.Color(0xffffff));if(id>=0&&id!==current)marks.setColorAt(id,new THREE.Color(0xffb300));marks.instanceColor.needsUpdate=true;hovered=id;}
+  function showHover(id){if(id!==hovered){if(hovered>=0&&hovered!==current)marks.setColorAt(hovered,new THREE.Color(0xffffff));if(id>=0&&id!==current)marks.setColorAt(instanceById.get(id),new THREE.Color(0xffb300));marks.instanceColor.needsUpdate=true;hovered=id;}
     if(id>=0){const s=S[id];hoverDisc.position.set(s.x,s.y,s.floor+0.045);hoverDisc.scale.setScalar(Math.max(marker.radius*1.65,0.5));hoverDisc.visible=true;}
     else hoverDisc.visible=false;}
   let down=null;
@@ -350,7 +353,7 @@ export async function createDollhouse(host,{assetUrl,M,S,ROOMS,PLAN,onSweep,onTa
     if(restoreEntry){restoreEntry();restoreEntry=null;}
   }
   async function flyToSweep(id,opts={}){
-    id=+id;if(!(id>=0&&id<S.length))throw new Error('unknown sweep '+id);
+    id=+id;if(!Number.isInteger(id)||!S[id])throw new Error('unknown sweep '+id);
     homeMotion=null;viewportMotion=null;finishEntry();
     const scan=S[id],eye=new THREE.Vector3(scan.x,scan.y,scan.z);
     const start=cam.position.clone(),startTarget=ctl.target.clone();
@@ -447,7 +450,7 @@ export async function createDollhouse(host,{assetUrl,M,S,ROOMS,PLAN,onSweep,onTa
       return release; // Keep the final cloud frame until the destination panorama is ready.
     }catch(error){release();throw error;}
   }
-  function layoutMarks(){S.forEach((s,i)=>{if(!allFloors&&Math.abs(s.floor-floorZ)>=0.75){m4.makeScale(0,0,0);marks.setMatrixAt(i,m4);hits.setMatrixAt(i,m4);return;}
+  function layoutMarks(){activeScans.forEach((s,i)=>{if(!allFloors&&Math.abs(s.floor-floorZ)>=0.75){m4.makeScale(0,0,0);marks.setMatrixAt(i,m4);hits.setMatrixAt(i,m4);return;}
     m4.makeTranslation(s.x,s.y,s.floor+0.03);marks.setMatrixAt(i,m4);m4.makeTranslation(s.x,s.y,s.floor+0.04);hits.setMatrixAt(i,m4);});
     marks.instanceMatrix.needsUpdate=true;hits.instanceMatrix.needsUpdate=true;}
   const picker=document.createElement('label');picker.className='dhfloor-picker';picker.textContent='Dollhouse floor ';
@@ -502,8 +505,8 @@ export async function createDollhouse(host,{assetUrl,M,S,ROOMS,PLAN,onSweep,onTa
       lastKey='';
     },
     show(){if(visible)return;visible=true;resize();if(firstShow && overview)home();firstShow=false;lastKey='';frame();},
-    hide(){visible=false;cancelAnimationFrame(frameId);},
-    setCurrent(id){if(current>=0)marks.setColorAt(current,new THREE.Color(0xffffff));current=id;if(id>=0){marks.setColorAt(id,new THREE.Color(0xe53935));const s=S[id];curMark.position.set(s.x,s.y,s.floor+0.6);
+    hide(){visible=false;updateSatellite?.hide?.();cancelAnimationFrame(frameId);},
+    setCurrent(id){if(current>=0)marks.setColorAt(instanceById.get(current),new THREE.Color(0xffffff));current=id;if(id>=0){marks.setColorAt(instanceById.get(id),new THREE.Color(0xe53935));const s=S[id];curMark.position.set(s.x,s.y,s.floor+0.6);
       const nearest=floorLevels.reduce((best,z)=>Math.abs(z-s.floor)<Math.abs(best-s.floor)?z:best,floorLevels[0]);
       if(!allFloors&&nearest!==floorZ)setFloor(nearest);}curMark.visible=id>=0&&(allFloors||Math.abs(S[id].floor-floorZ)<0.75);marks.instanceColor.needsUpdate=true;},
     setTags(tags){

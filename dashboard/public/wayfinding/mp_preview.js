@@ -708,6 +708,8 @@ function wfDbg(level, source, message, meta) {
     } catch (_) { /* ignore */ }
 
     const buildingSlug = String((window.WF?.building?.slug || window.WF?.cfg?.slug || window.WF_CONFIG?.building || "")).trim();
+    // Native Showcase can preload any sweep. UNCC must use the filtered NavMe player.
+    if (buildingSlug === "uncc-main-campus") return {modelId, applicationKey:"", tourUrl:"https://navme-maps.onrender.com/maps/uncc-main-campus/"};
     const requestedProvider = new URLSearchParams(location.search).get("tourProvider");
     // An explicit NavMe request must not wait on the optional Supabase media
     // lookup. That lookup can be slow/unavailable on a local or mobile
@@ -2279,9 +2281,11 @@ function wfDbg(level, source, message, meta) {
     tourGroundPath = [];
     excludedPreviewScans=[];
     navPathTour = false;
-    const ids = dedupeConsecutive(route && route.sweep_ids);
+    const savedIds = dedupeConsecutive(route && route.sweep_ids);
+    // Rebuild a stale route from the active sweeps rather than joining across a removed stop.
+    const ids = savedIds.some(id=>window.UnccScanExclusions?.blocksRouteId(id)) ? [] : savedIds;
     const allNodes = (route && route.nodes) || [];
-    const nodes = allNodes.filter(n => n && n.kind === "sweep");
+    const nodes = allNodes.filter(n => n && n.kind === "sweep" && !window.UnccScanExclusions?.blocksRouteId(n.id));
     const byId = new Map();
     for (const n of nodes) if (!byId.has(n.id)) byId.set(n.id, n);
     sweepNodes = ids.map(id => byId.get(id) || { id });
@@ -4318,7 +4322,7 @@ function wfDbg(level, source, message, meta) {
     h.expiry = setTimeout(() => { if (hybrid === h && !h.active) disposeHybrid(); }, 60000);
   }
   function usesNavmeRoutes() {
-    return !!navmeTourUrl && (isIOSClient() || new URLSearchParams(location.search).get("tourProvider") !== "hybrid");
+    return !!navmeTourUrl && (new URL(navmeTourUrl).pathname === "/maps/uncc-main-campus/" || isIOSClient() || new URLSearchParams(location.search).get("tourProvider") !== "hybrid");
   }
   async function warmMatterport(startSweep) {
     // iOS keeps one renderer: browsing, Preview and Walkthrough all use NavMe.
@@ -4339,8 +4343,7 @@ function wfDbg(level, source, message, meta) {
       // Sized but invisible: some browsers suspend a display:none Showcase.
       frame.style.cssText = "position:absolute;width:100%;height:100%;inset:0;opacity:0;pointer-events:none;border:0;";
       const url = new URL(showcaseUrl(config.applicationKey, startSweep, {nativeStartup:false}));
-      const isUnccTour = config.modelId === "kQBN52JqFE9" && new URL(navmeTourUrl).pathname === "/maps/uncc-main-campus/";
-      url.searchParams.set("m", isUnccTour ? "4Lo8wcNHtxM" : config.modelId);
+      url.searchParams.set("m", config.modelId);
       url.searchParams.set("dh", "0");
       const loaded = new Promise((resolve, reject) => {
         const timer = setTimeout(() => reject(new Error("Walkthrough load timed out")), 90000);
@@ -4453,6 +4456,9 @@ function wfDbg(level, source, message, meta) {
   }
 
   async function open(route) {
+    if (window.UnccScanExclusions?.isCurrentCampus() && !getLiveConnection(true)) {
+      if (!await showBackground()) return;
+    }
     cancelPickOnMap();
     viewerTrace("navigation", {action:"route-preview"});
     const requestedOpen = ++openGen;
