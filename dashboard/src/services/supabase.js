@@ -848,9 +848,21 @@ export function insertMediaRow(body) {
   );
 }
 
-export function updateMediaRow(id, data, previousUrl) {
+export async function fetchActiveScanMesh(project,profile) {
+  const params = new URLSearchParams({select:'id,media_url,metadata',poi_type:'eq.'+project,
+    is_active:'eq.true',media_type:profile==='step_free'?'eq.navmesh_stepfree':'eq.navmesh',
+    order:'created_at.desc,id.desc',limit:'1'});
+  ensureConfig();
+  const res=await fetch(SUPABASE_URL+'/rest/v1/navme_media?'+params,{headers:baseHeaders,cache:'no-store'});
+  if(!res.ok)throw Error('Could not read the shared route mesh ('+res.status+').');
+  return (await res.json())[0];
+}
+
+export function updateMediaRow(id, data, previousUrl, scanRevision) {
   const version = previousUrl ? '&media_url=eq.' + encodeURIComponent(previousUrl) : '';
-  return mutate('PATCH', `navme_media?id=eq.${encodeURIComponent(id)}${version}`, data);
+  const scanGuard = scanRevision === undefined ? '' : '&is_active=eq.true&metadata->>route_scan_revision=' +
+    (scanRevision === null ? 'is.null' : 'eq.'+encodeURIComponent(scanRevision));
+  return mutate('PATCH', `navme_media?id=eq.${encodeURIComponent(id)}${version}${scanGuard}`, data);
 }
 
 /** Space links use the columns shared by the localhost and published media schemas. */

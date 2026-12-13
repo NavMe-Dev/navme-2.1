@@ -1777,7 +1777,7 @@ function wfDbg(level, source, message, meta) {
           const dx=b.x-a.x,dy=b.y-a.y,dz=(b.z||0)-(a.z||0);
           const x=anchor.x-a.x,y=anchor.y-a.y,z=anchor.z-(a.z||0);
           const t=Math.max(0,Math.min(1,(x*dx+y*dy+z*dz)/(dx*dx+dy*dy+dz*dz||1)));
-          return Math.abs(z-t*dz)<1 && Math.hypot(x-t*dx,y-t*dy)<=5;
+          return Math.abs(z-t*dz)<1 && Math.hypot(x-t*dx,y-t*dy)<=3;
         });
       }
       const matches=Object.entries(copies).filter(([k,copy])=>{
@@ -1790,6 +1790,13 @@ function wfDbg(level, source, message, meta) {
       const dated=matches.filter(copy=>Number.isFinite(copy.savedAt)).sort((a,b)=>b.savedAt-a.savedAt);
       if(dated.length && dated[0].savedAt!==dated[1]?.savedAt)saved=dated[0];
       else if(!saved && matches.length===1)saved=matches[0];
+    }
+    // An explicit edit belongs to this directed POI pair, even when the
+    // hosted router samples the same journey with different mesh vertices.
+    const pair=JSON.parse(key.slice('navme-route-scans:v2:'.length)).slice(0,5);
+    if(pair[3]!=null && pair[4]!=null){
+      const latest=copies['navme-route-scans:latest:'+JSON.stringify(pair)];
+      if(typeof latest==='string' && copies[latest]?.stops?.length)saved=copies[latest];
     }
     saved ||= {};
     const editor = new URLSearchParams(location.search).has('editScans') && sessionStorage.getItem('navme-scan-editor') === slug;

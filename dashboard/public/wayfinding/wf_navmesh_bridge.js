@@ -39,7 +39,7 @@
   async function meshRecord(slug,requested,headers={}){
     const source=window.WF_SUPABASE;
     if(source?.navmeshProject && source.buildingSlug===slug){
-      const query=new URLSearchParams({select:'media_url,label,metadata',poi_type:'eq.'+source.navmeshProject,is_active:'eq.true',media_type:'eq.'+(requested==='step_free'?'navmesh_stepfree':'navmesh'),order:'created_at.desc',limit:'1'});
+      const query=new URLSearchParams({select:'media_url,label,metadata',poi_type:'eq.'+source.navmeshProject,is_active:'eq.true',media_type:'eq.'+(requested==='step_free'?'navmesh_stepfree':'navmesh'),order:'created_at.desc,id.desc',limit:'1'});
       const response=await fetch(source.url.replace(/\/$/,'')+'/navme_media?'+query,{cache:'no-store',headers:{apikey:source.anonKey,Authorization:'Bearer '+source.anonKey}});
       if(!response.ok)throw new Error('The saved '+requested+' mesh could not be checked ('+response.status+'). Retry when connected.');
       const rows=await response.json(),row=rows[0];

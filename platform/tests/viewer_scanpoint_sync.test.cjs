@@ -97,3 +97,16 @@ test('hosted playback restores a newer edit saved between sparse route vertices'
   await edit(nodes,scans,current,{});
   assert.deepEqual(nodes.map(n=>n.id),['a','c','d']);
 });
+
+test('published route selection survives geometry changes across localhost and hosted playback',async()=>{
+  const localKey=key('campus','model',{...route,navPath:[{x:40,y:20,z:8},{x:45,y:20,z:8}]});
+  const pair=JSON.parse(localKey.slice('navme-route-scans:v2:'.length)).slice(0,5);
+  const saved={version:2,stops:['a','c','d'].map((id,i)=>({id,sourceId:null,anchor:{x:40+i,y:20,z:8}}))};
+  const copies={[localKey]:saved,['navme-route-scans:latest:'+JSON.stringify(pair)]:localKey};
+  const nodes=[{id:'a',routeIndex:0},{id:'d',routeIndex:2}];
+  const edit=vm.runInNewContext('('+editorSource+')',{console,URLSearchParams,navmeTourUrl:'tour',modelId:'model',
+    savedScanRouteKey:key,location:{search:''},tourGroundPath:route.navPath,
+    window:{WF:{building:{slug:'campus'}},WFNav:{refreshRouteScanCopies:async()=>copies}}});
+  await edit(nodes,['a','c','d'].map((sid,i)=>({sid,position:{x:i,y:0,z:0}})),route,{});
+  assert.deepEqual(nodes.map(n=>n.id),['a','c','d']);
+});

@@ -589,7 +589,7 @@ export function mountNavmeshEditor(mapReady = Promise.resolve()) {
       const current=row&&(await fetchAllMedia({poiType:selected.project})).find(r=>String(r.id)===String(row.id));
       if(row && (!current || current.media_url!==row.media_url))throw Error('This mesh was replaced. Reopen it from Access.');
       const replacement={poi_type:selected.project,media_url:uploaded.publicUrl,media_type:profile==='step_free'?'navmesh_stepfree':'navmesh',mime_type:'application/octet-stream',label:profile==='step_free'?'Generated no-stairs mesh':'Generated normal mesh',is_active:true,metadata:{...current?.metadata,routing_profile:profile,compression:uploaded.compressed?'gzip':'none',original_file_name:file.name,elevators}};
-      const updated=row?await updateMediaRow(row.id,replacement,row.media_url):await insertNavmeshRow(replacement);
+      const updated=row?await updateMediaRow(row.id,replacement,row.media_url,current.metadata?.route_scan_revision ?? null):await insertNavmeshRow(replacement);
       if(!updated?.length)throw Error('The mesh was not saved. Check project access and retry.');
       row=updated[0];dirty=false;
       sessionStorage.setItem('navme-edit-mesh',JSON.stringify({...selected,id:row.id,profile}));
