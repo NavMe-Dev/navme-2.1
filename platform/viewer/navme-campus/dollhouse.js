@@ -424,7 +424,7 @@ export async function createDollhouse(host,{assetUrl,M,S,ROOMS,PLAN,onSweep,onTa
     cam.fov=2*Math.atan(Math.tan(pose.hfov*Math.PI/360)/cam.aspect)*180/Math.PI;
     cam.near=0.03;resize();
     // Some exports store scan anchors at floor level, rather than optical camera height.
-    const eyeZ=s=>Number.isFinite(s.floor)&&s.z-s.floor<0.75?s.floor+1.6:s.z;
+    const eyeZ=s=>!s.hasCapturePose&&Number.isFinite(s.floor)&&s.z-s.floor<0.75?s.floor+1.6:s.z;
     const target=new THREE.Vector3();
     const draw=distance=>{let k=0;while(k<ids.length-2&&distance>=lengths[k+1])k++;
       const u=Math.min(1,(distance-lengths[k])/(lengths[k+1]-lengths[k]||1));

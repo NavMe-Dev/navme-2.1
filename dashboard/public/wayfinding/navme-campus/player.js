@@ -35,7 +35,16 @@ let PB=null;
 if(CFG.panoramaBase){try{const u=new URL(CFG.panoramaBase,location.href);
   if(u.origin===location.origin||(u.protocol==='https:'&&(CFG.allowedAssetHosts||[]).includes(u.hostname)))PB=u.href.replace(/\/?$/,'/');
 }catch(_){}}
-const A=p=>(PB&&p.startsWith('tiles/')?PB:AB)+p;
+const useVrPoses = CFG.panoramaSourceModelId === '4Lo8wcNHtxM';
+const vrTiles = new Map();
+function A(path) {
+  if (!path.startsWith('tiles/')) return AB + path;
+  if (!useVrPoses) return (PB || AB) + path;
+  const [, scan, suffix] = /^tiles\/(\d+)(.*)$/.exec(path);
+  const tile = vrTiles.get(Number(scan));
+  if (!PB || tile === undefined) throw new Error('Missing VR panorama for scan ' + scan);
+  return PB + 'tiles/' + pad(tile) + suffix;
+}
 
 /* ---------- observables + events ---------- */
 class Obs{constructor(v){this.v=v;this.s=new Set();}get(){return this.v}set(v){this.v=v;this.s.forEach(f=>{try{f(v)}catch(e){console.error(e)}})}sub(f){this.s.add(f);try{f(this.v)}catch(e){}return()=>this.s.delete(f)}}
@@ -423,6 +432,8 @@ async function goTo1(id,opts={}){
   let kind=String(opts.transition||'fly').replace(/^transition\./,'');
   kind=kind==='instant'||reduceMotion.matches?'instant':kind==='fade'?'fade':'fly';
   const fromOther=mode!==MODES.INSIDE;
+  if (fromOther && useVrPoses && !opts.worldRotation && !opts.rotation)
+    opts = {...opts, rotation:{x:0,y:0}, zoom:opts.zoom ?? (EMBED?120:100)};
   if(reduceMotion.matches&&kind==='fly')kind='fade';
   const T=kind==='instant'?0:Math.max(350,Math.min(800,Number(opts.transitionTime)||550));
   const rot=opts.worldRotation ? {...opts.worldRotation,y:panoYaw(opts.worldRotation.y,id)} : (opts.rotation||{});
@@ -963,25 +974,26 @@ async function enterWalkthroughFromDollhouse(id,info={}){id=+id;if(!(id>=0&&id<S
   try{await ensureDollhouse();const s=S[id];const point=info.point||{x:s.x,y:s.y,z:s.floor};
     emit('dollhouse.pick',{sweep:id,point,source:info.source||'click',hitType:info.hitType||info.type||'sweep',screen:info.screen||null});
     const ms=reduceMotion.matches?0:(info.flyMs!=null?+info.flyMs:800);
-    const desired=info.worldRotation || (info.rotation?{...info.rotation,y:worldYaw(info.rotation.y??viewer.getYaw(),id)}:null);
+    const entryRotation=info.rotation ?? (useVrPoses ? {x:0,y:0} : null);
+    const desired=info.worldRotation || (entryRotation?{...entryRotation,y:worldYaw(entryRotation.y??viewer.getYaw(),id)}:null);
     // Warm the panorama while the overview is still visible; hand off before entering coarse geometry.
     prefetchView(id,panoYaw(desired?.y??worldYaw(viewer.getYaw()),id),desired?.x??0,viewer.getHfov());
     if(dh.flyToSweep)await dh.flyToSweep(id,{ms:ms*.65,stopProgress:.55,handoff:true,hfov:viewer.getHfov(),worldRotation:desired});
     const dhRot=dh.viewRotation?dh.viewRotation():undefined;
     const rot=dhRot?{...dhRot,y:panoYaw(dhRot.y,id)}:undefined;
     const snap=snapshotDh();
-    return await (info.queued?goTo1:goTo)(id,{...info,transition:'fade',rotation:info.rotation||rot,fromDollhouse:true,dhSnap:snap,transitionTime:info.fadeMs!=null?+info.fadeMs:500});}
+    return await (info.queued?goTo1:goTo)(id,{...info,transition:'fade',rotation:entryRotation||rot,fromDollhouse:true,dhSnap:snap,transitionTime:info.fadeMs!=null?+info.fadeMs:500});}
   finally{dh?.finishEntry?.();dhEntering=false;}}
 let surfaceTravelLoading=null,surfacePose=null;
 function ensureSurfaceTravel(){
-  if(!surfaceTravelLoading)surfaceTravelLoading=import('./surface-travel.js?v=photo-pauses100ft')
+  if(!surfaceTravelLoading)surfaceTravelLoading=import('./surface-travel.js?v=vr-scan-heights1')
     .then(mod=>mod.createSurfaceTravel({host:$('#inside'),assetUrl:A,S,mobile:IS_MOBILE,preferPanoramaTiles:!!PB,onPose:(point,view)=>{surfacePose=point?{sweep:cur,mode,position:point,rotation:{x:view.pitch,y:panoYaw(view.yaw,cur)},worldRotation:{x:view.pitch,y:view.yaw},hfov:view.hfov}:null;lastPose='';if(!point){const s=S[cur],pose={sweep:cur,mode,position:{x:s.x,y:s.y,z:s.z},rotation:{x:viewer.getPitch(),y:viewer.getYaw()},worldRotation:{x:viewer.getPitch(),y:worldYaw(viewer.getYaw(),cur)},hfov:viewer.getHfov()};OB['camera.pose'].set(pose);emit('camera.move',pose);}}}))
     .catch(error=>{surfaceTravelLoading=null;throw error;});
   return surfaceTravelLoading;
 }
 function ensureDollhouse(){if(dh)return Promise.resolve(dh);if(dhLoading)return dhLoading;
   const dhFile=/^dh[2345]$/.test(Q.get('dh')||'')?Q.get('dh'):undefined;
-  dhLoading=import('./dollhouse.js?v=tile-worker1').then(mod=>mod.createDollhouse($('#dh'),{assetUrl:A,M,S,ROOMS,PLAN,dhFile,mobile:IS_MOBILE,touch:IS_TOUCH,onSweep:(id,info)=>enterWalkthroughFromDollhouse(id,Object.assign({source:'click'},info||{})),
+  dhLoading=import('./dollhouse.js?v=vr-scan-heights1').then(mod=>mod.createDollhouse($('#dh'),{assetUrl:A,M,S,ROOMS,PLAN,dhFile,mobile:IS_MOBILE,touch:IS_TOUCH,onSweep:(id,info)=>enterWalkthroughFromDollhouse(id,Object.assign({source:'click'},info||{})),
     onTag:id=>String(id).startsWith('category:overviewpoi:')?window.parent.dispatchEvent(new CustomEvent('navme-overview-poi',{detail:String(id).slice(21)})):String(id).startsWith('category:')?emit('category.select',{id:String(id).slice(9)}):navigateTag(id),onTrimDrawn:b=>{trimAdd([Object.assign(b,{label:'Trim '+(OB['trim.data'].get().length+1)})]);}})).then(d=>{dh=d;d.setCurrent(cur);d.setTags(overviewMarkers||OB['tag.data'].get());d.setLabelsVisible(labelsVisible);
     d.setTrims(OB['trim.data'].get(),trimUI);$('#loading').style.display='none';return d;});
   return dhLoading;}
@@ -1181,7 +1193,34 @@ function loop(){requestAnimationFrame(loop);if(!viewer||cur<0)return;
   if(dirty&&mode===MODES.INSIDE){dirty=false;layoutTags();drawOverlay();}}
 
 /* ---------- boot ---------- */
-Promise.all(['meta.json','rooms.json','plan.json','tour.json'].map(f=>fetch(A(f)).then(r=>r.json()))).then(async([meta,rooms,plan,tour])=>{
+async function readJson(url) {
+  const response = await fetch(url);
+  if (!response.ok) throw new Error('Could not load ' + url + ' (HTTP ' + response.status + ')');
+  return response.json();
+}
+function registerVrPoses(meta, registry) {
+  if (!PB || registry.model !== CFG.panoramaSourceModelId) throw new Error('VR panorama model mismatch');
+  const poses = new Map(registry.scans.map(scan => [scan.matterport_id, scan]));
+  if (poses.size !== meta.sweeps.length) throw new Error('VR scan count mismatch');
+  const levels = new Map(meta.sweeps.map(scan => [scan.floorId, scan.floor]));
+  const plans = new Map(meta.floorplans.map(plan => [plan.id, plan]));
+  for (const plan of plans.values()) plan.scanCount = 0;
+  for (const scan of meta.sweeps) {
+    const pose = poses.get(scan.matterport_id);
+    const plan = plans.get(pose?.floorId);
+    if (!plan || !Number.isFinite(levels.get(plan.id)) || !Number.isFinite(pose.z) ||
+        !Number.isFinite(pose.panoYaw) || !Number.isInteger(pose.id) || pose.id < 0)
+      throw new Error('Missing VR pose for scan ' + scan.id);
+    vrTiles.set(scan.id, pose.id);
+    Object.assign(scan, {z:pose.z, panoYaw:pose.panoYaw, hasCapturePose:true,
+      floor:levels.get(plan.id), floorId:plan.id, floorSequence:plan.sequence});
+    plan.scanCount++;
+  }
+}
+const sources = ['meta.json','rooms.json','plan.json','tour.json'].map(A);
+if (useVrPoses) sources.push('./vr-scan-poses.json');
+Promise.all(sources.map(readJson)).then(async([meta,rooms,plan,tour,registry])=>{
+  if (useVrPoses) registerVrPoses(meta, registry);
   M=meta;S=meta.sweeps;PLAN=plan;ROOMS=rooms;TOUR=tour;
   S.forEach(s=>NB[s.id]=[]);meta.edges.forEach(([a,b])=>{NB[a].push(b);NB[b].push(a);});
   ROOMS.forEach(r=>{ROOM_BY_ID[r.id]=r;r.sweeps.forEach(i=>ROOM_OF[i]=r.id);});
@@ -1196,7 +1235,14 @@ Promise.all(['meta.json','rooms.json','plan.json','tour.json'].map(f=>fetch(A(f)
   const scenes={};
   S.forEach(a=>{const n0=NB[a.id].length?S[NB[a.id][0]]:null;
     scenes['s'+a.id]={type:'multires',multiRes:Object.assign({basePath:A('tiles/'+pad(a.id))},TILE),hfov:EMBED?120:105,minHfov:EMBED?120:25,maxHfov:120,pitch:-5,northOffset:0,
-      yaw:n0?panoYaw(yawOf([n0.x-a.x,n0.y-a.y,0]),a.id):0,hotSpots:[]};});
+      yaw:n0?panoYaw(yawOf([n0.x-a.x,n0.y-a.y,0]),a.id):0,hotSpots:[]};
+    if (useVrPoses) {
+      const scene = scenes['s'+a.id];
+      delete scene.multiRes;
+      Object.assign(scene, {type:'cubemap', pitch:0, yaw:0, hfov:EMBED?120:100,
+        cubeMap:[...'frblud'].map(face=>A('tiles/'+pad(a.id)+'/1/'+face+'0_0.webp'))});
+    }
+  });
   const first=Math.max(0,Math.min(S.length-1,+(Q.get('s')||0)));
   viewer=pannellum.viewer('pano',{default:{firstScene:'s'+first,sceneFadeDuration:400,autoLoad:true,compass:false,keyboardZoom:false,disableKeyboardCtrl:true,mouseZoom:!EMBED,doubleClickZoom:!EMBED&&!IS_MOBILE,showZoomCtrl:!EMBED&&!IS_MOBILE,showFullscreenCtrl:!Q.has('embed')&&!IS_IOS},scenes});
   if(Q.has('debug'))window.__pv=viewer;
@@ -1227,5 +1273,11 @@ Promise.all(['meta.json','rooms.json','plan.json','tour.json'].map(f=>fetch(A(f)
   // multires scenes can finish loading synchronously inside pannellum.viewer(), before listeners attach
   if(viewer.isLoaded()&&cur<0){onSceneLoaded();boot();}
   else viewer.on('load',function once(){viewer.off('load',once);boot();});
+}).catch(error=>{
+  console.error('Campus viewer startup failed', error);
+  const message = document.createElement('p');
+  message.setAttribute('role','alert');
+  message.textContent = 'Unable to open the campus tour. ' + error.message;
+  document.body.prepend(message);
 });
 })();

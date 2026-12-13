@@ -4339,7 +4339,8 @@ function wfDbg(level, source, message, meta) {
       // Sized but invisible: some browsers suspend a display:none Showcase.
       frame.style.cssText = "position:absolute;width:100%;height:100%;inset:0;opacity:0;pointer-events:none;border:0;";
       const url = new URL(showcaseUrl(config.applicationKey, startSweep, {nativeStartup:false}));
-      url.searchParams.set("m", config.modelId);
+      const isUnccTour = config.modelId === "kQBN52JqFE9" && new URL(navmeTourUrl).pathname === "/maps/uncc-main-campus/";
+      url.searchParams.set("m", isUnccTour ? "4Lo8wcNHtxM" : config.modelId);
       url.searchParams.set("dh", "0");
       const loaded = new Promise((resolve, reject) => {
         const timer = setTimeout(() => reject(new Error("Walkthrough load timed out")), 90000);

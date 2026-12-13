@@ -279,11 +279,12 @@ export async function createSurfaceTravel({host,assetUrl,S,mobile,onPose,preferP
   // for the translated camera and the photos projected onto that surface.
   const TRAVEL_EYE_OFFSET = 1.6;
   function capturePose(scan){
+    if (S[scan.id]?.hasCapturePose) return {...scan, z:S[scan.id].z};
     const capture=campus?.scans[scan.id];
     return {...scan,x:capture?.[0]??scan.x,y:capture?.[1]??scan.y,
       z:capture?.[2]??((scan.z??scan.floor??0)+TRAVEL_EYE_OFFSET)};
   }
-  const captureYaw=id=>campus?.scans[id]?.[3]??((S[id].panoYaw||0)*Math.PI/180);
+  const captureYaw=id=>S[id].hasCapturePose ? S[id].panoYaw*Math.PI/180 : campus?.scans[id]?.[3]??((S[id].panoYaw||0)*Math.PI/180);
   // Shared across flights so a late prefetch cannot dispose a new flight's photo.
   let meshGeneration=0;
   let wantedPhotos=new Set();
@@ -315,7 +316,7 @@ export async function createSurfaceTravel({host,assetUrl,S,mobile,onPose,preferP
     const direction=new THREE.Vector3(Math.cos(y)*Math.cos(p),-Math.sin(y)*Math.cos(p),Math.sin(p)),target=new THREE.Vector3();
     let k=0; // Distance only advances within this flight.
     const at=d=>{while(k<points.length-2&&d>=lengths[k+1])k++;const u=Math.min(1,(d-lengths[k])/(lengths[k+1]-lengths[k]||1)),a=points[k],b=points[k+1];return{x:a.x+(b.x-a.x)*u,y:a.y+(b.y-a.y)*u,z:a.z+(b.z-a.z)*u,metres:d,progress:total>0?d/total:1,segmentProgress:u,nextIndex:k+1,segment:k};};
-    stats.eyeHeightOffset=TRAVEL_EYE_OFFSET;stats.targetFlightMs=duration;stats.routeMetres=total;stats.path=ids.slice();stats.travelYaw=pose.yaw;stats.travelPitch=pose.pitch;stats.bufferingMs=0;
+    stats.eyeHeightOffset=S[ids[0]].hasCapturePose ? 0 : TRAVEL_EYE_OFFSET;stats.targetFlightMs=duration;stats.routeMetres=total;stats.path=ids.slice();stats.travelYaw=pose.yaw;stats.travelPitch=pose.pitch;stats.bufferingMs=0;
     const begin=performance.now();panoramaBlobs.clear();
 
     const startId=centers[0].id;
