@@ -788,7 +788,7 @@ function wfDbg(level, source, message, meta) {
     const buildingSlug = String((window.WF?.building?.slug || window.WF?.cfg?.slug || window.WF_CONFIG?.building || "")).trim();
     // Native Showcase can preload any sweep. UNCC must use the filtered NavMe player.
     if (buildingSlug === "uncc-main-campus") return {modelId, applicationKey:"", tourUrl:"https://navme-maps.onrender.com/maps/uncc-main-campus/"};
-    const requestedProvider = new URLSearchParams(location.search).get("tourProvider");
+    const requestedProvider = (window.WFQuery ? WFQuery() : new URLSearchParams(location.search)).get("tourProvider");
     // An explicit NavMe request must not wait on the optional Supabase media
     // lookup. That lookup can be slow/unavailable on a local or mobile
     // connection, leaving the page-level splash waiting forever even though

@@ -9,7 +9,7 @@ window.WF_CONFIG = window.WF_CONFIG || {
   building: "uncc-main-campus"
 };
 // The dashboard static site serves the embedded viewer; its API is hosted separately.
-if (!new URLSearchParams(location.search).has("mp")) {
+if (!(window.WFQuery ? WFQuery() : new URLSearchParams(location.search)).has("mp")) {
   const url = new URL(location.href);
   url.searchParams.set("mp", "1");
   if (!url.searchParams.has("b")) url.searchParams.set("b", "uncc-main-campus");
