@@ -16,6 +16,12 @@ services:
         source: /access
         destination: /access/index.html
       - type: rewrite
+        source: /uncc
+        destination: /wayfinding/index.html
+      - type: rewrite
+        source: /uncc/*
+        destination: /wayfinding/index.html
+      - type: rewrite
         source: /access/*
         destination: /access/index.html
       - type: rewrite

@@ -206,8 +206,9 @@ function spaWayfindingDevFallbackPlugin() {
         const raw = req.url || '';
         const pathOnly = raw.split('?')[0];
         const home = pathOnly === '/' || pathOnly === '/index.html';
-        if (!['GET','HEAD'].includes(req.method) || !(home || pathOnly === '/wayfinding' || pathOnly.startsWith('/wayfinding/'))) return next();
-        const suffix = home || pathOnly === '/wayfinding' || pathOnly === '/wayfinding/' ? 'index.html' : pathOnly.slice('/wayfinding/'.length);
+        const shortUncc = pathOnly === '/uncc' || pathOnly === '/uncc/';
+        if (!['GET','HEAD'].includes(req.method) || !(home || shortUncc || pathOnly === '/wayfinding' || pathOnly.startsWith('/wayfinding/'))) return next();
+        const suffix = home || shortUncc || pathOnly === '/wayfinding' || pathOnly === '/wayfinding/' ? 'index.html' : pathOnly.slice('/wayfinding/'.length);
         const file = path.resolve(viewerDir, suffix);
         if (!file.startsWith(viewerDir + path.sep) || !fs.existsSync(file) || !fs.statSync(file).isFile()) { res.statusCode = 404; res.end('Wayfinding asset not found'); return; }
         res.statusCode = 200; res.setHeader('Content-Type', mime[path.extname(file).toLowerCase()] || 'application/octet-stream');
