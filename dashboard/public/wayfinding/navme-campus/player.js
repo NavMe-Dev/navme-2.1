@@ -176,14 +176,20 @@ function drawOverlay(){
     breadcrumbStart=nearest;breadcrumbScan=cur;
     }
     let drawnBreadcrumbs=0;
-    for(const point of walkthroughBreadcrumbs.slice(breadcrumbStart)){
+    for(const point of walkthroughBreadcrumbs.slice(breadcrumbStart+1)){
       if(Math.abs(point[2]-S[cur].floor)>1.5 || (Dl&&!seen(point)))continue;
       const q=project(point,B);
       if(!q || q[0]<0 || q[0]>W || q[1]<0 || q[1]>H)continue;
-      const radius=Math.max(22,Math.min(42,B.f*.36/q[2]));
+      const end=walkthroughBreadcrumbs.at(-1),dx=end[0]-camera[0],dy=end[1]-camera[1],length=Math.hypot(dx,dy);
+      if(length<.1)break;
+      const forward=[dx/length,dy/length,0],right=[forward[1],-forward[0],0],half=.42;
+      const corner=project(add(point,add(mul(right,-half),mul(forward,half))),B);
+      const across=project(add(point,add(mul(right,half),mul(forward,half))),B);
+      const bottom=project(add(point,add(mul(right,-half),mul(forward,-half))),B);
+      if(!corner||!across||!bottom)continue;
       ctx.save();
-      if(breadcrumbLogo.complete&&breadcrumbLogo.naturalWidth)ctx.drawImage(breadcrumbLogo,q[0]-radius,q[1]-radius,radius*2,radius*2);
-      else{ctx.fillStyle='#1769e0';ctx.fillRect(q[0]-radius,q[1]-radius,radius*2,radius*2);}
+      ctx.transform(across[0]-corner[0],across[1]-corner[1],bottom[0]-corner[0],bottom[1]-corner[1],corner[0],corner[1]);
+      if(breadcrumbLogo.complete&&breadcrumbLogo.naturalWidth)ctx.drawImage(breadcrumbLogo,0,0,1,1);
       ctx.restore();
       if(++drawnBreadcrumbs===3)break;
     }

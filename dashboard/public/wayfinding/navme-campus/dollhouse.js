@@ -318,6 +318,10 @@ export async function createDollhouse(host,{assetUrl,M,S,ROOMS,PLAN,onSweep,onTa
       tmp.copy(L.p).project(cam);if(!(tmp.z<1&&tmp.x>-1.05&&tmp.x<1.05&&tmp.y>-1.05&&tmp.y<1.05)){el.style.display='none';continue;}
       const x=(tmp.x+1)/2*w,y=(1-tmp.y)/2*h;if(!L.w){el.style.display='block';L.w=el.offsetWidth+6;L.h=el.offsetHeight+4;}
       const R=[x-L.w/2,y-L.h/2,x+L.w/2,y+L.h/2];if(!L.numbered && placed.some(q=>R[0]<q[2]&&R[2]>q[0]&&R[1]<q[3]&&R[3]>q[1])){el.style.display='none';continue;}
+      if(el.classList.contains('building-map-label')){
+        const dark=document.documentElement.dataset.theme==='dark'||document.body.classList.contains('dark');
+        el.style.color=dark?'#f1f3f4':'#202124';el.style.textShadow=dark?'0 1px 2px #000':'0 1px 2px #fff';el.style.transform='translate(-50%, -100%)';
+      }
       placed.push(R);el.style.display='block';el.style.left=x+'px';el.style.top=y+'px';}}
   let frameId=0,lastSatellitePaint=0;
   function frame(){if(!visible)return;frameId=requestAnimationFrame(frame);if(!flying){
@@ -516,6 +520,13 @@ export async function createDollhouse(host,{assetUrl,M,S,ROOMS,PLAN,onSweep,onTa
         const icon=categoryIcon(t.icon);icon.style.color=t.color||'#8ab4f8';el.appendChild(icon);
         const name=document.createElement('span');name.textContent=t.label;el.appendChild(name);
         el.style.cssText='display:flex;align-items:center;gap:7px;pointer-events:auto;border:1px solid #ffffff66;border-radius:18px;background:#18222deb;color:white;padding:8px 12px;font:600 12px system-ui;cursor:pointer;';
+        if(!t.numbered){
+          icon.remove();el.classList.add('building-map-label');
+          el.style.cssText='display:block;pointer-events:auto;border:0;background:transparent;padding:0 0 30px;font:600 10px system-ui;cursor:pointer;';
+          const stem=document.createElement('span');stem.style.cssText='position:absolute;left:50%;bottom:5px;width:1px;height:23px;background:currentColor;pointer-events:none';
+          const dot=document.createElement('span');dot.style.cssText='position:absolute;left:calc(50% - 3px);bottom:0;width:6px;height:6px;border-radius:50%;background:'+(t.color||'#1a73e8');
+          el.append(stem,dot);
+        }
         if(t.numbered){
           el.textContent=t.label;
           el.title=t.name;
