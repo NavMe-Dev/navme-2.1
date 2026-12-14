@@ -33,7 +33,37 @@ export async function addEsriOverview(scene,overview,host,cam){
   scene.add(group);
   let worker=null;
   const pending=new Map();
-  const tileBase='https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/';
+  const tileBase='https://server.arcgisonline.com/ArcGIS/rest/services/World_Street_Map/MapServer/tile/';
+  // Keep the campus renderer for detailed overlays. Load the global view only
+  // after the user has zoomed well beyond campus.
+  let globe=null, globeHost=null, globeLoading=false, retryGlobe=0, lastCamera='';
+  window.addEventListener('pagehide',event=>{
+    if(event.persisted)return;
+    globe?.destroy();
+    globeHost?.remove();
+  },{once:true});
+  async function prepareGlobe(){
+    if(globe || globeLoading || performance.now()<retryGlobe || !window.parent.require)return;
+    globeLoading=true;
+    try{
+      const [EsriMap,Basemap,TileLayer,SceneView]=await new Promise((resolve,reject)=>
+        window.parent.require(['esri/Map','esri/Basemap','esri/layers/TileLayer','esri/views/SceneView'],(...modules)=>resolve(modules),reject));
+      // SceneView belongs to the parent ArcGIS document; mount its container
+      // there so its theme and rendering styles apply.
+      const frame=window.frameElement;
+      if(!frame)throw Error('Campus map frame unavailable');
+      globeHost=window.parent.document.createElement('div');
+      globeHost.style.cssText='position:absolute;inset:0;pointer-events:none;visibility:hidden;overflow:hidden';
+      frame.after(globeHost);
+      const layer=new TileLayer({url:tileBase.slice(0,-6)});
+      const view=new SceneView({container:globeHost,map:new EsriMap({basemap:new Basemap({baseLayers:[layer]})}),
+        viewingMode:'global',qualityProfile:'low',ui:{components:['attribution']},
+        environment:{starsEnabled:false,atmosphereEnabled:true}});
+      try{await view.when();}catch(error){view.destroy();throw error;}
+      globe=view;
+    }catch(error){globeHost?.remove();globeHost=null;retryGlobe=performance.now()+30000;}
+    finally{globeLoading=false;}
+  }
   function legacy(key,request){
     loader.load(tileBase+key,request.loaded,undefined,request.failed);
   }
@@ -67,6 +97,9 @@ export async function addEsriOverview(scene,overview,host,cam){
   const update=()=>{
     if(!host.clientWidth||!host.clientHeight)return;
     cam.updateMatrixWorld();
+    const altitude=Math.abs(cam.position.z-zPlane);
+    const far=Math.max(3000,altitude*5);
+    if(cam.far!==far){cam.far=far;cam.updateProjectionMatrix();tilesChanged=true;}
     const extent=new THREE.Box2();
     for(const x of [-1,1])for(const y of [-1,1]){
       ray.setFromCamera({x,y},cam);
@@ -80,6 +113,25 @@ export async function addEsriOverview(scene,overview,host,cam){
       const latitude=(2*Math.atan(Math.exp(center.y/6378137))-Math.PI/2)*180/Math.PI;
       boot.mapTarget={longitude:center.x/6378137*180/Math.PI,latitude,
         z:span*Math.cos(latitude*Math.PI/180)/(2*Math.tan(55*Math.PI/360))};
+    }
+    if(altitude>100000)prepareGlobe();
+    if(globe){
+      const active=altitude>180000 && host.offsetWidth>0 && host.offsetHeight>0;
+      globeHost.style.visibility=active?'visible':'hidden';
+      if(active){
+        const center=extent.getCenter(new THREE.Vector2()), radius=6378137;
+        const lat=2*Math.atan(Math.exp(center.y/radius))-Math.PI/2;
+        const heading=Math.atan2(a*cam.matrixWorld.elements[4]+b*cam.matrixWorld.elements[5],
+          c*cam.matrixWorld.elements[4]+d*cam.matrixWorld.elements[5])*180/Math.PI;
+        const position={longitude:center.x/radius*180/Math.PI,latitude:lat*180/Math.PI,
+          z:altitude*Math.sqrt(Math.abs(det))*Math.cos(lat)};
+        const key=[position.longitude,position.latitude,position.z,heading,cam.aspect].join(',');
+        if(key!==lastCamera){
+          lastCamera=key;
+          globe.camera={position,heading,tilt:0,fov:2*Math.atan(Math.tan(cam.fov*Math.PI/360)*Math.hypot(1,cam.aspect))*180/Math.PI};
+        }
+        if(!globe.updating)return;
+      }
     }
     const pixels=Math.min(1600,Math.max(host.clientWidth,host.clientHeight));
     const zoom=Math.max(0,Math.min(19,Math.round(Math.log2(2*halfWorld*pixels/(256*span)))));
@@ -128,6 +180,7 @@ export async function addEsriOverview(scene,overview,host,cam){
     if(now-lastUpdate>=100){lastUpdate=now;update();}
     const changed=tilesChanged;tilesChanged=false;return changed;
   };
+  tick.hide=()=>{if(globeHost)globeHost.style.visibility='hidden';};
   tick.ready=false;
   return tick;
 }
