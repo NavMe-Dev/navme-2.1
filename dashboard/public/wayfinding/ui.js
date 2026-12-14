@@ -1005,7 +1005,6 @@ function wfDbg(level, source, message, meta) {
       q.focus();
     };
     $("btnDirQuick").onclick = () => { setUxMode("places"); S.to = S.place || null; S.from = wf.lastLoc ? "me" : null; openDirections(); };
-    if ($("btnAmenities")) $("btnAmenities").onclick = () => { S.venueTab = "explore"; showBuildingHome(); };
     if ($("btnDollhouse")) $("btnDollhouse").onclick = () => { const overview = $("btnMe"); if (overview) overview.click(); };
     if ($("bldgChip")) $("bldgChip").onclick = () => { showBuildingPicker(); try { $("q").focus(); } catch (e) {} };
     if ($("btnBrand")) $("btnBrand").onclick = () => { showBuildingPicker(); };
