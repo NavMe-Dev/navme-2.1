@@ -1628,8 +1628,21 @@ function wfDbg(level, source, message, meta) {
       return eligible.find(canReach)||null;
     }
     const length=distances.at(-1),stops=[];
+    // A short lobby approach can fit entirely inside the usual 18 m leg.
+    // Schedule a photograph before the shaft, even on a gently rounded turn.
+    const approachStops=[];
+    for(let i=1;i<path.length;i++){
+      const p=path[i];
+      if(Math.abs(p.z-path[0].z)>1.5)break;
+      if(Math.hypot(p.x-176.5,p.y-22.9)>4)continue;
+      if(distances[i]>=8 && distances[i]<=30 && (strictStepFree || Math.hypot(path.at(-1).x-176.5,path.at(-1).y-22.9)<4)){
+        const mid=distances[i]/2;
+        if(!bends.some(d=>Math.abs(d-mid)<2))approachStops.push(mid);
+      }
+      break;
+    }
     const guided=[...instructionAt.keys()];
-    const targets=[...new Set([0,...bends.filter(d=>guided.every(g=>Math.abs(g-d)>.8)),...guided,...elevatorLandings.keys(),length])].sort((a,b)=>a-b);
+    const targets=[...new Set([0,...approachStops,...bends.filter(d=>guided.every(g=>Math.abs(g-d)>.8)),...guided,...elevatorLandings.keys(),length])].sort((a,b)=>a-b);
     for(let i=0;i<targets.length;i++) {
       const t=targets[i], endpoint=i===0 || i===targets.length-1;
       const lo=i?Math.max((targets[i-1]+t)/2,t-4):0;
@@ -2190,7 +2203,22 @@ function wfDbg(level, source, message, meta) {
       let cameraPoints=pts;
       let instructions=tourNavSteps.length?tourNavSteps:(route.instructions || route.steps || []);
       const origin=endpointScan(startId);
-      if(origin){
+      const liftArea=p=>Math.hypot(p.x-176.5,p.y-22.9)<4;
+      const boarding=pts.findIndex((p,i)=>i>0 && liftArea(p) &&
+        Math.abs(p.z-pts[0].z)<1.5 && Math.hypot(p.x-pts[0].x,p.y-pts[0].y)<=25);
+      const liftApproach=boarding>0 && (stepFree || liftArea(pts.at(-1)));
+      if(origin && liftApproach){
+        const start=origin.landing||origin.position;
+        const link=window.WFNavmeshRoute.route(start,rtToMp(pts[0]),{shape:true});
+        if(link.ok && !link.partial && link.start_gap_m<=1 && link.end_gap_m<=.5){
+          const prefix=link.path.slice(0,-1).map(p=>({x:p.x,y:-p.z,z:p.y}));
+          cameraPoints=prefix.concat(pts);
+          instructions=instructions.map(step=>{
+            const i=step.image_context?.path_index ?? step.i;
+            return Number.isInteger(i)?{...step,i:i+prefix.length,image_context:{...step.image_context,path_index:i+prefix.length}}:step;
+          });
+        }
+      } else if(origin){
         // Join the outgoing corridor from the photographed start. Routing via
         // the POI pin first can send the camera behind the selected viewpoint.
         const start=origin.position;
