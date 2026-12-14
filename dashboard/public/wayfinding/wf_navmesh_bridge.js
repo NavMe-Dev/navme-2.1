@@ -40,9 +40,10 @@
   // Never substitute an old publication mesh when its active upload is missing.
   async function meshRecord(slug,requested,headers={}){
     const record=await campusRecord(slug,requested,headers);
-    if(record.editorPublished)return record;
     const profiles=await (await fetch('/triple/profiles.json',{cache:'no-store'})).json();
-    return {...record,url:profiles.find(row=>row.id===(requested==='step_free'?'step_free':'default')).media_url};
+    const selected=profiles.find(row=>row.id===(requested==='step_free'?'step_free':'default'));
+    if(!selected?.media_url)throw new Error('The combined '+requested+' mesh has not been published.');
+    return {...record,url:selected.media_url,profile:selected.id,revision:selected.revision};
   }
   async function campusRecord(slug,requested,headers={}){
     const source=window.WF_SUPABASE;
