@@ -1394,3 +1394,7 @@ body.route-map-open #sheet.route-summary{display:none!important}
 body.route-map-open.dir .ctrls.cbot{bottom:16px!important}
 
 body.route-map-open #mpDock,body.route-map-open #navBar,body.route-map-open #sheet.route-summary{display:none!important}
+
+/* Stay hidden across map/panorama transitions until preview is closed. */
+body.preview-session-active #sheet.route-summary{display:none!important}
+.dimension-toggle .ms{font-family:system-ui,sans-serif!important;font-size:15px!important;font-weight:750;letter-spacing:0;line-height:1}

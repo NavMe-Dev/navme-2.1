@@ -3118,10 +3118,10 @@ function wfDbg(level, source, message, meta) {
           }
           if (!document.body.classList.contains?.("navme-tour-bg")) {
             btn.classList.toggle("on", !!res.active);
-            btn.querySelector(".ms").textContent = res.active ? "arrow_back" : "my_location";
+            btn.querySelector(".ms").textContent = res.active ? "3D" : "2D";
           }
           const viewToggle = $("btnDollhouse");
-          if (viewToggle && !document.body.classList.contains("navme-tour-bg")) viewToggle.querySelector(".ms").textContent = res.active ? "directions_walk" : "language";
+          if (viewToggle && !document.body.classList.contains("navme-tour-bg")) viewToggle.querySelector(".ms").textContent = res.active ? "3D" : "2D";
           if (res.ok === false) toast(t("viewer.mpViewFailed"));
         }).catch(() => toast(t("viewer.mpViewFailed"))).finally(() => {
           btn.disabled = false;

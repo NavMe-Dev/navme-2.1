@@ -2853,6 +2853,7 @@ function wfDbg(level, source, message, meta) {
     cancelPlayback();
     const run = playbackGeneration;
     mapProgressActive=true;
+    document.body.classList.add("preview-session-active");
     playing = true; stopped = false; previewFinished = false;
     lastConfirmedSweep = null; lastConfirmedRotation = null; latestPlaybackPose = null;
     const sdk = mpSdk;
@@ -4846,6 +4847,7 @@ function wfDbg(level, source, message, meta) {
   }
 
   function close() {
+    document.body.classList.remove("preview-session-active");
     clearMapProgress();
     window.wfHideArrivalCard?.();
     previewRequest++;
@@ -5234,15 +5236,17 @@ function wfDbg(level, source, message, meta) {
       if (!button || !current() || !mode) return;
       const inside = mode === "mode.inside" || mode === "inside";
       const key = inside ? "viewer.overview" : "viewer.startPreview";
-      const label = previewLabel(key, inside ? "Overview" : "Walkthrough");
-      button.querySelector(".ms").textContent = inside ? "view_in_ar" : "directions_walk";
+      const label = inside ? "Show 2D map" : "Show 3D panorama";
+      button.querySelector(".ms").textContent = inside ? "2D" : "3D";
+      button.classList.add("dimension-toggle");
       button.classList.toggle("on", inside);
-      button.setAttribute("data-i18n-aria-label", key);
+      button.removeAttribute("data-i18n-aria-label");
       button.setAttribute("aria-label", label);
       button.title = label;
       const toggle = $("btnDollhouse");
       if (toggle) {
-        toggle.querySelector(".ms").textContent = inside ? "language" : "directions_walk";
+        toggle.querySelector(".ms").textContent = inside ? "2D" : "3D";
+        toggle.classList.add("dimension-toggle");
         toggle.setAttribute("aria-label", label);
         toggle.title = label;
       }
