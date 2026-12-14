@@ -873,7 +873,7 @@ function wfDbg(level, source, message, meta) {
     const txt = input.value;
     // After a building is selected (places mode), main search is this building only.
     const localOnly = input !== $("q") || S.uxMode === "places";
-    const directionSearch = input === $("fromQ") || input === $("toQ");
+    const directionSearch = input === $("fromQ") || input === $("toQ") || !!input.onJourneyPick;
     const selectedCategory = directionSearch ? directionCategories[input.id] : ALL_CAT;
     let res = search(txt, localOnly);
     if (directionSearch) {
@@ -944,14 +944,21 @@ function wfDbg(level, source, message, meta) {
   function pickAc(i) {
     const it = acItems[i]; if (!it) return;
     const target = acTarget; closeAc();
+    if (target?.onJourneyPick) {
+      const place=it.poi || (it.saved && (it.saved.is_scan_point?savedScanPointPlace(it.saved):byId[it.saved.id]));
+      if(place && !place._remote)target.onJourneyPick(place);
+      return;
+    }
     if (it.building) { enterBuilding(it.building.slug); return; }
     if (it.saved) { const p = it.saved.is_scan_point ? savedScanPointPlace(it.saved) : byId[it.saved.id]; if (p) { target.value = p.name; selectPlace(p, { fly: true }); } return; }
     if (it.poi && it.poi._remote) { goBuilding(it.poi._remote.slug, it.poi.id); return; }
     if (target === $("q")) { if (it.poi) { pushRecent(it.poi.id); target.value = it.poi.name; target.blur(); setUxMode("places"); selectPlace(it.poi, { fly: true }); } }
     else {
+      const activeJourney=isJourneyLeg();
       const which = target === $("fromQ") ? "from" : "to";
       if (it.me) { S[which] = "me"; if (which === "from" && !wf.lastLoc) startLocalize(true); }
       else if (it.poi) { S[which] = it.poi; pushRecent(it.poi.id); if (which === "from") S.locMeta = null; }
+      if(activeJourney && S[which]!=="me")journey.stops[journey.index+(which==="from"?0:1)]=S[which];
       target.blur(); syncDirFields();
       if (!S.from || !S.to) openDirections();
       else computeRoute();
@@ -962,7 +969,7 @@ function wfDbg(level, source, message, meta) {
     if (window.WFViewerLifecycle) window.WFViewerLifecycle.record("navigation", {action:"search-close"});
     $("acList").hidden = true; $("acClose").hidden = true;
     document.body.classList.remove("ac-open");
-    [$("q"), $("fromQ"), $("toQ")].forEach(i => i.setAttribute("aria-expanded", "false"));
+    [$("q"), $("fromQ"), $("toQ"), ...document.querySelectorAll("#dirExtraStops input")].forEach(i => i.setAttribute("aria-expanded", "false"));
   }
   function acKeys(input, extraFn) {
     const prepareSearchSurface = () => {
@@ -972,7 +979,7 @@ function wfDbg(level, source, message, meta) {
       // The start/destination autocomplete likewise replaces the directions prompt
       // while the visitor is choosing a POI. computeRoute/openDirections restores the
       // appropriate next panel after a selection is made.
-      if ((input === $("fromQ") || input === $("toQ")) && S.mode === "dir" && !$("sheet").hidden) closeSheet();
+      if ((input === $("fromQ") || input === $("toQ") || input.onJourneyPick) && S.mode === "dir" && !$("sheet").hidden) closeSheet();
     };
     input.addEventListener("pointerdown", prepareSearchSurface);
     input.addEventListener("click", () => {
@@ -1917,7 +1924,7 @@ function wfDbg(level, source, message, meta) {
     const noLocationOption = () => [];
     acKeys($("fromQ"), noLocationOption); acKeys($("toQ"), noLocationOption);
     $("btnDirBack").onclick = closeDirections;
-    $("btnAddDestination").onclick = () => { closeAc(); openJourneyPlanner(); };
+    $("btnAddDestination").onclick = addTopDestination;
     if ($("btnDirX")) $("btnDirX").onclick = closeDirections;
     $("btnSwap").onclick = () => { const tmp = S.from; S.from = S.to; S.to = tmp; if (S.from !== "me") S.locMeta = null; syncDirFields(); computeRoute(); };
     document.querySelectorAll(".mode").forEach(b => b.onclick = () => { S.stepFree = b.dataset.mode === "stepfree"; syncDirFields(); computeRoute(); });
@@ -1940,6 +1947,7 @@ function wfDbg(level, source, message, meta) {
     $("fromQ").value = directionFieldLabel(S.from); $("toQ").value = directionFieldLabel(S.to);
     document.querySelectorAll(".mode").forEach(b => { const on = (b.dataset.mode === "stepfree") === S.stepFree; b.classList.toggle("on", on); b.setAttribute("aria-checked", on); });
     renderFromMeta();
+    renderTopDestinations();
   }
   function renderFromMeta() {
     const meta = $("fromMeta"), chip = $("fromAcc");
@@ -3463,6 +3471,7 @@ function wfDbg(level, source, message, meta) {
   }
   let journey = null;
   let journeyDraft = [];
+  let topJourneyAdding = false;
   let journeyPreviewPending = false;
   function isJourneyLeg() { return !!journey && String(S.from?.id)===String(journey.stops[journey.index]?.id) && String(S.to?.id)===String(journey.stops[journey.index+1]?.id); }
   window.addEventListener('wf-preview-closed', () => { setRouteBackground(false); journeyPreviewPending=false; if(journey)journey.autoPreview=false; });
@@ -3547,6 +3556,37 @@ function wfDbg(level, source, message, meta) {
         $('meetingSend').onclick=async()=>{try {if(navigator.share)await navigator.share({title:name,url:url.href});else await copyText(url.href);}catch(error){if(error.name!=='AbortError')toast('Sharing failed. Use Copy link.');}};
       }catch(error){toast(error.message);}finally{button.disabled=false;}
     };
+  }
+  function addTopDestination() {
+    closeAc();
+    if(!S.from || !S.to || S.from==='me'){openJourneyPlanner();return;}
+    if(!isJourneyLeg())journey={stops:[S.from,S.to],index:0,stepFree:S.stepFree};
+    if(journey.stops.length>=20){toast('Maximum 20 stops per journey.');return;}
+    topJourneyAdding=true;renderTopDestinations();
+    const input=$('dirExtraStops').querySelector('[data-new-stop]');
+    input?.focus();input?.click();
+  }
+  function renderTopDestinations() {
+    const host=$('dirExtraStops');if(!host)return;
+    const active=isJourneyLeg();
+    if(!active){topJourneyAdding=false;host.replaceChildren();return;}
+    const first=journey.index+2;
+    const row=(p,index)=>`<div class="dir-extra-row"><span class="dir-stop-number" aria-hidden="true">${index}</span><input data-stop-index="${index}" ${p?'':'data-new-stop'} value="${esc(p?.name||'')}" placeholder="Add destination" aria-label="Destination ${index}" role="combobox" aria-autocomplete="list" aria-expanded="false" aria-controls="acList" autocomplete="off"><button type="button" class="ib" data-remove-stop="${index}" aria-label="Remove destination ${index}"><span class="ms">close</span></button></div>`;
+    host.innerHTML=journey.stops.slice(first).map((p,i)=>row(p,first+i)).join('')+(topJourneyAdding?row(null,journey.stops.length):'');
+    host.querySelectorAll('input').forEach(input=>{
+      acKeys(input,()=>[]);
+      input.onJourneyPick=p=>{
+        const i=Number(input.dataset.stopIndex);
+        if(journey.stops[i-1]?.id===p.id || journey.stops[i+1]?.id===p.id){toast('Choose a different next stop.');return;}
+        journey.autoPreview=false;journey.stops[i]=p;topJourneyAdding=false;
+        input.blur();syncDirFields();computeRoute();applyPadding();
+      };
+    });
+    host.querySelectorAll('[data-remove-stop]').forEach(button=>button.onclick=()=>{
+      closeAc();const i=Number(button.dataset.removeStop);
+      if(i<journey.stops.length)journey.stops.splice(i,1);else topJourneyAdding=false;
+      journey.autoPreview=false;syncDirFields();computeRoute();applyPadding();
+    });
   }
   function runJourneyLeg() {
     if(!journey || !journey.stops[journey.index+1])return;

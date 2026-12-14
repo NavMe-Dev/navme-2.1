@@ -70,7 +70,7 @@ if(WFQuery().get("mp")==="1"){
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Material+Symbols+Rounded:opsz,wght,FILL,GRAD@20..48,400,0..1,0&display=block">
 <script>if(WFQuery().get("mp")!=="1")document.write('<link rel="stylesheet" href="https://js.arcgis.com/4.34/esri/themes/light/main.css">');</script>
 <link rel="stylesheet" href="dev.css">
-<link rel="stylesheet" href="ui.css?v=route-loading1">
+<link rel="stylesheet" href="ui.css?v=top-destinations1">
 <!-- open-source libs loaded BEFORE the ArcGIS AMD loader so their UMD wrappers attach to window -->
 <script>if(WFQuery().get("mp")!=="1")document.write('<script src="vendor/ngraph.graph.min.js"><\/script><script src="vendor/ngraph.path.min.js"><\/script><script src="vendor/turf.min.js"><\/script>');</script>
 <script src="vendor/fuse.min.js"></script>
@@ -125,6 +125,7 @@ if(WFQuery().get("mp")==="1"){
           </div>
           <label class="dfield"><span class="ms pin-d fill" aria-hidden="true">location_on</span>
             <input id="toQ" placeholder="Choose destination" data-i18n-placeholder="viewer.destination" aria-label="Destination" data-i18n-aria-label="viewer.destinationAria" role="combobox" aria-autocomplete="list" aria-controls="acList" autocomplete="off"></label>
+          <div id="dirExtraStops" class="dir-extra-stops"></div>
         </div>
         <div class="dir-side-btns">
           <button id="btnSwap" class="ib" aria-label="Swap start and destination" data-i18n-aria-label="viewer.swap"><span class="ms">swap_vert</span></button>
@@ -427,7 +428,7 @@ if(WFQuery().get("mp")==="1"){
 <script src="threed_nav.js?v=approved-scans1"></script>
 <script src="wf_chat.js?v=20261116nofloors1"></script>
 <script src="explore.js?v=20261116nofloors1"></script>
-<script src="ui.js?v=preview-feedback1"></script>
+<script src="ui.js?v=top-destinations1"></script>
 <script src="weather.js?v=20261116nochipmenu1"></script>
 </body>
 </html>
