@@ -180,7 +180,7 @@ function drawOverlay(){
       if(Math.abs(point[2]-S[cur].floor)>1.5 || (Dl&&!seen(point)))continue;
       const q=project(point,B);
       if(!q || q[0]<0 || q[0]>W || q[1]<0 || q[1]>H)continue;
-      const radius=Math.max(7,Math.min(16,B.f*.12/q[2]));
+      const radius=Math.max(22,Math.min(42,B.f*.36/q[2]));
       ctx.save();
       if(breadcrumbLogo.complete&&breadcrumbLogo.naturalWidth)ctx.drawImage(breadcrumbLogo,q[0]-radius,q[1]-radius,radius*2,radius*2);
       else{ctx.fillStyle='#1769e0';ctx.fillRect(q[0]-radius,q[1]-radius,radius*2,radius*2);}

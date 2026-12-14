@@ -219,6 +219,11 @@ function wfDbg(level, source, message, meta) {
   }
 
   function ensureOverlay() {
+    const existingExit = $("mpExit");
+    if (existingExit) {
+      existingExit.removeAttribute("data-i18n");
+      existingExit.innerHTML = '<span class="ms" aria-hidden="true">close</span>';
+    }
     let ov = $("mpOverlay");
     if (!ov) {
       ov = document.createElement("div");
