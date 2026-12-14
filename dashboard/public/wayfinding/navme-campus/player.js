@@ -41,6 +41,8 @@ function A(path) {
   if (!path.startsWith('tiles/')) return AB + path;
   const [, scan, suffix] = /^tiles\/(\d+)(.*)$/.exec(path);
   if (!S?.[Number(scan)]) throw new Error('Unavailable panorama ' + scan);
+  const supplemental=S[Number(scan)];
+  if(supplemental.source)return 'https://kzpvhzyefdtrtidrbuxb.supabase.co/storage/v1/object/public/navme-maps-assets/mapsets/uncc-kit/v1/'+supplemental.source+'/tiles/'+pad(supplemental.tile)+suffix;
   if (!useVrPoses) return (PB || AB) + path;
   const tile = vrTiles.get(Number(scan));
   if (!PB || tile === undefined) throw new Error('Missing VR panorama for scan ' + scan);
@@ -396,34 +398,8 @@ function flightCameraPath(ids,scanStops){
 // Preview movement and timing share the same scan-to-scan camera path.
 function previewCameraPath(surface,ids,stops,distancePauses=false,reserved=new Set(ids.map(Number))){
   const photos=flightCameraPath(ids,stops).map(surface.capturePose);
-  if(!distancePauses || photos.length<2)return photos;
-  const spacing=20.1168;
-  const scans=activeScans.map(surface.capturePose);
-  const points=[photos[0]],used=reserved;
-  for(let i=1;i<photos.length;i++){
-    const a=photos[i-1],b=photos[i];
-    const dx=b.x-a.x,dy=b.y-a.y,dz=b.z-a.z;
-    const distance=Math.hypot(dx,dy,dz);
-    let previous=0;
-    for(let target=spacing;target<distance-spacing*.5;target+=spacing){
-      let best=null,score=Infinity;
-      for(const scan of scans){
-        if(used.has(Number(scan.id)))continue;
-        const along=((scan.x-a.x)*dx+(scan.y-a.y)*dy+(scan.z-a.z)*dz)/distance;
-        if(along<=previous+spacing*.5 || along>=distance-spacing*.5 || Math.abs(along-target)>spacing*.5)continue;
-        const t=along/distance;
-        const lateral=Math.hypot(scan.x-a.x-dx*t,scan.y-a.y-dy*t);
-        if(lateral>2 || Math.abs(scan.z-a.z-dz*t)>.8)continue;
-        const rank=Math.abs(along-target)+lateral*3;
-        if(rank<score){best={scan,along};score=rank;}
-      }
-      if(!best)continue;
-      used.add(Number(best.scan.id));previous=best.along;
-      points.push({...best.scan,pause:true,holdMs:1000,photoId:best.scan.id});
-    }
-    points.push(i<photos.length-1?{...b,pause:true,holdMs:Math.max(1000,b.holdMs||0),photoId:b.id}:b);
-  }
-  return points;
+  return photos;
+
 }
 
 async function goTo1(id,opts={}){
@@ -490,10 +466,10 @@ async function goTo1(id,opts={}){
       // The textured model's capture positions can differ from those scans.
       const a=routeLeg?S[prev]:cameraPath[0],b=routeLeg?S[id]:cameraPath[1],flightYaw=(opts.elevatorRide||opts.lockHeading)?worldYaw(yaw0,prev):Math.atan2(-(b.y-a.y),b.x-a.x)*180/Math.PI;
       const scanEye=s=>(Number.isFinite(s.z)?s.z:(Number.isFinite(s.floor)?s.floor:0));
-      const flightPitch=(opts.elevatorRide||opts.lockHeading)?p0:Math.atan2(scanEye(b)-scanEye(a),Math.hypot(b.x-a.x,b.y-a.y))*180/Math.PI;
+      const flightPitch=opts.levelLift?0:(opts.elevatorRide||opts.lockHeading)?p0:Math.atan2(scanEye(b)-scanEye(a),Math.hypot(b.x-a.x,b.y-a.y))*180/Math.PI;
       const endA=cameraPath.at(-2),endB=cameraPath.at(-1);
       const endYaw=(routeLeg||opts.elevatorRide||opts.lockHeading)?flightYaw:Math.atan2(-(endB.y-endA.y),endB.x-endA.x)*180/Math.PI;
-      const endPitch=(routeLeg||opts.elevatorRide||opts.lockHeading)?flightPitch:Math.atan2(scanEye(endB)-scanEye(endA),Math.hypot(endB.x-endA.x,endB.y-endA.y))*180/Math.PI;
+      const endPitch=opts.levelLift?0:(routeLeg||opts.elevatorRide||opts.lockHeading)?flightPitch:Math.atan2(scanEye(endB)-scanEye(endA),Math.hypot(endB.x-endA.x,endB.y-endA.y))*180/Math.PI;
       // Turn in the panorama while stationary, then translate through the panorama-projected surfaces.
       const yawDelta=(flightYaw-worldYaw(yaw0,prev))*Math.PI/180;
       const yawChange=Math.abs(Math.atan2(Math.sin(yawDelta),Math.cos(yawDelta))*180/Math.PI);
@@ -1061,7 +1037,7 @@ function tourStop(silent){tourPlaying=false;clearTimeout(tourTimer);setTourChrom
   if(!silent){$('#caption').style.display='none';OB['tour.current'].set({index:tourIdx,playing:false});emit('tour.stopped',{index:tourIdx});}}
 
 /* ---------- SDK implementation (also exposed as window.navme for same-page use) ---------- */
-function sweepInfo(id){const s=S[id];return{id:s.id,sid:'s'+s.id,matterport_id:s.matterport_id||null,position:{x:s.x,y:s.y,z:s.z},floorPosition:{x:s.x,y:s.y,z:s.floor},neighbors:NB[id].slice(),room:ROOM_OF[id]||null,floor:s.floorId};}
+function sweepInfo(id){const s=S[id];return{captureSource:s.source,id:s.id,sid:'s'+s.id,matterport_id:s.matterport_id||null,position:{x:s.x,y:s.y,z:s.z},floorPosition:{x:s.x,y:s.y,z:s.floor},neighbors:NB[id].slice(),room:ROOM_OF[id]||null,floor:s.floorId};}
 function roomInfo(r){return r?{id:r.id,name:r.name,number:r.number,sf:r.sf,scanned:r.scanned,floor:S[r.sweeps[0]]?.floorId,label:{x:r.label[0],y:r.label[1]},sweeps:r.sweeps.slice(),polygon:r.polygon}:null;}
 async function navigateTag(id){const t=OB['tag.data'].get().find(x=>x.id===id);if(!t)throw new Error('no tag '+id);const A=xyz(t.anchorPosition);
   const sid=S[t.sweep]?t.sweep:await bestViewSweep(A);const s=S[sid],v=sub(A,[s.x,s.y,s.z]);
@@ -1224,8 +1200,15 @@ function registerVrPoses(meta, registry) {
 }
 const sources = ['meta.json','rooms.json','plan.json','tour.json'].map(A);
 if (useVrPoses) sources.push('./vr-scan-poses.json');
-Promise.all(sources.map(readJson)).then(async([meta,rooms,plan,tour,registry])=>{
+Promise.all([...sources.map(readJson),readJson('/triple/catalog.json')]).then(async(results)=>{const extra=results.pop(); const [meta,rooms,plan,tour,registry]=results;
   if (useVrPoses) registerVrPoses(meta, registry);
+  const levels=meta.floorplans.map(f=>({id:f.id,level:meta.sweeps.find(s=>s.floorId===f.id)?.floor}));
+  for(const scan of extra.scans){
+    const floor=levels.reduce((a,b)=>Math.abs(b.level-scan.floor)<Math.abs(a.level-scan.floor)?b:a);
+    scan.floorId=floor.id;scan.floorSequence=meta.floorplans.find(f=>f.id===floor.id)?.sequence;
+    meta.sweeps.push(scan);
+  }
+  meta.edges.push(...extra.edges);
   M=meta;PLAN=plan;
   activeScans=meta.sweeps.filter(scan=>!window.UnccScanExclusions.has(scan.matterport_id));
   // Saved links, tile folders and SDK callers use the original numeric IDs.
@@ -1246,12 +1229,12 @@ Promise.all(sources.map(readJson)).then(async([meta,rooms,plan,tour,registry])=>
   if(!Array.isArray(tags))tags=await fetch(A('tags.json')).then(r=>r.json()).catch(()=>[]);
   const scenes={};
   activeScans.forEach(a=>{const n0=NB[a.id].length?S[NB[a.id][0]]:null;
-    scenes['s'+a.id]={type:'multires',multiRes:Object.assign({basePath:A('tiles/'+pad(a.id))},TILE),hfov:EMBED?120:105,minHfov:EMBED?120:25,maxHfov:120,pitch:-5,northOffset:0,
+    scenes['s'+a.id]={type:'multires',multiRes:Object.assign({basePath:A('tiles/'+pad(a.id))},TILE),hfov:EMBED?((IS_TOUCH && Math.min(screen.width,screen.height)<700)?81.7867892982618:120):105,minHfov:EMBED?((IS_TOUCH && Math.min(screen.width,screen.height)<700)?81.7867892982618:120):25,maxHfov:EMBED?((IS_TOUCH && Math.min(screen.width,screen.height)<700)?81.7867892982618:120):120,pitch:-5,northOffset:0,
       yaw:n0?panoYaw(yawOf([n0.x-a.x,n0.y-a.y,0]),a.id):0,hotSpots:[]};
-    if (useVrPoses) {
+    if (useVrPoses || a.source) {
       const scene = scenes['s'+a.id];
       delete scene.multiRes;
-      Object.assign(scene, {type:'cubemap', pitch:0, yaw:0, hfov:EMBED?120:100,
+      Object.assign(scene, {type:'cubemap', pitch:0, yaw:0, hfov:EMBED?((IS_TOUCH && Math.min(screen.width,screen.height)<700)?81.7867892982618:120):100,
         cubeMap:[...'frblud'].map(face=>A('tiles/'+pad(a.id)+'/1/'+face+'0_0.webp'))});
     }
   });
@@ -1260,7 +1243,7 @@ Promise.all(sources.map(readJson)).then(async([meta,rooms,plan,tour,registry])=>
   viewer=pannellum.viewer('pano',{default:{firstScene:'s'+first,sceneFadeDuration:400,autoLoad:true,compass:false,keyboardZoom:false,disableKeyboardCtrl:true,mouseZoom:!EMBED,doubleClickZoom:!EMBED&&!IS_MOBILE,showZoomCtrl:!EMBED&&!IS_MOBILE,showFullscreenCtrl:!Q.has('embed')&&!IS_IOS},scenes});
   if(Q.has('debug'))window.__pv=viewer;
   viewer.on('load',onSceneLoaded);
-  mini=planSVG($('#map'),{small:true});bindSvgTap(mini,{radius:IS_TOUCH?5.5:4});
+  if(!EMBED){mini=planSVG($('#map'),{small:true});bindSvgTap(mini,{radius:IS_TOUCH?5.5:4});}
   setTags(tags,false);
   initInput();initTrimButton();initTrims();
   if(window.NavmeVoice&&!Q.has('novoice')){const V=window.NavmeVoice({A,emit,on,roomOf:id=>ROOM_OF[id]||null,currentSweep:()=>cur,
@@ -1285,6 +1268,7 @@ Promise.all(sources.map(readJson)).then(async([meta,rooms,plan,tour,registry])=>
     ready=true;readyQ.splice(0).forEach(f=>f());window.navmeReady=true;};
   // multires scenes can finish loading synchronously inside pannellum.viewer(), before listeners attach
   if(viewer.isLoaded()&&cur<0){onSceneLoaded();boot();}
+  else if(EMBED && startMode==='dollhouse' && Q.get('basemap')==='esri')await boot();
   else viewer.on('load',function once(){viewer.off('load',once);boot();});
 }).catch(error=>{
   console.error('Campus viewer startup failed', error);

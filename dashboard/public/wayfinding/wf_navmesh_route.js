@@ -15,7 +15,46 @@
 (function (global) {
   "use strict";
   // Round only measured bends in the original walkable polyline.
-  function centerPath(query, path, measurements) {
+  function atkinsSidewalk(query,path){
+  const gates=[{x:343.694,y:13.94,z:230.983},{x:309.610,y:12.765,z:231.000}];
+  const crossings=[];
+  for(let i=1;i<path.length;i++){
+    const a=path[i-1],b=path[i];
+    if(a.x===b.x)continue;
+    for(const gate of gates){
+      const t=(gate.x-a.x)/(b.x-a.x);
+      if(t<=0 || t>1)continue;
+      if(Math.abs(a.z+(b.z-a.z)*t-gate.z)>8 || Math.abs(a.y+(b.y-a.y)*t-gate.y)>2)continue;
+      crossings.push({i,t,gate});
+    }
+  }
+  if(crossings.length!==2 || crossings[0].gate===crossings[1].gate)return path;
+  crossings.sort((a,b)=>a.i-b.i || a.t-b.t);
+  const [first,last]=crossings;
+  const points=[path[first.i-1]];
+  for(const {gate} of crossings){
+    const snap=query.findClosestPoint(gate,{halfExtents:{x:.5,y:2,z:.5}});
+    if(!snap.success || !snap.polyRef || Math.hypot(snap.point.x-gate.x,snap.point.z-gate.z)>.5)return path;
+    points.push(snap.point);
+  }
+  points.push(path[last.i]);
+  const replacement=[];
+  for(let i=1;i<points.length;i++){
+    const a=points[i-1],b=points[i];
+    const leg=query.computePath(a,b,{maxPathPolys:4096});
+    const vertices=leg.path;
+    const distance=(p,q)=>Math.hypot(p.x-q.x,p.y-q.y,p.z-q.z);
+    if(!leg.success || !vertices?.length || distance(vertices.at(-1),b)>.2)return path;
+    let travelled=0;
+    for(let j=1;j<vertices.length;j++)travelled+=distance(vertices[j-1],vertices[j]);
+    if(travelled>distance(a,b)*1.12+1)return path;
+    if(i===2 && vertices.some(p=>Math.abs(p.z-231)>2))return path;
+    replacement.push(...(i===1?vertices:vertices.slice(1)));
+  }
+  return [...path.slice(0,first.i-1),...replacement,...path.slice(last.i+1)];
+}
+  function centerPath(query, path, measurements, standard=false) {
+    if(standard)path=atkinsSidewalk(query,path);
     if (path.length < 2 || typeof query.raycast !== 'function') return path;
     const length = (a,b) => Math.hypot(b.x-a.x,b.z-a.z);
     const mix = (a,b,t) => ({x:a.x+(b.x-a.x)*t,y:a.y+(b.y-a.y)*t,z:a.z+(b.z-a.z)*t});
@@ -79,7 +118,12 @@
       const ux=(b.x-a.x)/incoming,uz=(b.z-a.z)/incoming;
       const vx=(c.x-tip.x)/outgoing,vz=(c.z-tip.z)/outgoing;
       const angle=Math.acos(Math.max(-1,Math.min(1,ux*vx+uz*vz)))*180/Math.PI;
-      if(angle<=1+1e-6){result.push(b);continue;}
+      // A directly traversable chord takes priority over decorative corner measurements.
+      const previous=result.at(-1);
+      const chord=length(previous,c);
+      const fraction=chord ? ((b.x-previous.x)*(c.x-previous.x)+(b.z-previous.z)*(c.z-previous.z))/(chord*chord) : -1;
+      if(fraction>=0 && fraction<=1 && Math.abs(b.y-(previous.y+(c.y-previous.y)*fraction))<.15 && clear(previous,c))continue;
+      if(angle<=12){result.push(b);continue;}
       // Funnel corners lie at the mesh boundary. Rotate cross sections
       // about that boundary corner and connect their accepted midpoints.
       let bendCenter=b;
@@ -119,61 +163,25 @@
       // Long diagonal rays can cross the length of a corridor. Prefer
       // widths near the shortest valid cross section of this local bend.
       const localWidth=Math.min(...candidates.map(candidate=>candidate.width));
-      candidates.sort((u,v)=>u.progress-v.progress);
-      const centers=[];
+      // Choose one reachable cross-section per real bend. Joining several
+      // differently oriented measurements makes a straight road weave.
+      const last=result.at(-1);
+      const baseline=length(last,b)+outgoing;
+      let best;
       for(const candidate of candidates){
+        const p=candidate.point;
         if(candidate.width>localWidth*1.5)continue;
-        const previous=centers.at(-1);
-        if(previous && length(previous.point,candidate.point)<.15)continue;
-        // Skip distant rays through openings and any reversal along the bend.
-        if(previous){
-          const dx=candidate.point.x-previous.point.x,dz=candidate.point.z-previous.point.z;
-          if(dx*ux+dz*uz<-.001 || dx*vx+dz*vz<-.001)continue;
-        }
-        if(previous && (length(previous.point,candidate.point)>Math.min(3,previous.width*.5) ||
-            !clear(previous.point,candidate.point)))continue;
-        if(!previous){
-          const last=result.at(-1),dx=candidate.point.x-last.x,dz=candidate.point.z-last.z;
-          // Consecutive corner fans overlap. Continue forward through the
-          // overlap instead of returning to the next fan's first center.
-          if(result.length>1 && (dx*ux+dz*uz<-.001 || dx*vx+dz*vz<-.001))continue;
-          if(!clear(last,candidate.point))continue;
-        }
-        centers.push(candidate);
+        const travel=length(last,p)+length(p,c);
+        if(travel>baseline+Math.min(1.2,baseline*.08))continue;
+        if((p.x-last.x)*ux+(p.z-last.z)*uz<0 || (c.x-p.x)*vx+(c.z-p.z)*vz<0)continue;
+        if(best && travel>=best.travel)continue;
+        if(clear(last,p) && clear(p,c))best={candidate,travel};
       }
-      while(centers.length && !clear(centers.at(-1).point,c))centers.pop();
-      if(centers.length){
-        result.push(...centers.map(candidate=>candidate.point));
-        measurements?.push(...centers.map(candidate=>candidate.measurement));
-        i=end;
+      if(best){
+        result.push(best.candidate.point);
+        measurements?.push(best.candidate.measurement);
         continue;
       }
-
-      // A center can be valid even when the next polygon corner is
-      // occluded. Follow a short connected navmesh path to that center.
-      let joined=false;
-      const start=result.at(-1);
-      const budget=(length(start,b)+length(b,c))*1.25+1;
-      for(const candidate of candidates.slice().sort((u,v)=>u.width-v.width).slice(0,4)){
-        if(candidate.width>localWidth*1.5)continue;
-        const approach=query.computePath(start,candidate.point);
-        const departure=query.computePath(candidate.point,c);
-        if(!approach.success || !departure.success || !approach.path?.length || !departure.path?.length)continue;
-        if(length(approach.path.at(-1),candidate.point)>.1 ||
-           Math.abs(approach.path.at(-1).y-candidate.point.y)>.15 ||
-           length(departure.path.at(-1),c)>.1 || Math.abs(departure.path.at(-1).y-c.y)>.15)continue;
-        const connection=[...approach.path.slice(1),...departure.path.slice(1,-1)];
-        const full=[start,...connection,c];
-        let total=0;
-        for(let k=1;k<full.length;k++)total+=length(full[k-1],full[k]);
-        if(total>budget || full.some((point,k)=>k>0 && !roadGrade(full[k-1],point)))continue;
-        result.push(...connection);
-        measurements?.push(candidate.measurement);
-        joined=true;
-        break;
-      }
-      if(joined)continue;
-
       const reach=Math.min(4,1.5*Math.tan(Math.min(150,angle)*Math.PI/360),incoming*.42,outgoing*.42);
       let accepted=false;
       for(const scale of [1,.65,.35]){
@@ -252,11 +260,11 @@
 
   var RT = null;        // the bundled recast runtime (window.NavMeshRT)
   var navMesh = null;   // imported mesh for the current building
-  var navKey = "";      // which building/url the loaded mesh belongs to
+  var craverSeam=false; var navKey = "";      // which building/url the loaded mesh belongs to
   var initPromise = null;
   var queryFilter = null;
   var navQuery = null;
-  var elevatorFlags = new Map();
+  var elevatorFlags = new Map(), standardRoute=false;
 
   function rt() {
     if (!RT) RT = global.NavMeshRT;
@@ -287,7 +295,7 @@
     if (!out || !out.navMesh) throw new Error("could not import navmesh");
     navMesh = out.navMesh;
     elevatorFlags.clear();
-    navKey = key || url;
+    craverSeam=['4534be72-893d-4bfc-8150-4ee42454074c','806d8722-e07f-41c9-9511-54237ca5d07c'].some(revision=>String(url).includes(revision)); navKey = key || url;
     return navMesh;
   }
 
@@ -309,7 +317,25 @@
   }
 
   /** Route strictly on the navmesh between two {x,y,z} points. */
-  function route(from, to, options={}) {
+  function route(from,to,options={}){
+      const direct=meshRoute(from,to,options);
+      if(!craverSeam || (direct.ok && !direct.partial))return direct;
+      const craver=p=>(Math.hypot(p.x-216.7325,p.y-7.9932,p.z-238.6475)<.25 ||
+        Math.hypot(p.x-198.1785,p.y-5.6276,p.z-242.5607)<.25);
+      if(craver(from)===craver(to))return direct;
+      let a={x:229.6685,y:3.005,z:59.6108},b={x:229.5234,y:2.9813,z:59.3213};
+      if(craver(to))[a,b]=[b,a];
+      const first=meshRoute(from,a,options);
+      if(!first.ok || first.partial || first.end_gap_m>.1)return direct;
+      const last=meshRoute(b,to,options);
+      if(!last.ok || last.partial || last.start_gap_m>.1)return direct;
+      const path=first.path.concat(last.path);
+      const seam=dist3(first.path.at(-1),last.path[0]);
+      if(seam>.4)return direct;
+      return {ok:true,path,length_m:Math.round((first.length_m+last.length_m+seam)*10)/10,
+        partial:false,start_gap_m:first.start_gap_m,end_gap_m:last.end_gap_m};
+    }
+    function meshRoute(from,to,options={}) {
     if (!navMesh) return { ok: false, error: "No navmesh loaded" };
     var q;
     // 16384 nodes: the default 2048 is too small for large outdoor navmeshes
@@ -319,8 +345,8 @@
 
     var a = q.findClosestPoint({ x: from.x, y: from.y, z: from.z });
     var b = q.findClosestPoint({ x: to.x, y: to.y, z: to.z });
-    if (!a || !a.point) return { ok: false, error: "Start is not on the navmesh" };
-    if (!b || !b.point) return { ok: false, error: "Destination is not on the navmesh" };
+    if (!a?.success || !a.polyRef) return { ok: false, error: "Start is not on the navmesh" };
+    if (!b?.success || !b.polyRef) return { ok: false, error: "Destination is not on the navmesh" };
 
     var res;
     try { res = q.computePath(a.point, b.point, { maxPathPolys: 4096 }); }
@@ -330,7 +356,7 @@
     if (!pts.length) return { ok: false, error: "No path between those points" };
 
     var path = pts.map(function (p) { return { x: p.x, y: p.y, z: p.z }; });
-    if(options.shape!==false)path=centerPath(q,path);
+    if(options.shape!==false)path=centerPath(q,path,undefined,standardRoute);else if(standardRoute)path=atkinsSidewalk(q,path);
     var length = 0;
     for (var i = 1; i < path.length; i++) length += dist3(path[i], path[i - 1]);
 
@@ -342,7 +368,7 @@
     return { ok: true, path: path, length_m: Math.round(length * 10) / 10,
              start_gap_m: Math.round(startGap * 10) / 10,
              end_gap_m: Math.round(endGap * 10) / 10,
-             partial: endGap > 2 };
+             partial: startGap > 2 || endGap > 2 };
   }
 
   // ---------------------------------------------------------------- guidance
@@ -708,7 +734,7 @@
     return links;
   }
 
-  function setElevatorsEnabled(enabled) {
+  function setElevatorsEnabled(enabled) { standardRoute=!enabled;
     var links = getElevatorLinks();
     links.forEach(function (link) {
       if (!elevatorFlags.has(link.ref)) elevatorFlags.set(link.ref, link.flags);

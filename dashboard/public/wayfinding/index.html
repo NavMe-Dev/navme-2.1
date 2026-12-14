@@ -77,7 +77,7 @@ if(WFQuery().get("mp")==="1"){
 <script src="access_config.js?v=20260930access2"></script>
 <script src="bundle_preview.js?v=20260930access2"></script>
 <script>if(WFQuery().get("mp")!=="1")document.write('<script src="https://js.arcgis.com/4.34/"><\/script>');</script>
-</head>
+<style>body .dirbox .from-field input{padding-inline:8px!important}</style></head>
 <body class="booting">
 <div id="campusLoadingLabel" role="status" data-lat="35.305" data-lon="-80.733">
   <canvas aria-hidden="true"></canvas><img class="arrival-map" alt="">
@@ -111,7 +111,6 @@ if(WFQuery().get("mp")==="1"){
         <div class="dirfields">
           <label class="dfield from-field"><span class="ms dot-o" aria-hidden="true">trip_origin</span>
             <input id="fromQ" placeholder="Choose starting point" data-i18n-placeholder="viewer.startPoint" aria-label="Starting point" data-i18n-aria-label="viewer.startPointAria" role="combobox" aria-autocomplete="list" aria-controls="acList" autocomplete="off">
-            <button type="button" id="fromCamera" class="ib from-camera" aria-label="Find my starting point with the camera" title="Find my location using a photo"><span class="ms" aria-hidden="true">my_location</span></button>
           </label>
           <div id="fromMeta" class="from-meta" hidden>
             <span id="fromAcc" class="acc-chip"></span>

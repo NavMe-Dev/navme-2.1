@@ -14,7 +14,7 @@ export async function createSurfaceTravel({host,assetUrl,S,mobile,onPose,preferP
   let sequence=0;
   const requests=new Map();
   const packBase='/campus-model/overview/';
-  if(mobile && typeof Worker==='function'){
+  if((mobile || !campus) && typeof Worker==='function'){
     try{
       const manifest=await fetch(packBase+'manifest.json').then(r=>r.json());
       const first=S[0];
@@ -122,7 +122,7 @@ export async function createSurfaceTravel({host,assetUrl,S,mobile,onPose,preferP
   async function panorama(id,stats,faceSize=mobile?256:512){const existing=panoramas.get(id);
     if(existing && existing.faceSize>=faceSize)return existing;
     if(existing){existing.atlas.dispose();panoramas.delete(id);}
-    if(campus&&!preferPanoramaTiles){
+    if(campus&&!preferPanoramaTiles&&!S[id]?.source){
       const response=await fetch(modelBase+'photos/'+id+'.jpg',{signal:AbortSignal.timeout(30000)});
       if(response.ok){
         const blob=await response.blob();
@@ -170,7 +170,7 @@ export async function createSurfaceTravel({host,assetUrl,S,mobile,onPose,preferP
       geometry.setAttribute('position',new THREE.BufferAttribute(new Float32Array(data.positions),3));
       geometry.setIndex(new THREE.BufferAttribute(new Uint32Array(data.indices),1));
     }else{
-      const url=campus?modelBase+tile.id+'.bin.gz':assetUrl('surface-v1/'+tile.batches[0].geometry);
+      const url=tile.supplemental?'/triple/travel/'+tile.id+'.bin.gz':campus?modelBase+tile.id+'.bin.gz':assetUrl('surface-v1/'+tile.batches[0].geometry);
       const response=await fetch(url,{signal:AbortSignal.timeout(30000)});
       if(!response.ok)throw new Error('Campus tile unavailable');
       let buffer=await response.arrayBuffer();
@@ -181,8 +181,8 @@ export async function createSurfaceTravel({host,assetUrl,S,mobile,onPose,preferP
       }
       if (!current()) return;
       const positions=new Float32Array(gpu(tile)/4);
-      if(campus){
-        if(buffer.byteLength!==tile.n*9)throw new Error('Invalid campus tile '+tile.id);
+      if(campus || tile.supplemental){
+        if(buffer.byteLength!==tile.n*(tile.supplemental?6:9))throw new Error('Invalid campus tile '+tile.id);
         const packed=new Uint16Array(buffer,0,positions.length);
         for(let axis=0;axis<3;axis++){
           const scale=(tile.max[axis]-tile.min[axis])/65535;
@@ -204,14 +204,25 @@ export async function createSurfaceTravel({host,assetUrl,S,mobile,onPose,preferP
     mesh.userData.gpuBytes=gpu(tile);
     world.add(mesh);cache.set(tile.id,mesh);
   }
+  let travelSections;
+  async function supplementalSections(){
+    if(!travelSections)travelSections=fetch('/triple/travel/manifest.json').then(async r=>{
+      if(!r.ok)throw Error('Combined travel geometry unavailable');
+      return (await r.json()).map(tile=>({...tile,supplemental:true}));
+    }).catch(error=>{travelSections=null;throw error;});
+    return travelSections;
+  }
   async function prewarm(points,stats,onReady=()=>{},current=()=>true){
+    const extended=points.some(p=>S[p.id]?.source);
+    const geometryTiles=extended?await supplementalSections():sections;
+    const routeSections=extended && points.some(p=>!S[p.id]?.source)?sections.concat(geometryTiles):geometryTiles;
     const ranks=new Map();let samples=0;
     for(let i=0;i<points.length;i++){
       const a=points[i],b=points[Math.min(i+1,points.length-1)];
       const steps=Math.max(1,Math.ceil(Math.hypot(b.x-a.x,b.y-a.y,b.z-a.z)/3));
       // A tile outside the expanded segment bounds cannot reach any sample.
       const radius=mobile?18:30;
-      const candidates=sections.filter(tile=>
+      const candidates=routeSections.filter(tile=>
         tile.max[0]>=Math.min(a.x,b.x)-radius && tile.min[0]<=Math.max(a.x,b.x)+radius &&
         tile.max[1]>=Math.min(a.y,b.y)-radius && tile.min[1]<=Math.max(a.y,b.y)+radius &&
         tile.max[2]>=Math.min(a.z,b.z)-radius && tile.min[2]<=Math.max(a.z,b.z)+radius);
