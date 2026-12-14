@@ -116,6 +116,21 @@ export async function createSurfaceTravel({host,assetUrl,S,mobile,onPose,preferP
       }`
   }));
   holdView.frustumCulled=false;holdView.renderOrder=1000;holdView.visible=false;scene.add(holdView);
+  async function drawFace(ctx, blob, x, y, size){
+    if(typeof createImageBitmap==='function'){
+      try{
+        const bitmap=await createImageBitmap(blob,{resizeWidth:size,resizeHeight:size});
+        try{ctx.drawImage(bitmap,x,y,size,size);}finally{bitmap.close();}
+        return;
+      }catch{/* Some mobile decoders require the image element path. */}
+    }
+    const url=URL.createObjectURL(blob);
+    try{
+      const image=new Image();
+      await new Promise((resolve,reject)=>{image.onload=resolve;image.onerror=reject;image.src=url;});
+      ctx.drawImage(image,x,y,size,size);
+    }finally{URL.revokeObjectURL(url);}
+  }
   async function warmPanorama(id,stats){if(panoramaBlobs.has(id))return panoramaBlobs.get(id);
     const faces=await Promise.all(faceNames.map(async f=>{const r=await fetch(assetUrl('tiles/'+String(id).padStart(3,'0')+'/1/'+f+'0_0.webp'),{signal:AbortSignal.timeout(30000)});if(!r.ok)throw new Error('Panorama face unavailable');return r.blob();}));
     stats.panoramaDownloadBytes=(stats.panoramaDownloadBytes||0)+faces.reduce((n,b)=>n+b.size,0);panoramaBlobs.set(id,faces);return faces;
@@ -137,7 +152,7 @@ export async function createSurfaceTravel({host,assetUrl,S,mobile,onPose,preferP
     }
     const blobs=await warmPanorama(id,stats);
     const canvas=document.createElement('canvas');canvas.width=3*faceSize;canvas.height=2*faceSize;const ctx=canvas.getContext('2d');
-    for(let i=0;i<6;i++){const bitmap=await createImageBitmap(blobs[i], {resizeWidth:faceSize,resizeHeight:faceSize});ctx.drawImage(bitmap,(i%3)*faceSize,Math.floor(i/3)*faceSize,faceSize,faceSize);bitmap.close();}
+    for(let i=0;i<6;i++){await drawFace(ctx,blobs[i],(i%3)*faceSize,Math.floor(i/3)*faceSize,faceSize);}
     return cachePanorama(id,canvas,faceSize);
   }
   function cachePanorama(id,image,faceSize){

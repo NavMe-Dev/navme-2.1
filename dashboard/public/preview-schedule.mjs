@@ -1,5 +1,5 @@
 // Flight measurements come from the same motion planner that renders each scan leg.
-export function planPreview(legs, fixedMs, baseRate) {
+export function planPreview(legs, fixedMs, baseRate, boostLongRoutes = true) {
   let motionMs = 0;
   for (const leg of legs) {
     const departureTurn = leg.liftRide ? 0 : 350;
@@ -7,7 +7,7 @@ export function planPreview(legs, fixedMs, baseRate) {
     leg.overheadMs = departureTurn + (leg.final ? 0 : 350) + (leg.elevator ? 1450 : 0);
     motionMs += leg.moveMs + leg.dwellMs + leg.overheadMs;
   }
-  const rate = fixedMs + motionMs / baseRate > 90000 ? baseRate + 0.25 : baseRate;
+  const rate = boostLongRoutes && fixedMs + motionMs / baseRate > 90000 ? baseRate + 0.25 : baseRate;
   for (const leg of legs) {
     leg.moveMs /= rate;
     leg.turnMs /= rate;

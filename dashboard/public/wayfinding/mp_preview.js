@@ -3931,7 +3931,7 @@ function wfDbg(level, source, message, meta) {
           elevator:!!options.elevatorRide,liftRide:!!options.liftRide,visits:measured[i-1]?.visits});
       }
       if(planningGeneration!==openGen || planningSdk!==mpSdk)return;
-      previewBudget=planPreview(rawLegs,leadMs+entryMs+tailMs+450,LIVE_PREVIEW_RATE);
+      previewBudget=planPreview(rawLegs,leadMs+entryMs+tailMs+450,isCoarseClient()?1:LIVE_PREVIEW_RATE,!isCoarseClient());
       previewBudget.createCountdown=previewCountdown;
     }
     previewPreparing=false;
