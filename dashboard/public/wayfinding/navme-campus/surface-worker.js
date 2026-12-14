@@ -1,9 +1,10 @@
+import {meshResponse} from './mesh-cache.js';
 // Keep compressed campus packages off the render thread. Only route tile
 // positions and triangle indices cross back to WebGL, as transferable buffers.
 const packages = new Map();
 async function readPackage(url) {
   if (!packages.has(url)) {
-    const read = fetch(url, {signal: AbortSignal.timeout(30000)}).then(async response => {
+    const read = meshResponse(url).then(async response => {
       if (!response.ok) throw Error('Campus geometry unavailable');
       const bytes = await response.arrayBuffer();
       const header = new Uint8Array(bytes, 0, 2);
@@ -12,7 +13,10 @@ async function readPackage(url) {
     }).catch(error => { packages.delete(url); throw error; });
     packages.set(url, read);
   }
-  return packages.get(url);
+  const result=await packages.get(url);
+  // Retain only two decoded packages; compressed copies remain in disk cache.
+  while(packages.size>2){const oldest=packages.keys().next().value;if(oldest===url)break;packages.delete(oldest);}
+  return result;
 }
 self.onmessage = async ({data: {tile, url, request}}) => {
   try {

@@ -1,3 +1,4 @@
+import {meshResponse} from './mesh-cache.js';
 import * as THREE from './vendor/three.module.min.js';
 import {planMotion,distanceAt} from './travel-motion.js';
 
@@ -27,7 +28,7 @@ export async function createSurfaceTravel({host,assetUrl,S,mobile,onPose,preferP
             return entry;
           });
         });
-        tileWorker=new Worker(new URL('./surface-worker.js',import.meta.url));
+        tileWorker=new Worker(new URL('./surface-worker.js',import.meta.url),{type:'module'});
         tileWorker.onmessage=({data})=>{
           const job=requests.get(data.request);
           if(!job)return;
@@ -171,7 +172,7 @@ export async function createSurfaceTravel({host,assetUrl,S,mobile,onPose,preferP
       geometry.setIndex(new THREE.BufferAttribute(new Uint32Array(data.indices),1));
     }else{
       const url=tile.supplemental?'/triple/travel/'+tile.id+'.bin.gz':campus?modelBase+tile.id+'.bin.gz':assetUrl('surface-v1/'+tile.batches[0].geometry);
-      const response=await fetch(url,{signal:AbortSignal.timeout(30000)});
+      const response=await meshResponse(url);
       if(!response.ok)throw new Error('Campus tile unavailable');
       let buffer=await response.arrayBuffer();
       stats.downloadBytes=(stats.downloadBytes||0)+buffer.byteLength;
@@ -311,16 +312,30 @@ export async function createSurfaceTravel({host,assetUrl,S,mobile,onPose,preferP
     }
     return pendingPhotos.get(id);
   }
-  function measureRoute(points){
+  function measureRoute(points,warm=false){
+    // Begin downloading the first route photos during timing preparation.
+    // No GPU allocation or camera changes until playback starts.
+    for(const point of (warm?points.slice(0,2):[]))if(point.id!=null)void warmPanorama(point.id,{}).catch(()=>{});
     const plan=planMotion(points);
     return {metres:plan.metres,durationMs:plan.durationMs};
   }
-  let startupWarm=null;
+  let startupWarm=null,downloadWorker=null;
+  async function downloadCampus(){
+    if(typeof Worker!=='function')return;
+    const extra=await supplementalSections().catch(()=>[]);
+    const urls=[...new Set(sections.concat(extra).map(tile=>tile.file?packBase+tile.file:
+      tile.supplemental?'/triple/travel/'+tile.id+'.bin.gz':campus?modelBase+tile.id+'.bin.gz':assetUrl('surface-v1/'+tile.batches[0].geometry)))];
+    downloadWorker=new Worker(new URL('./mesh-preload-worker.js',import.meta.url),{type:'module'});
+    downloadWorker.onmessage=({data})=>{window.navmeMeshDownload=data;if(data.done){downloadWorker.terminate();downloadWorker=null;}};
+    downloadWorker.onerror=()=>{downloadWorker?.terminate();downloadWorker=null;};
+    downloadWorker.postMessage({urls:urls.map(url=>new URL(url,location.href).href)});
+  }
+  window.addEventListener('pagehide',()=>downloadWorker?.terminate(),{once:true});
   function warmStart(id){
     if(!startupWarm && S[id]){
       const stats={};
       startupWarm=prewarm([capturePose(S[id])],stats,undefined,()=>true,8)
-        .then(()=>{window.navmeGeometryWarmup={ready:true,tiles:stats.cachedTiles};})
+        .then(()=>{window.navmeGeometryWarmup={ready:true,tiles:stats.cachedTiles};void downloadCampus().catch(()=>{});})
         .catch(error=>{window.navmeGeometryWarmup={ready:false,error:String(error.message||error)};});
     }
     return startupWarm;
@@ -339,7 +354,7 @@ export async function createSurfaceTravel({host,assetUrl,S,mobile,onPose,preferP
     let k=0; // Distance only advances within this flight.
     const at=d=>{while(k<points.length-2&&d>=lengths[k+1])k++;const u=Math.min(1,(d-lengths[k])/(lengths[k+1]-lengths[k]||1)),a=points[k],b=points[k+1];return{x:a.x+(b.x-a.x)*u,y:a.y+(b.y-a.y)*u,z:a.z+(b.z-a.z)*u,metres:d,progress:total>0?d/total:1,segmentProgress:u,nextIndex:k+1,segment:k};};
     stats.eyeHeightOffset=S[ids[0]].hasCapturePose ? 0 : TRAVEL_EYE_OFFSET;stats.targetFlightMs=duration/playbackRate;stats.routeMetres=total;stats.path=ids.slice();stats.travelYaw=pose.yaw;stats.travelPitch=pose.pitch;stats.bufferingMs=0;
-    const begin=performance.now();panoramaBlobs.clear();
+    const begin=performance.now();
 
     const startId=centers[0].id;
     const photos=centers.map((scan,i)=>({id:scan.id,d:lengths[i]})).filter(photo=>photo.id!=null);

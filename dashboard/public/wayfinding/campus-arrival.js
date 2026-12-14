@@ -41,7 +41,7 @@
     const params=new URLSearchParams({bbox:[x-900*ratio,y-900,x+900*ratio,y+900].join(','),bboxSR:'3857',imageSR:'3857',size:'720,720',format:'jpg',f:'image'});
     atlas.onload=()=>{atlas.classList.add('ready');credit.hidden=false;mapReady=true;finish();};
     atlas.onerror=()=>{mapReady=true;finish();};
-    atlas.src='https://server.arcgisonline.com/ArcGIS/rest/services/World_Street_Map/MapServer/export?'+params;
+    atlas.src='https://server.arcgisonline.com/ArcGIS/rest/services/World_Topo_Map/MapServer/export?'+params;
     // A network failure must not trap a ready application behind the overlay.
     setTimeout(()=>{mapReady=true;finish();},5000);
   }
@@ -53,7 +53,7 @@
       });
       if(closed || failed)return;
       view=new SceneView({
-        container,map:new Map({basemap:new Basemap({baseLayers:[new TileLayer({url:'https://server.arcgisonline.com/ArcGIS/rest/services/World_Street_Map/MapServer'})]})}),viewingMode:'global',
+        container,map:new Map({basemap:new Basemap({baseLayers:[new TileLayer({url:'https://server.arcgisonline.com/ArcGIS/rest/services/World_Topo_Map/MapServer'})]})}),viewingMode:'global',
         camera:{position:{longitude:lon-35,latitude:lat*.6,z:22000000},tilt:0,heading:0},
         qualityProfile:'low',ui:{components:['attribution']},
         environment:{atmosphereEnabled:true,starsEnabled:false}

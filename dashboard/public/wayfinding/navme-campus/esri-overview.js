@@ -33,7 +33,7 @@ export async function addEsriOverview(scene,overview,host,cam){
   scene.add(group);
   let worker=null;
   const pending=new Map();
-  const tileBase='https://server.arcgisonline.com/ArcGIS/rest/services/World_Street_Map/MapServer/tile/';
+  const tileBase='https://server.arcgisonline.com/ArcGIS/rest/services/World_Topo_Map/MapServer/tile/';
   // Keep the campus renderer for detailed overlays. Load the global view only
   // after the user has zoomed well beyond campus.
   let globe=null, globeHost=null, globeLoading=false, retryGlobe=0, lastCamera='';
