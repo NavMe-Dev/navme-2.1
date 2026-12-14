@@ -11,13 +11,14 @@ export async function createSurfaceTravel({host,assetUrl,S,mobile,onPose,preferP
   }).catch(()=>null);
   const cache=new Map();
   let sections=campus?.tiles;
+  let capturePoses=campus?.scans;
   let tileWorker=null;
   let sequence=0;
   const requests=new Map();
   const packBase='/campus-model/overview/';
   if((mobile || !campus) && typeof Worker==='function'){
     try{
-      const manifest=await fetch(packBase+'manifest.json').then(r=>r.json());
+      const manifest=await fetch(packBase+'manifest.json?v=capture-poses1').then(r=>r.json());
       const first=S[0];
       if(first && Math.hypot(first.x-manifest.firstScan[0],first.y-manifest.firstScan[1])<.01){
         const tiles=manifest.packages.flatMap(pack=>{
@@ -40,6 +41,7 @@ export async function createSurfaceTravel({host,assetUrl,S,mobile,onPose,preferP
           requests.clear();
           tileWorker.terminate();tileWorker=null;
         };
+        capturePoses=manifest.capturePoses ?? capturePoses;
         sections=tiles;
       }
     }catch{/* Other maps continue using their exported surfaces. */}
@@ -306,11 +308,11 @@ export async function createSurfaceTravel({host,assetUrl,S,mobile,onPose,preferP
   // for the translated camera and the photos projected onto that surface.
   const TRAVEL_EYE_OFFSET = 1.6;
   function capturePose(scan){
-    const capture=campus?.scans[scan.id];
+    const capture=capturePoses?.[scan.id];
     return {...scan,x:capture?.[0]??scan.x,y:capture?.[1]??scan.y,
       z:capture?.[2]??(S[scan.id]?.hasCapturePose?scan.z:(scan.z??scan.floor??0)+TRAVEL_EYE_OFFSET)};
   }
-  const captureYaw=id=>campus?.scans[id]?.[3]??((S[id].panoYaw||0)*Math.PI/180);
+  const captureYaw=id=>capturePoses?.[id]?.[3]??((S[id].panoYaw||0)*Math.PI/180);
   // Shared across flights so a late prefetch cannot dispose a new flight's photo.
   let meshGeneration=0;
   let wantedPhotos=new Set();
