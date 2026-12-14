@@ -5197,18 +5197,10 @@ function wfDbg(level, source, message, meta) {
       void warmMatterport(sourceId);
     }
     const tr = sdk.Sweep && sdk.Sweep.Transition;
-    // Nearby POIs use the same photographic mesh flight as route preview.
-    // Long selections and route endpoint picks jump without a campus traversal.
+    // POI selections use the same surface flight as walkthrough legs.
+    // Explicit route-origin selections still request an immediate placement.
     const opts = { transition:(tr && tr.FLY)||"transition.fly", transitionTime:1200 };
-    let jump=!!view.instant;
-    if(navmeTourUrl&&!jump){
-      const pose=await sdk.Camera.getPose().catch(()=>null);
-      if(!current())return false;
-      if(pose?.position && !String(pose.mode||'').includes('dollhouse')){
-        const a=pose.position,b=sw.position;
-        jump=Math.hypot(a.x-b.x,a.y-b.y,a.z-b.z)>10;
-      }
-    }
+    const jump=!!view.instant;
     if(jump){opts.transition="transition.instant";opts.transitionTime=0;}
     const separateTarget = face && ["x", "y", "z"].some(axis => +face[axis] !== +target[axis]);
     const savedRotation = navmeTourUrl && view.rotation;

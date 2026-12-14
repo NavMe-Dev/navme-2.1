@@ -712,7 +712,7 @@ async function moveEditDirection(direction){
   if(id==null){if(status)status.textContent='No available scan in that direction';return;}
   if(status)status.textContent='';
   editStepBusy=true;
-  try{await goTo(id,{transition:distant?.unlinked?'fade':'fly',scanPick:true,lockHeading:true,path:distant?.path,worldRotation:{x:pitch,y:yaw}});}
+  try{await goTo(id,{transition:'fly',scanPick:true,lockHeading:true,path:distant?.path,worldRotation:{x:pitch,y:yaw}});}
   catch(error){if(status)status.textContent='Unable to open scan. Try again.';console.warn('Scan step failed',error);}
   finally{editStepBusy=false;}
 }
@@ -774,8 +774,7 @@ function handlePanoTap(sx,sy){
   const ringHit=scanHits.find(hit=>Math.hypot(hit.x-sx,hit.y-sy)<=18);
   const selected=ringHit?.id ?? scanAtClick(sx,sy);
   if(selected!=null && selected!==cur){
-    const a=S[cur],b=S[selected],near=Math.hypot(a.x-b.x,a.y-b.y,a.z-b.z)<=10;
-    navOnce(selected,{transition:near?'fly':'instant',scanPick:true});
+    navOnce(selected,{transition:'fly',scanPick:true});
   }
 }
 function nearestSweepWorld(view,cx,cy,radius){
