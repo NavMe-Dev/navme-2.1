@@ -8,11 +8,21 @@ const floors = [
 const nearShaft = p => Math.hypot(p.x-176.5,p.y-22.9)<6;
 const floorOf = p => floors.find(f=>Math.abs(p.z-f.height)<1.35);
 
-export function markLiftRides(nodes,route) {
+export function markLiftRides(nodes,route,{preserveStops=false}={}) {
   if(!route._stepFree && route.routing_profile!=='step_free')return;
   const lift=(route.steps||[]).some(s=>s.type==='elevator' && s.point &&
     nearShaft({x:s.point.x,y:-s.point.z}));
   if(!lift)return;
+  if(preserveStops){
+    // Authored routes own their stop order; only annotate adjacent floor changes.
+    for(const node of nodes)delete node.liftRide;
+    for(let i=1;i<nodes.length;i++){
+      const entry=nodes[i-1],exit=nodes[i],from=floorOf(entry),to=floorOf(exit);
+      if(!from || !to || from===to || !nearShaft(entry) || !nearShaft(exit))continue;
+      exit.liftRide={from:{...from,anchor:{id:entry.id,x:entry.x,y:entry.y}},to:{...to,anchor:{id:exit.id,x:exit.x,y:exit.y}}};
+    }
+    return;
+  }
   for(let i=0;i<nodes.length-1;i++){
     const entry=nodes[i],from=floorOf(entry);
     if(!from || !nearShaft(entry))continue;

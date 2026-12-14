@@ -2209,6 +2209,7 @@ function wfDbg(level, source, message, meta) {
     if(Object.keys(saved).length){
       const chosen=readStops(saved);
       const excluded=excludedScans(chosen);
+      excluded.authored = saved.version === 2;
       const {ordered,ground}=buildPreview(chosen);
       nodes.splice(0,nodes.length,...ordered);
       tourGroundPath=ground;
@@ -2365,18 +2366,18 @@ function wfDbg(level, source, message, meta) {
       if(seen.has(id))return false;
       seen.add(id);return true;
     });
-    const excluded=await editPreviewScans(nodes,rtSweeps,route,sdk);
+    const excluded=await editPreviewScans(nodes,allSweeps,route,sdk);
     excludedPreviewScans=Array.from(excluded||[]);
-    // Saved route edits must not replace the POI's selected starting view.
-    applyEndpointViews();
-    if(navmeTourUrl && route.source==='navmesh'){
+    // Automatic endpoint framing and spacing must not rewrite an authored route.
+    if (!excluded?.authored) applyEndpointViews();
+    if(!excluded?.authored && navmeTourUrl && route.source==='navmesh'){
       addDistanceStops(nodes,tourGroundPath,rtSweeps,excluded,route.routing_profile==='step_free'||route._stepFree===true);
     }
-    if(navmeTourUrl && endpointScan(startId)){
+    if(!excluded?.authored && navmeTourUrl && endpointScan(startId)){
       removeOpeningBacktrack(nodes,tourGroundPath,window.WFNavmeshRoute);
     }
     if(route._stepFree || route.routing_profile==='step_free'){
-      const lift=await import('/lift-route.js');lift.markLiftRides(nodes,route);
+      const lift=await import('/lift-route.js?v=authored-stops1');lift.markLiftRides(nodes,route,{preserveStops:!!excluded?.authored});
     }
     const ids = nodes.map(n => n.id);
     sweepIds = ids;
