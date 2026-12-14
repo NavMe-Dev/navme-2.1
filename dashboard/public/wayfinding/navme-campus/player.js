@@ -1229,12 +1229,12 @@ Promise.all([...sources.map(readJson),readJson('/triple/catalog.json')]).then(as
   if(!Array.isArray(tags))tags=await fetch(A('tags.json')).then(r=>r.json()).catch(()=>[]);
   const scenes={};
   activeScans.forEach(a=>{const n0=NB[a.id].length?S[NB[a.id][0]]:null;
-    scenes['s'+a.id]={type:'multires',multiRes:Object.assign({basePath:A('tiles/'+pad(a.id))},TILE),hfov:EMBED?81.7867892982618:105,minHfov:EMBED?81.7867892982618:25,maxHfov:EMBED?81.7867892982618:120,pitch:-5,northOffset:0,
+    scenes['s'+a.id]={type:'multires',multiRes:Object.assign({basePath:A('tiles/'+pad(a.id))},TILE),hfov:EMBED?((IS_TOUCH && Math.min(screen.width,screen.height)<700)?81.7867892982618:120):105,minHfov:EMBED?((IS_TOUCH && Math.min(screen.width,screen.height)<700)?81.7867892982618:120):25,maxHfov:EMBED?((IS_TOUCH && Math.min(screen.width,screen.height)<700)?81.7867892982618:120):120,pitch:-5,northOffset:0,
       yaw:n0?panoYaw(yawOf([n0.x-a.x,n0.y-a.y,0]),a.id):0,hotSpots:[]};
     if (useVrPoses || a.source) {
       const scene = scenes['s'+a.id];
       delete scene.multiRes;
-      Object.assign(scene, {type:'cubemap', pitch:0, yaw:0, hfov:EMBED?81.7867892982618:100,
+      Object.assign(scene, {type:'cubemap', pitch:0, yaw:0, hfov:EMBED?((IS_TOUCH && Math.min(screen.width,screen.height)<700)?81.7867892982618:120):100,
         cubeMap:[...'frblud'].map(face=>A('tiles/'+pad(a.id)+'/1/'+face+'0_0.webp'))});
     }
   });
