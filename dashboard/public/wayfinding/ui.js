@@ -923,7 +923,7 @@ function wfDbg(level, source, message, meta) {
   function itemHtml(p, hist, i) {
     const c = cat(p);
     return `<li role="option" id="ac${i}" aria-label="${esc(p.name)}"><span class="ic ${hist ? "hist" : ""}" style="${hist ? "" : "background:" + rgb(c.color)}"><span class="ms ${hist ? "" : "fill"}">${hist ? "history" : c.icon}</span></span>
-      <span class="t"><b>${esc(p.name)}</b><div class="s">${esc(c.label)}${p.code && p.code !== p.name ? " · " + esc(p.code) : ""}</div></span></li>`;
+      <span class="t"><b>${esc(p.name)}</b>${p.code && p.code !== p.name ? '<div class="s">'+esc(p.code)+'</div>' : ""}</span></li>`;
   }
   function moveAc(d) {
     const lis = $("acList").querySelectorAll("li[role=option]"); if (!lis.length) return;
@@ -1164,7 +1164,7 @@ function wfDbg(level, source, message, meta) {
   function listHtml(items, title) {
     if (!items.length) return `<h1 class="pname">${esc(title)}</h1><div class="warn"><span class="ms">info</span><div>${esc(t("viewer.noMappedYet", { title: title.toLowerCase() }))}</div></div>`;
     return `<h1 class="pname">${esc(title)} <span class="muted">(${items.length})</span></h1><ul class="list">` + items.map(p => { const c = cat(p);
-      return `<li data-id="${p.id}" tabindex="0" role="button" aria-label="${esc(p.name)}"><span class="ic" style="background:${rgb(c.color)}"><span class="ms fill">${c.icon}</span></span><div style="flex:1;min-width:0"><div>${esc(p.name)}</div><div class="muted">${esc(c.label)}</div></div>${sfBadge(p, true)}</li>`; }).join("") + "</ul>";
+      return `<li data-id="${p.id}" tabindex="0" role="button" aria-label="${esc(p.name)}"><span class="ic" style="background:${rgb(c.color)}"><span class="ms fill">${c.icon}</span></span><div style="flex:1;min-width:0"><div>${esc(p.name)}</div></div>${sfBadge(p, true)}</li>`; }).join("") + "</ul>";
   }
   function bindList(items) {
     $("sheetBody").querySelectorAll(".list li").forEach(li => {
@@ -1469,7 +1469,7 @@ function wfDbg(level, source, message, meta) {
     const description = poiDescription(p, shop);
     setSheet(`
       <h1 class="pname">${esc(shop ? shop.name : p.name)}</h1>
-      <div class="prow"><span>${esc(shop && shop.category ? shop.category : c.label)}</span>${sfBadge(p)}</div>
+      ${sfBadge(p)}
       <div class="actions actions-row1">
         <button class="pill primary pill-sm" id="pDir"><span class="ms fill">directions</span>${esc(t("viewer.directions"))}</button>
         <button class="pill pill-sm" id="p3d"><span class="ms">view_in_ar</span>${esc(isMpMode() ? (t("viewer.viewInAr") || "View in AR") : t("viewer.viewIn3d"))}</button>
@@ -1913,11 +1913,7 @@ function wfDbg(level, source, message, meta) {
     return x ? x.name : "";
   }
   function directionFieldLabel(x) {
-    const name = nameOf(x);
-    if (!x || x === "me" || x.camera_located) return name;
-    const building = cat(x) && cat(x).label;
-    return building && String(building).trim().toLowerCase() !== String(name).trim().toLowerCase()
-      ? `${name} · ${building}` : name;
+    return nameOf(x);
   }
   function syncDirFields() {
     $("fromQ").value = directionFieldLabel(S.from); $("toQ").value = directionFieldLabel(S.to);
@@ -3690,7 +3686,7 @@ function wfDbg(level, source, message, meta) {
       const c = cat(p), removeLabel = t("viewer.removeRecentSearch", {name: p.name});
       return `<li><button type="button" class="recent-open" data-recent-open="${esc(p.id)}">
         <span class="ic" style="background:${rgb(c.color)}"><span class="ms fill" aria-hidden="true">${esc(c.icon)}</span></span>
-        <span class="recent-text"><span>${esc(p.name)}</span><span class="muted">${esc(c.label)}</span></span></button>
+        <span class="recent-text"><span>${esc(p.name)}</span></span></button>
         <button type="button" class="ib recent-remove" data-remove-recent="${esc(p.id)}" aria-label="${esc(removeLabel)}" title="${esc(removeLabel)}"><span aria-hidden="true">×</span></button></li>`;
     }).join("");
     setSheet(title + (items.length ? `<ul class="list recent-list">${rows}</ul>`

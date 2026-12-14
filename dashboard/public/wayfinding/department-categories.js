@@ -889,3 +889,15 @@ window.WF_LOCAL_POI_ADDITIONS = {
     }
   ]
 };
+
+window.applyUnccPoiDirectory=function(rows,categories){
+  const urec=categories.find(c=>/^(urec|university recreation cent(?:er|re))$/i.test(c.name)) ||
+    {id:'urec',name:'University Recreation Center',icon_key:'building2'};
+  if(!categories.includes(urec))categories.push(urec);
+  for(let i=rows.length-1;i>=0;i--){
+    const p=rows[i],name=String(p.name||'').trim();
+    if(['urec-indoor-track','urec-training-turf'].includes(String(p.id)) ||
+       /^UREC indoor (running track|turf(?: area)?)$/i.test(name)){rows.splice(i,1);continue;}
+    if(/^UREC\b/i.test(name))rows[i]={...p,category:urec.name.toLowerCase(),category_name:urec.name,category_id:urec.id};
+  }
+};

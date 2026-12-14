@@ -82,6 +82,7 @@
       for(const poi of additions.pois)if(!navmePois.some(p=>String(p.id)===poi.id))navmePois.push({...poi});
     }
 
+    if(slug()==='uncc-main-campus')window.applyUnccPoiDirectory(navmePois,categories);
     const A = georef.model_to_epsg3857_affine;
     const det = A[0][0] * A[1][1] - A[0][1] * A[1][0];
     const modelToLL = (x, y) => {

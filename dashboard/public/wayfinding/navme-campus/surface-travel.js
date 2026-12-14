@@ -279,12 +279,11 @@ export async function createSurfaceTravel({host,assetUrl,S,mobile,onPose,preferP
   // for the translated camera and the photos projected onto that surface.
   const TRAVEL_EYE_OFFSET = 1.6;
   function capturePose(scan){
-    if (S[scan.id]?.hasCapturePose) return {...scan, z:S[scan.id].z};
     const capture=campus?.scans[scan.id];
     return {...scan,x:capture?.[0]??scan.x,y:capture?.[1]??scan.y,
-      z:capture?.[2]??((scan.z??scan.floor??0)+TRAVEL_EYE_OFFSET)};
+      z:capture?.[2]??(S[scan.id]?.hasCapturePose?scan.z:(scan.z??scan.floor??0)+TRAVEL_EYE_OFFSET)};
   }
-  const captureYaw=id=>S[id].hasCapturePose ? S[id].panoYaw*Math.PI/180 : campus?.scans[id]?.[3]??((S[id].panoYaw||0)*Math.PI/180);
+  const captureYaw=id=>campus?.scans[id]?.[3]??((S[id].panoYaw||0)*Math.PI/180);
   // Shared across flights so a late prefetch cannot dispose a new flight's photo.
   let meshGeneration=0;
   let wantedPhotos=new Set();
@@ -310,6 +309,7 @@ export async function createSurfaceTravel({host,assetUrl,S,mobile,onPose,preferP
     const points=centers;
     const plan=planMotion(points),{legs,lengths}=plan;
     const total=plan.metres,duration=plan.durationMs;
+    const playbackRate=pose.playbackRate||1;
     if(!legs.length)return ()=>{};
     // Never rescale individual legs: that changes acceleration from stop to stop.
     stats.onPathPauses=legs.length-1;
@@ -317,7 +317,7 @@ export async function createSurfaceTravel({host,assetUrl,S,mobile,onPose,preferP
     const direction=new THREE.Vector3(Math.cos(y)*Math.cos(p),-Math.sin(y)*Math.cos(p),Math.sin(p)),target=new THREE.Vector3();
     let k=0; // Distance only advances within this flight.
     const at=d=>{while(k<points.length-2&&d>=lengths[k+1])k++;const u=Math.min(1,(d-lengths[k])/(lengths[k+1]-lengths[k]||1)),a=points[k],b=points[k+1];return{x:a.x+(b.x-a.x)*u,y:a.y+(b.y-a.y)*u,z:a.z+(b.z-a.z)*u,metres:d,progress:total>0?d/total:1,segmentProgress:u,nextIndex:k+1,segment:k};};
-    stats.eyeHeightOffset=S[ids[0]].hasCapturePose ? 0 : TRAVEL_EYE_OFFSET;stats.targetFlightMs=duration;stats.routeMetres=total;stats.path=ids.slice();stats.travelYaw=pose.yaw;stats.travelPitch=pose.pitch;stats.bufferingMs=0;
+    stats.eyeHeightOffset=S[ids[0]].hasCapturePose ? 0 : TRAVEL_EYE_OFFSET;stats.targetFlightMs=duration/playbackRate;stats.routeMetres=total;stats.path=ids.slice();stats.travelYaw=pose.yaw;stats.travelPitch=pose.pitch;stats.bufferingMs=0;
     const begin=performance.now();panoramaBlobs.clear();
 
     const startId=centers[0].id;
@@ -409,7 +409,7 @@ export async function createSurfaceTravel({host,assetUrl,S,mobile,onPose,preferP
     try{await new Promise((resolve,reject)=>{const animationStart=performance.now();let frames=0,elapsed=0,lastFrame=null,legIndex=0;
       const tick=now=>{try{if(lost)throw new Error('Surface renderer context lost');// A decode or GPU stall must not consume unseen camera travel on mobile.
         // Begin at rest even if loading the next panorama delayed the first frame.
-        if(lastFrame!==null)elapsed+=Math.min(50,Math.max(0,now-lastFrame));
+        if(lastFrame!==null)elapsed+=Math.min(50,Math.max(0,now-lastFrame))*playbackRate;
         lastFrame=now;
         const t=Math.min(1,elapsed/duration);
         while(legIndex+1<legs.length && legs[legIndex+1].start<=elapsed)legIndex++;
