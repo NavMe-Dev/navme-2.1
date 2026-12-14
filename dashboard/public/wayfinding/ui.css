@@ -1343,3 +1343,8 @@ body .dirbox .from-field .from-camera{position:absolute;right:2px;top:50%;transf
 
 /* Keep panorama-only controls while retaining the compact campus drawer. */
 body.navme-tour-bg #btnMe{display:none!important}
+
+.route-wait:not([hidden]){display:flex;align-items:center;gap:9px;padding:10px 12px;font-size:14px}
+.route-wait::before{content:"";width:15px;height:15px;flex:none;border:2px solid currentColor;border-right-color:transparent;border-radius:50%;animation:mp-preview-spin .85s linear infinite}
+#walkthroughWait{position:fixed;bottom:calc(78px + env(safe-area-inset-bottom));left:50%;transform:translateX(-50%);z-index:1200;background:var(--bg,white);color:var(--txt,#202124);border-radius:12px;pointer-events:none;white-space:nowrap}
+@media(prefers-reduced-motion:reduce){.route-wait::before{animation:none}}

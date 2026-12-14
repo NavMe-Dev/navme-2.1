@@ -2033,6 +2033,8 @@ function wfDbg(level, source, message, meta) {
     const fromKey = S.from === "me" ? "__loc" : S.from.id;
     const to = S.to === "me" ? null : S.to;
     if (!to) { toast(t("viewer.pickDestination")); return; }
+    S.route = null;
+    setSheet('<div class="route-wait" role="status">Preparing your route…</div>', 'peek');
     wf.route(fromKey, to.id, { stepFree: S.stepFree, noZoom: false,
       fromPlace: S.from === "me" ? null : S.from, toPlace: to });
   }
@@ -2444,6 +2446,15 @@ function wfDbg(level, source, message, meta) {
     try{$("mpFrame")?.contentWindow?.navmeRouteBackground?.(enabled,S.route,S.navSteps);}catch{}
   }
   async function startNav() {
+    const loader = $("walkthroughWait");
+    if (!S.route || S.mode === "nav") return;
+    const run = ++walkLoadGeneration;
+    loader.hidden = !isMpMode();
+    try { await startWalkthrough(); }
+    finally { if (walkLoadGeneration === run) loader.hidden = true; }
+  }
+  let walkLoadGeneration = 0;
+  async function startWalkthrough() {
     if (!S.route || S.mode === "nav") return;
     setRouteBackground(true);
     S.mode = "nav"; document.body.classList.add("nav");
@@ -2486,7 +2497,7 @@ function wfDbg(level, source, message, meta) {
           try { startedAtSaved = await window.MpPreview.restoreSavedPoiView(startPoiId, { start: true }); }
           catch (_) { startedAtSaved = false; }
         }
-        if (!startedAtSaved && window.MpPreview.moveTo) window.MpPreview.moveTo(0);
+        if (!startedAtSaved && S.mode === "nav" && window.MpPreview.moveTo) await window.MpPreview.moveTo(0);
         return;
       }
     }
@@ -2598,6 +2609,8 @@ function wfDbg(level, source, message, meta) {
     if (s.type === "arrive" && !isMpMode()) toast(t("viewer.youArrived", { name: nameOf(S.to) }));
   }
   function exitNav() {
+    ++walkLoadGeneration;
+    $("walkthroughWait").hidden = true;
     try{$("mpFrame")?.contentWindow?.navmeWalkthroughBreadcrumbs?.(null);}catch{}
     setRouteBackground(false);
     window.MpPreview?.returnToNavme?.();

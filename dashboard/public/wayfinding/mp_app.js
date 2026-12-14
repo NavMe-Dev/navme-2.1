@@ -263,12 +263,16 @@
         const fm = ordered.find(f => f.id === lastLoc.floor) || ordered[0] || { elevation: 0 };
         from = { name: "My location", sdk: { x: lastLoc.x, y: fm.elevation || 0, z: -lastLoc.y } };
       }
-      if (!from || !to) return null;
+      if (!from || !to) {
+        window.wf.onRoute?.(null, "Choose a mapped starting point and destination.");
+        return null;
+      }
       if (!opts._waited) {
         const p = ensureNavmesh(profile);
         if (p) {
           const el=$("routeSummary"); if(el) el.textContent="Preparing the navigation route…";
-          p.then(() => { if(ticket===requestId) route(fromKey,toKey,{...opts,_ticket:ticket,_waited:true}); });
+          p.then(() => { if(ticket===requestId) route(fromKey,toKey,{...opts,_ticket:ticket,_waited:true}); })
+            .catch(() => { if(ticket===requestId) window.wf.onRoute?.(null,"The navigation map could not load. Please retry.","mesh_unavailable"); });
           return null;
         }
       }

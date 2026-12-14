@@ -2630,7 +2630,7 @@ function wfDbg(level, source, message, meta) {
       return;
     }
     const loader=$("mpPreviewLoader");
-    if(loader)loader.hidden=true;
+    if(loader && !introductionActive)loader.hidden=true;
     const idx = i != null ? i : stepI;
     const rem = remainingDistM(idx);
     const leg = nextLegDistM(idx);
@@ -3970,6 +3970,8 @@ function wfDbg(level, source, message, meta) {
       if (!playbackCurrent(run)) return;
       renderRouteGuidance(0,false);
       stepI = 1;
+      const loader = $("mpPreviewLoader");
+      if (loader) loader.hidden = true;
       updateStep();
     } catch (error) {
       if (playbackCurrent(run)) {
