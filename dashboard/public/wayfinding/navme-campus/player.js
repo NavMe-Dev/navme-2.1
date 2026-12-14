@@ -126,7 +126,7 @@ let hover=null,mouse=null,dragging=false,dirty=true,measureStart=null;
 let scanHits=[];
 let walkthroughBreadcrumbs=[],breadcrumbScan=-1,breadcrumbStart=0;
 const breadcrumbLogo=new Image();
-breadcrumbLogo.src=new URL('../img/navme-blue-arrow.png',import.meta.url).href;
+breadcrumbLogo.src=new URL('../img/navme-blue-arrow.png',document.currentScript.src).href;
 window.navmeWalkthroughBreadcrumbs=leg=>{
   walkthroughBreadcrumbs=[];breadcrumbScan=-1;
   const a=leg && S[Number(leg.from)],b=leg && S[Number(leg.to)];

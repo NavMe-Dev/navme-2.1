@@ -5199,6 +5199,12 @@ function wfDbg(level, source, message, meta) {
       button.setAttribute("data-i18n-aria-label", key);
       button.setAttribute("aria-label", label);
       button.title = label;
+      const toggle = $("btnDollhouse");
+      if (toggle) {
+        toggle.querySelector(".ms").textContent = inside ? "language" : "directions_walk";
+        toggle.setAttribute("aria-label", label);
+        toggle.title = label;
+      }
     });
     observe(sdk.App && sdk.App.state, state => {
       if (!current() || !state || state.phase === phase) return;

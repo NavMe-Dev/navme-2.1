@@ -1163,6 +1163,9 @@ body:not(.large) .dirbox .dfield input{
  body:not(.large) .route-summary[data-state="peek"] .route-head .badge{display:none}
  body:not(.large) .route-summary .route-head .muted{font-size:10px}
  body:not(.large) .route-summary .sheetbody>.muted{grid-column:1/-1;font-size:11px;line-height:16px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+ body:not(.large) .route-summary .sheet-pinned{grid-column:1/-1;min-width:0;display:grid;grid-template-columns:auto minmax(0,1fr);gap:8px}
+ body:not(.large) .route-summary .sheet-pinned>.route-speed-note,body:not(.large) .route-summary .sheet-pinned>.muted{grid-column:1/-1}
+ body:not(.large) .route-summary .sheet-scroll{grid-column:1/-1;min-width:0}
  body:not(.large) .route-summary .sheet-close{top:9px;right:4px;width:30px;height:30px}
  body:not(.large) .route-summary .sheet-close .ms{font-size:20px}
  body:not(.large) .route-summary .route-actions-primary{grid-column:1/-1;display:grid;gap:4px;padding:3px 0 2px;grid-template-columns:minmax(0,1fr) minmax(0,1fr) 32px}

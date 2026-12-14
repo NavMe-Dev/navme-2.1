@@ -3096,7 +3096,7 @@ function wfDbg(level, source, message, meta) {
             btn.querySelector(".ms").textContent = res.active ? "arrow_back" : "my_location";
           }
           const viewToggle = $("btnDollhouse");
-          if (viewToggle) viewToggle.querySelector(".ms").textContent = res.active ? "language" : "directions_walk";
+          if (viewToggle && !document.body.classList.contains("navme-tour-bg")) viewToggle.querySelector(".ms").textContent = res.active ? "directions_walk" : "language";
           if (res.ok === false) toast(t("viewer.mpViewFailed"));
         }).catch(() => toast(t("viewer.mpViewFailed"))).finally(() => {
           btn.disabled = false;
