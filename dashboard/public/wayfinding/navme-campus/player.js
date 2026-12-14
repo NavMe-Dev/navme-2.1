@@ -125,17 +125,15 @@ function unproject(sx,sy,B){B=B||basis();return norm(add(B.F,add(mul(B.R,(sx-B.W
 let hover=null,mouse=null,dragging=false,dirty=true,measureStart=null;
 let scanHits=[];
 let walkthroughBreadcrumbs=[],breadcrumbScan=-1,breadcrumbStart=0;
-window.navmeWalkthroughBreadcrumbs=route=>{
+window.navmeWalkthroughBreadcrumbs=leg=>{
   walkthroughBreadcrumbs=[];breadcrumbScan=-1;
-  const path=route?.navPath || route?.smoothed || route?.nodes || [];
-  for(let i=1;i<path.length;i++){
-    const a=path[i-1],b=path[i];
-    if(![a.x,a.y,a.z,b.x,b.y,b.z].every(Number.isFinite))continue;
-    const length=Math.hypot(b.x-a.x,b.y-a.y,b.z-a.z);
-    const count=Math.max(1,Math.ceil(length));
-    for(let j=0;j<count && walkthroughBreadcrumbs.length<6000;j++){
+  const a=leg && S[Number(leg.from)],b=leg && S[Number(leg.to)];
+  if(a && b && a.id!==b.id){
+    const length=Math.hypot(b.x-a.x,b.y-a.y,b.floor-a.floor);
+    const count=Math.min(200,Math.max(1,Math.ceil(length)));
+    for(let j=0;j<=count;j++){
       const t=j/count;
-      walkthroughBreadcrumbs.push([a.x+(b.x-a.x)*t,a.y+(b.y-a.y)*t,a.z+(b.z-a.z)*t+.06]);
+      walkthroughBreadcrumbs.push([a.x+(b.x-a.x)*t,a.y+(b.y-a.y)*t,a.floor+(b.floor-a.floor)*t+.06]);
     }
   }
   dirty=true;

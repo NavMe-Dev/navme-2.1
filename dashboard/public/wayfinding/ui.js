@@ -1457,7 +1457,18 @@ function wfDbg(level, source, message, meta) {
     return data?.building === building ? data.pois?.[String(p?.id)] : null;
   }
 
+  let overviewSelection=0;
   function selectPlace(p, o = {}) {
+    if(o.fly!==false && document.body.classList.contains('overview-directory-visible') && window.MpPreview?.focusPoi){
+      const selection=++overviewSelection;
+      window.MpPreview.focusPoi(p,{instant:true}).then(ok=>{
+        if(selection!==overviewSelection)return;
+        if(ok)selectPlace(p,{...o,fly:false});
+        else toast('This panorama could not load. Please try again.');
+      }).catch(()=>{if(selection===overviewSelection)toast('This panorama could not load. Please try again.');});
+      return;
+    }
+
     if (window.WFViewerLifecycle) window.WFViewerLifecycle.record("navigation", {action:o.fly === false ? "poi-details" : "poi-select"});
     if (typeof window !== "undefined" && window.WFPlanViewer) window.dispatchEvent(new CustomEvent("wf-place-selected", {detail: {id: String(p.id)}}));
     S.place = p; S.mode = "place"; document.body.classList.remove("dir");
@@ -1509,7 +1520,7 @@ function wfDbg(level, source, message, meta) {
       // "look here" direction — this IS the 360° view, no separate static photo needed.
       const face = (p.expected_x != null) ? { x: p.expected_x, y: p.expected_y, z: p.expected_z } : { x: p.x, y: p.y, z: p.z };
       if (p.is_scan_point && window.MpPreview.restoreScanPoint) window.MpPreview.restoreScanPoint(p,p.rotation);
-      else if (window.MpPreview.focusPoi) window.MpPreview.focusPoi(p, { legacyFace: face });
+      else if (window.MpPreview.focusPoi) window.MpPreview.focusPoi(p, { legacyFace: face, instant:document.body.classList.contains("overview-directory-visible") });
       else window.MpPreview.focusAt({ x: p.x, y: p.y, z: p.z }, face);
     }
   }
@@ -2436,7 +2447,7 @@ function wfDbg(level, source, message, meta) {
     if (!S.route || S.mode === "nav") return;
     setRouteBackground(true);
     S.mode = "nav"; document.body.classList.add("nav");
-    try{$("mpFrame")?.contentWindow?.navmeWalkthroughBreadcrumbs?.(S.route);}catch{}
+
     $("navBanner").hidden = false; $("navBar").hidden = false; closePop();
     applyPadding();
     arrivedAnnounced = false;

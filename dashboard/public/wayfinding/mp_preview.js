@@ -266,6 +266,12 @@ function wfDbg(level, source, message, meta) {
   }
 
   function updateStep() {
+    try{
+      const leg=document.body.classList.contains('nav') && stepI<sweepIds.length-1
+        ? {from:sweepIds[stepI],to:sweepIds[stepI+1]} : null;
+      document.getElementById('mpFrame')?.contentWindow?.navmeWalkthroughBreadcrumbs?.(leg);
+    }catch{}
+
     const el = $("mpStep");
     if (!el) return;
     if (!sweepIds.length) { el.textContent = ""; return; }

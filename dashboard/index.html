@@ -1,6 +1,15 @@
 <!DOCTYPE html>
 <html lang="en">
 <head>
+  <script>
+    if(location.pathname==='/'){
+      const target=new URL('/wayfinding/',location.origin);
+      target.search=location.search;target.hash=location.hash;
+      if(!target.searchParams.has('b'))target.searchParams.set('b','uncc-main-campus');
+      target.searchParams.set('mp','1');target.searchParams.set('tourProvider','navme');
+      location.replace(target);
+    }
+  </script>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
   <meta name="theme-color" content="#ffffff" />
