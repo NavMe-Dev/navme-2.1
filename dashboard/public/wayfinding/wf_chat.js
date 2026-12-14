@@ -266,7 +266,7 @@
       const first = display.split("\n").find((ln) => ln.trim() && !/^\s*-\s+/.test(ln));
       display = (first || "I found these places — tap one to show it on the map:").trim();
     }
-    body.textContent = display;
+    body.textContent = window.WFDisplayText ? WFDisplayText(display) : display;
     renderActions(div, acts);
   }
 

@@ -8,7 +8,8 @@ function wfDbg(level, source, message, meta) {
   "use strict";
   const $ = (id) => document.getElementById(id);
   const esc = (s) => String(s == null ? "" : s).replace(/[&<>"]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
-  const t = (key, vars) => (window.WFi18n && WFi18n.t) ? WFi18n.t(key, vars) : key;
+  const plain = value => window.WFDisplayText ? WFDisplayText(value) : String(value ?? "");
+  const t = (key, vars) => plain((window.WFi18n && WFi18n.t) ? WFi18n.t(key, vars) : key);
   // Resolves a navme_pois.poi_names / navme_categories.category_names jsonb blob (one key
   // per language, e.g. {en:"...", hi:"...", kn:"..."}) to the current UI language, falling
   // back to English, then to whatever plain-string name was passed in (the POI/category's
@@ -23,6 +24,7 @@ function wfDbg(level, source, message, meta) {
     if (p.base_description == null) p.base_description = p.description || "";
     if (p.names) p.name = localized(p.names, p.base_name);
     if (p.descriptions) p.description = localized(p.descriptions, p.base_description);
+    p.name=plain(p.name);p.description=plain(p.description);
   }
   const CAT_BASE = {
     room: { icon: "meeting_room", color: [26, 115, 232], labelKey: "viewer.catRoom" },
@@ -1375,7 +1377,7 @@ function wfDbg(level, source, message, meta) {
             ${m.image_url ? `<img class="menu-item-img" src="${esc(m.image_url)}" alt="${esc(m.name || "")}" loading="lazy">` : ""}
             <div class="menu-item-body">
               <div class="menu-item-name">${m.veg === true ? '<span class="veg-dot veg" title="Veg"></span>' : m.veg === false ? '<span class="veg-dot nonveg" title="Non-veg"></span>' : ""}${esc(m.name || "")}</div>
-              ${m.description ? `<div class="menu-item-desc muted">${esc(m.description)}</div>` : ""}
+              ${m.description ? `<div class="menu-item-desc muted">${esc(plain(m.description))}</div>` : ""}
             </div>
             ${m.price != null ? `<div class="menu-item-price">₹${esc(String(m.price))}</div>` : ""}
           </div>`).join("")}
@@ -1412,7 +1414,7 @@ function wfDbg(level, source, message, meta) {
           <button type="button" class="shop-tab" data-tab="menu" role="tab" aria-selected="false">${esc(t("viewer.shopMenu") || "Menu")}</button>
         </div>
         <div class="shop-tabpanel" data-panel="overview">
-          ${shop.description ? `<p class="shop-desc">${esc(shop.description)}</p>` : ""}
+          ${shop.description ? `<p class="shop-desc">${esc(plain(shop.description))}</p>` : ""}
           ${shopHoursHtml(shop.hours)}
           ${shop.phone ? `<div class="shop-phone"><span class="ms">call</span>${esc(shop.phone)}</div>` : ""}
         </div>
@@ -1471,8 +1473,8 @@ function wfDbg(level, source, message, meta) {
   }
   function poiDescription(p, shop) {
     const authored = [p?.description, p?.note, shop?.description].find(value => String(value || "").trim());
-    if (authored) return String(authored).trim();
-    return poiDescriptionDraft(p)?.description || "";
+    if (authored) return plain(authored);
+    return plain(poiDescriptionDraft(p)?.description || "");
   }
   function poiDescriptionDraft(p) {
     const data = window.WF_POI_DESCRIPTION_DRAFTS;
@@ -1733,7 +1735,7 @@ function wfDbg(level, source, message, meta) {
     panel.setAttribute("aria-labelledby", "venueTab-" + tab);
     const scroll = $("sheetBody").scrollTop;
     if (tab === "about") {
-      panel.innerHTML = `<div class="venue-about"><p data-venue-description ${info.description ? "" : "hidden"}>${esc(info.description)}</p>
+      panel.innerHTML = `<div class="venue-about"><p data-venue-description ${info.description ? "" : "hidden"}>${esc(plain(info.description))}</p>
         ${info.address ? `<div class="venue-fact"><span class="ms" aria-hidden="true">location_on</span><span data-venue-address>${esc(info.address)}</span></div>` : ""}
         <div class="actions">${mainEntrance() ? `<button class="pill primary" id="hEnt"><span class="ms fill">directions</span>${esc(t("viewer.goMainEntrance"))}</button>` : ""}
         <button type="button" class="pill" id="venueLicenses"><span class="ms" aria-hidden="true">info</span>${esc(t("viewer.aboutTitle"))}</button></div></div>`;

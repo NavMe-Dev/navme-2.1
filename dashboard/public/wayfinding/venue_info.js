@@ -39,7 +39,7 @@
   function apply(state) {
     root.document.querySelectorAll("[data-bname], [data-venue-title]").forEach(el => { el.textContent = state.name; });
     root.document.querySelectorAll("[data-venue-address]").forEach(el => { el.textContent = state.address; el.hidden = !state.address; });
-    root.document.querySelectorAll("[data-venue-description]").forEach(el => { el.textContent = state.description; el.hidden = !state.description; });
+    root.document.querySelectorAll("[data-venue-description]").forEach(el => { el.textContent = root.WFDisplayText ? root.WFDisplayText(state.description) : state.description; el.hidden = !state.description; });
     root.dispatchEvent(new Event("wf-venue-info"));
   }
   const controller = create({

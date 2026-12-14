@@ -27,19 +27,24 @@ export function createOverheadRoute(host,camera,controls,planeZ){
     const key=value?JSON.stringify([value.index,value.finished,value.stops]):'';
     if(key===progressKey)return;
     progressKey=key;progress=value;lastView='';
-    // Match the original instruction markers to ordered playback scans. Scans
-    // supply progress only; they must never become additional map markers.
+    // Project instruction points along the traversed legs, not to the nearest
+    // scan. A turn passed between two scans must count as visited on arrival.
     let previous=0;
     instructionScans=stops.map(stop=>{
       let best=previous,distance=Infinity;
-      for(let i=previous;i<(value?.stops.length||0);i++){
-        const p=value.stops[i];
-        const d=Math.hypot(p.x-stop.x,p.y-stop.y,(p.z||0)-(stop.z||0));
-        if(d<distance){distance=d;best=i;}
+      const scans=value?.stops||[];
+      for(let i=Math.floor(previous);i<scans.length-1;i++){
+        const a=scans[i],b=scans[i+1],dx=b.x-a.x,dy=b.y-a.y;
+        const length=dx*dx+dy*dy;
+        const t=Math.max(Math.max(0,previous-i),Math.min(1,length?((stop.x-a.x)*dx+(stop.y-a.y)*dy)/length:0));
+        const z=(a.z||0)+((b.z||0)-(a.z||0))*t;
+        const d=Math.hypot(a.x+dx*t-stop.x,a.y+dy*t-stop.y,z-(stop.z||0));
+        if(d<distance){distance=d;best=i+t;}
       }
       previous=best;return best;
     });
   }
+
   function follow(point){
     if(layer.hidden || !point || !Number.isFinite(point.x)||!Number.isFinite(point.y))return;
     if(cursor?.x===point.x && cursor?.y===point.y)return;
@@ -74,8 +79,8 @@ export function createOverheadRoute(host,camera,controls,planeZ){
       let currentInstruction=0;
       instructionScans.forEach((scan,i)=>{if(scan<=progress.index)currentInstruction=i;});
       positions.forEach((s,i)=>{
-        const visited=i<currentInstruction || progress.finished;
-        const here=i===currentInstruction && !progress.finished;
+        const visited=instructionScans[i]<=progress.index+1e-6 || progress.finished;
+        const here=false;
         if(here){
           const [x,y]=screen(s);ctx.beginPath();ctx.arc(x,y,17,0,Math.PI*2);
           ctx.fillStyle='rgba(26,115,232,.24)';ctx.fill();
@@ -83,12 +88,13 @@ export function createOverheadRoute(host,camera,controls,planeZ){
         dot(s,here?11:9,visited?'#087f5b':here?'#1967da':'#ffffff',visited?'✓':here?'●':null);
         if(!visited&&!here){const [x,y]=screen(s);ctx.strokeStyle='#1556ac';ctx.lineWidth=2;ctx.stroke();ctx.fillStyle='#1556ac';ctx.font='bold 11px system-ui';ctx.textAlign='center';ctx.textBaseline='middle';ctx.fillText(String(i+1),x,y);}
       });
+      if(!progress.finished && progress.stops[progress.index])dot(progress.stops[progress.index],7,'#1967da','●');
       // Compact, non-interactive key: symbols communicate status without color alone.
       const width=Math.min(w-24,310),x=(w-width)/2,y=h-54;
       ctx.fillStyle='rgba(255,255,255,.96)';ctx.fillRect(x,y,width,36);
       ctx.font='600 11px system-ui';ctx.textAlign='center';ctx.textBaseline='middle';
-      [['✓ Visited','#087f5b'],['● Current section','#1967da'],['○ Upcoming','#374151']].forEach(([label,color],i)=>{ctx.fillStyle=color;ctx.fillText(label,x+width*(i+.5)/3,y+18);});
-      layer.setAttribute('aria-label',`${progress.finished?positions.length:currentInstruction} instruction points passed. Current section ${currentInstruction+1} of ${positions.length}.`);
+      [['✓ Visited','#087f5b'],['● You are here','#1967da'],['○ Upcoming','#374151']].forEach(([label,color],i)=>{ctx.fillStyle=color;ctx.fillText(label,x+width*(i+.5)/3,y+18);});
+      layer.setAttribute('aria-label',`${progress.finished?positions.length:instructionScans.filter(n=>n<=progress.index+1e-6).length} instruction points passed. Current section ${currentInstruction+1} of ${positions.length}.`);
     }else stops.forEach((s,i)=>dot(s,9,'#1556ac',String(i+1)));
     if(cursor&&!progress)dot(cursor,7,'#00875a');
   }
