@@ -82,6 +82,10 @@
       for(const poi of additions.pois)if(!navmePois.some(p=>String(p.id)===poi.id))navmePois.push({...poi});
     }
 
+    // Retired Craver Road destinations must disappear from search and categories too.
+    for (let i = navmePois.length - 1; i >= 0; i--) {
+      if (['triple-8844-craver-rd-299','triple-8844-craver-rd-23'].includes(String(navmePois[i].id)) || /^Craver Rd (Railed Walkway|Outdoor Steps)$/i.test(navmePois[i].name || '')) navmePois.splice(i, 1);
+    }
     for(const poi of navmePois){
       const category=categories.find(c=>String(c.id)===String(poi.category_id));
       if(category && !poi.category_name)poi.category_name=category.name;

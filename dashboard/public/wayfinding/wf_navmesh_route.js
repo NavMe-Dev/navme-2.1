@@ -318,7 +318,20 @@
 
   /** Route strictly on the navmesh between two {x,y,z} points. */
   function route(from,to,options={}){
-      const direct=meshRoute(from,to,options);
+      let direct=meshRoute(from,to,options);
+      if (!direct.ok || direct.partial) {
+        const opposite=meshRoute(to,from,{...options,shape:false});
+        if(opposite.ok && !opposite.partial){
+          const anchors=opposite.path.slice().reverse(), path=[];
+          let valid=true;
+          for(let i=1;i<anchors.length;i++){
+            const leg=meshRoute(anchors[i-1],anchors[i],{...options,shape:false});
+            if(!leg.ok || leg.partial || dist3(leg.path[0],anchors[i-1])>.5 || dist3(leg.path.at(-1),anchors[i])>.5){valid=false;break;}
+            path.push(...(i===1?leg.path:leg.path.slice(1)));
+          }
+          if(valid && path.length>1)direct={ok:true,path,length_m:Math.round(path.slice(1).reduce((sum,p,i)=>sum+dist3(path[i],p),0)*10)/10,partial:false,start_gap_m:dist3(path[0],from),end_gap_m:dist3(path.at(-1),to)};
+        }
+      }
       if(!craverSeam || (direct.ok && !direct.partial))return direct;
       const craver=p=>(Math.hypot(p.x-216.7325,p.y-7.9932,p.z-238.6475)<.25 ||
         Math.hypot(p.x-198.1785,p.y-5.6276,p.z-242.5607)<.25);
@@ -351,6 +364,22 @@
     var res;
     try { res = q.computePath(a.point, b.point, { maxPathPolys: 4096 }); }
     catch (e) { return { ok: false, error: "computePath: " + e.message }; }
+
+    // A* can exhaust its node pool in only one direction on a large campus.
+    // Retry that direction with more search capacity; do not reverse a path
+    // blindly, since off-mesh links can intentionally be one-way.
+    const initialPath = res?.path || (Array.isArray(res) ? res : []);
+    if (!initialPath.length || dist3(initialPath[initialPath.length - 1], b.point) > .5) {
+      let expanded;
+      try {
+        expanded = new (rt().NavMeshQuery)(navMesh, { maxNodes: 65536, defaultQueryFilter: queryFilter });
+        const retry = expanded.computePath(a.point, b.point, { maxPathPolys: 16384 });
+        const retryPath = retry?.path || [];
+        if (retryPath.length && (!initialPath.length || dist3(retryPath[retryPath.length - 1], b.point) < dist3(initialPath[initialPath.length - 1], b.point))) res = retry;
+      } catch (error) {
+        console.warn('[NavMe route] Expanded search failed', error.message);
+      } finally { expanded?.destroy(); }
+    }
 
     var pts = (res && res.path) ? res.path : (Array.isArray(res) ? res : []);
     if (!pts.length) return { ok: false, error: "No path between those points" };
