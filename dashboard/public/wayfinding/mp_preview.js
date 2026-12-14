@@ -65,6 +65,7 @@ function wfDbg(level, source, message, meta) {
   let playbackClock = null, playbackGeneration = 0, playbackTask = null;
   let introductionActive = false, previewFinished = false;
   const LIVE_PREVIEW_RATE = 1.25;
+  let previewSpeed = 1;
   let previewBudget = null;
   let previewPreparing=false;
   let lastConfirmedSweep = null, lastConfirmedRotation = null, playbackPoseSub = null;
@@ -95,6 +96,15 @@ function wfDbg(level, source, message, meta) {
   }
 
   function $(id) { return document.getElementById(id); }
+
+  function setPreviewSpeed(value) {
+    previewSpeed = Math.max(.5, Math.min(2, Number(value) || 1));
+    for (const id of ["mpSpeed", "mpSpeedDock"]) {
+      const control = $(id);
+      if (control && control.value !== String(previewSpeed)) control.value = String(previewSpeed);
+    }
+    updateTravelTime();
+  }
 
   function toast(msg) {
     try {
@@ -139,6 +149,21 @@ function wfDbg(level, source, message, meta) {
         else bar.insertBefore(d, bar.firstChild.nextSibling);
       }
     }
+    if (!$("mpSpeed")) {
+      const actions = ov.querySelector(".mp-actions");
+      if (actions) {
+        const label = document.createElement("label");
+        label.className = "mp-speed-label";
+        label.htmlFor = "mpSpeed";
+        label.textContent = "Speed";
+        const select = document.createElement("select");
+        select.className = "mp-speed";
+        select.id = "mpSpeed";
+        select.setAttribute("aria-label", "Preview speed");
+        select.innerHTML = '<option value="0.5">0.5×</option><option value="0.75">0.75×</option><option value="1" selected>1×</option><option value="1.25">1.25×</option><option value="1.5">1.5×</option><option value="2">2×</option>';
+        actions.prepend(label, select);
+      }
+    }
     if (!$("mpBgLoading")) {
       const wrap = ov.querySelector(".mp-frame-wrap");
       const frame = $("mpFrame");
@@ -172,6 +197,14 @@ function wfDbg(level, source, message, meta) {
       time.innerHTML = '<div class="nav-time-label" id="mpDockTimeLabel">Preview time</div><div class="nav-time-value" id="mpDockTimeValue">—</div>';
       $("mpDock").insertBefore(time, $("mpExit"));
     }
+    if ($("mpDock") && !$("mpSpeedDock")) {
+      const select = document.createElement("select");
+      select.className = "mp-speed mp-speed-dock";
+      select.id = "mpSpeedDock";
+      select.setAttribute("aria-label", "Preview speed");
+      select.innerHTML = '<option value="0.5">0.5×</option><option value="0.75">0.75×</option><option value="1" selected>1×</option><option value="1.25">1.25×</option><option value="1.5">1.5×</option><option value="2">2×</option>';
+      $("mpDock").insertBefore(select, $("mpExit"));
+    }
   }
 
   function ensureOverlay() {
@@ -192,6 +225,8 @@ function wfDbg(level, source, message, meta) {
           <div class="mp-dest-label mp-instr" id="mpInstr" hidden></div>
           <div class="mp-step" id="mpStep">—</div>
           <div class="mp-actions">
+            <label class="mp-speed-label" for="mpSpeed">Speed</label>
+            <select class="mp-speed" id="mpSpeed" aria-label="Preview speed"><option value="0.5">0.5×</option><option value="0.75">0.75×</option><option value="1" selected>1×</option><option value="1.25">1.25×</option><option value="1.5">1.5×</option><option value="2">2×</option></select>
             <button type="button" class="mp-btn" id="mpPlay" aria-label="Play"><span class="ms">play_arrow</span></button>
             <button type="button" class="mp-btn" id="mpPause" aria-label="Pause"><span class="ms">pause</span></button>
             <button type="button" class="mp-btn" id="mpStop" aria-label="Stop"><span class="ms">stop</span></button>
@@ -213,6 +248,7 @@ function wfDbg(level, source, message, meta) {
               <div class="nav-time-label" id="mpDockTimeLabel">Preview time</div>
               <div class="nav-time-value" id="mpDockTimeValue">—</div>
             </div>
+            <select class="mp-speed mp-speed-dock" id="mpSpeedDock" aria-label="Preview speed"><option value="0.5">0.5×</option><option value="0.75">0.75×</option><option value="1" selected>1×</option><option value="1.25">1.25×</option><option value="1.5">1.5×</option><option value="2">2×</option></select>
             <button type="button" class="mp-exit" id="mpExit" aria-label="Exit tour">Exit</button>
           </div>
         </div>
@@ -234,6 +270,10 @@ function wfDbg(level, source, message, meta) {
       if (playBtn) playBtn.onclick = () => play();
       if (pauseBtn) pauseBtn.onclick = () => pause();
       if (stopBtn) stopBtn.onclick = () => stopWalk();
+      for (const id of ["mpSpeed", "mpSpeedDock"]) {
+        const speed = $(id);
+        if (speed) speed.onchange = () => setPreviewSpeed(speed.value);
+      }
       ov.addEventListener("keydown", (e) => { if (e.key === "Escape") window.MpPreview.close(); });
       overlayBound = true;
     }
@@ -2800,7 +2840,7 @@ function wfDbg(level, source, message, meta) {
     return run;
   }
   async function playbackDelay(ms, run) {
-    let left = ms;
+    let left = ms / previewSpeed;
     while (left > 0 && await waitForPlayback(run)) {
       const result = await new Promise(resolve => {
         const started = performance.now();
@@ -3658,7 +3698,7 @@ function wfDbg(level, source, message, meta) {
     // During the preview introduction stepI already names the next stop.
     const from = options.fromIndex ?? (i === stepI && i > 0 && lastConfirmedSweep === sweepIds[i-1] ? i-1 : stepI);
     if(playing && previewBudget?.legs[i])options={...options,
-      playbackRate:previewBudget.rate,plannedVisits:previewBudget.legs[i].visits,nextPhoto:ids[i+1],previewFlightMs:previewBudget.legs[i].moveMs,previewTurnMs:previewBudget.legs[i].turnMs};
+      playbackRate:previewBudget.rate * previewSpeed,plannedVisits:previewBudget.legs[i].visits,nextPhoto:ids[i+1],previewFlightMs:previewBudget.legs[i].moveMs,previewTurnMs:previewBudget.legs[i].turnMs};
     if (from === i) return options;
     const ride = i===from+1 ? nodes[i]?.liftRide : from===i+1 ? nodes[from]?.liftRide : null;
     if(ride)options.liftRide=i>from?ride:{from:ride.to,to:ride.from};
@@ -4564,6 +4604,7 @@ function wfDbg(level, source, message, meta) {
   async function open(route) {
     const request=++previewRequest;
     const overlay=ensureOverlay(),dock=$("mpDock");
+    setPreviewSpeed(1);
     let loader=$("mpPreviewLoader");
     if(!loader){
       loader=document.createElement("div");

@@ -2268,10 +2268,11 @@ function wfDbg(level, source, message, meta) {
         <button class="route-profile" data-step-free="true" aria-pressed="${S.stepFree}" aria-label="Without stairs" title="Without stairs"><span class="ms" aria-hidden="true">accessible</span><span class="route-mode-time" data-profile-time="step_free">${S.stepFree?fmtMin(r.time_s):'…'}</span></button>
       </div>
       <div class="route-head">
-        <div class="sum"><span class="big ${r.stairs_rise_m > 0 ? "st" : ""}">${fmtMin(r.time_s)}</span><span class="muted">(${fmtDist(r.total_m)})</span>
+        <div class="sum"><span class="big ${r.stairs_rise_m > 0 ? "st" : ""}">${fmtMin(r.time_s)}</span><span class="route-approx">approx.</span><span class="muted">(${fmtDist(r.total_m)})</span>
           ${r.stairs_rise_m > 0 ? `<span class="badge st"><span class="ms">stairs</span>${esc(t(usesFeet() ? "viewer.stairsRiseFeet" : "viewer.stairsRise", { m: (usesFeet() ? r.stairs_rise_m / 0.3048 : r.stairs_rise_m).toFixed(1) }))}</span>` : `<span class="badge sf"><span class="ms">accessible</span>${esc(t("viewer.stepFreeBadge"))}</span>`}
         </div>
       </div>
+      <div class="route-speed-note">Approximate walking time. Actual time varies with walking speed.</div>
       <div class="muted">${isJourneyLeg() ? `Leg ${journey.index+1} of ${journey.stops.length-1} · ` : ""}${esc(nameOf(S.from))} → ${esc(nameOf(S.to))}${r.warn ? " · " + esc(r.warn) : ""}</div>
       <div class="actions actions-row1 route-actions-primary">
         ${tm.embed_showcase ? `<button class="pill primary pill-sm" id="dTourMp"><span class="ms">play_circle</span>${esc(t("viewer.tourInterior") || "Preview")}</button>` : ""}
@@ -2546,8 +2547,8 @@ function wfDbg(level, source, message, meta) {
     const remT = Number.isFinite(S.route.time_s) && S.route.total_m>0
       ? S.route.time_s*Math.min(1,Math.max(0,info.remainingM/S.route.total_m)) : info.remainingM/1.35;
     const eta = new Date(Date.now() + remT * 1000);
-    $("navEta").textContent = fmtMin(remT);
-    $("navRem").textContent = `${fmtDist(info.remainingM) || (usesFeet() ? "0 ft" : "0 m")} · ${t("viewer.arriveAt", { time: eta.toLocaleTimeString([], { hour: "numeric", minute: "2-digit" }) })}`;
+    $("navEta").textContent = `${fmtMin(remT)} approx.`;
+    $("navRem").textContent = `${fmtDist(info.remainingM) || (usesFeet() ? "0 ft" : "0 m")} · walking time varies by speed · ${t("viewer.arriveAt", { time: eta.toLocaleTimeString([], { hour: "numeric", minute: "2-digit" }) })}`;
 
     const s = S.navSteps[S.navI];
     if (!s) return;
@@ -2580,8 +2581,8 @@ function wfDbg(level, source, message, meta) {
     const remT = Number.isFinite(S.route.time_s) && S.route.total_m>0
       ? S.route.time_s*Math.min(1,Math.max(0,rem/S.route.total_m)) : rem/1.35;
     const eta = new Date(Date.now() + remT * 1000);
-    $("navEta").textContent = fmtMin(remT);
-    $("navRem").textContent = `${fmtDist(rem) || (usesFeet() ? "0 ft" : "0 m")} · ${t("viewer.arriveAt", { time: eta.toLocaleTimeString([], { hour: "numeric", minute: "2-digit" }) })}`;
+    $("navEta").textContent = `${fmtMin(remT)} approx.`;
+    $("navRem").textContent = `${fmtDist(rem) || (usesFeet() ? "0 ft" : "0 m")} · walking time varies by speed · ${t("viewer.arriveAt", { time: eta.toLocaleTimeString([], { hour: "numeric", minute: "2-digit" }) })}`;
     $("navPrev").disabled = i <= 0; $("navNext").disabled = i >= n - 1;
     // Selecting an arrival instruction updates chrome only. The camera's confirmed
     // final landing triggers the arrival card in updateMpRemaining().

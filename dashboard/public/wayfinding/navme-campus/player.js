@@ -125,6 +125,8 @@ function unproject(sx,sy,B){B=B||basis();return norm(add(B.F,add(mul(B.R,(sx-B.W
 let hover=null,mouse=null,dragging=false,dirty=true,measureStart=null;
 let scanHits=[];
 let walkthroughBreadcrumbs=[],breadcrumbScan=-1,breadcrumbStart=0;
+const breadcrumbLogo=new Image();
+breadcrumbLogo.src='img/navme-logo.png';
 window.navmeWalkthroughBreadcrumbs=leg=>{
   walkthroughBreadcrumbs=[];breadcrumbScan=-1;
   const a=leg && S[Number(leg.from)],b=leg && S[Number(leg.to)];
@@ -177,8 +179,11 @@ function drawOverlay(){
       if(Math.abs(point[2]-S[cur].floor)>1.5 || (Dl&&!seen(point)))continue;
       const q=project(point,B);
       if(!q || q[0]<0 || q[0]>W || q[1]<0 || q[1]>H)continue;
-      ctx.beginPath();ctx.arc(q[0],q[1],Math.max(2,Math.min(8,B.f*.07/q[2])),0,Math.PI*2);
-      ctx.fillStyle='#2684ff';ctx.fill();ctx.lineWidth=1.5;ctx.strokeStyle='white';ctx.stroke();
+      const radius=Math.max(7,Math.min(16,B.f*.12/q[2]));
+      ctx.save();ctx.beginPath();ctx.arc(q[0],q[1],radius,0,Math.PI*2);ctx.clip();
+      if(breadcrumbLogo.complete&&breadcrumbLogo.naturalWidth)ctx.drawImage(breadcrumbLogo,q[0]-radius,q[1]-radius,radius*2,radius*2);
+      else{ctx.fillStyle='#1769e0';ctx.fillRect(q[0]-radius,q[1]-radius,radius*2,radius*2);}
+      ctx.restore();ctx.beginPath();ctx.arc(q[0],q[1],radius,0,Math.PI*2);ctx.lineWidth=2;ctx.strokeStyle='white';ctx.stroke();
     }
   }
   // tag stems

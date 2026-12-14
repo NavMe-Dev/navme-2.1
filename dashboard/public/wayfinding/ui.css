@@ -418,6 +418,9 @@ body.dir .ctop{top:182px}
 .mp-dest-label[hidden]{display:none!important}
 .mp-step{font-variant-numeric:tabular-nums;color:#bdc1c6;font-size:13px;margin-right:auto}
 .mp-actions{display:flex;gap:4px;align-items:center}
+.mp-speed-label{font-size:12px;color:#bdc1c6;white-space:nowrap}
+.mp-speed{height:32px;min-width:58px;padding:0 5px;border:1px solid #5f6368;border-radius:8px;background:#202124;color:#eee;font:inherit;font-size:12px;cursor:pointer}
+.mp-speed-dock{background:var(--bg,#fff);color:var(--txt,#202124);border-color:var(--line,#dadce0);font-weight:600}
 .mp-btn{appearance:none;border:0;background:transparent;color:#e8eaed;width:40px;height:40px;border-radius:50%;display:inline-flex;align-items:center;justify-content:center;cursor:pointer;text-decoration:none}
 .mp-btn:hover{background:rgba(255,255,255,.1)}
 .mp-btn .ms{font-size:22px}
@@ -439,6 +442,8 @@ body.dir .ctop{top:182px}
 .mp-dock .nav-time-label{font-size:12px;line-height:1.4;color:var(--txt2,#5f6368);overflow-wrap:anywhere}
 .mp-dock .nav-time-value{font-size:clamp(18px,4vw,21px);line-height:1.3;font-weight:600;font-variant-numeric:tabular-nums;white-space:nowrap}
 .mp-dock .nav-time[hidden]{display:none!important}
+.route-speed-note{font-size:12px;line-height:1.35;color:var(--txt2,#5f6368);margin:3px 0 4px}
+.route-approx{font-size:12px;font-weight:600;color:var(--txt2,#5f6368);align-self:center;margin-right:4px;white-space:nowrap}
 @media(max-width:430px){.mp-dock{padding:12px 12px calc(12px + env(safe-area-inset-bottom,0px))}}
 .mp-exit{flex:0 0 auto;min-height:44px;padding:0 20px;border-radius:999px;border:0;background:var(--red,#d93025);color:#fff;font:inherit;font-size:14px;font-weight:700;cursor:pointer}
 .mp-exit:active{transform:scale(.97)}
