@@ -320,7 +320,7 @@ export async function createDollhouse(host,{assetUrl,M,S,ROOMS,PLAN,onSweep,onTa
       const R=[x-L.w/2,y-L.h/2,x+L.w/2,y+L.h/2];if(!L.numbered && placed.some(q=>R[0]<q[2]&&R[2]>q[0]&&R[1]<q[3]&&R[3]>q[1])){el.style.display='none';continue;}
       if(el.classList.contains('building-map-label')){
         const dark=document.documentElement.dataset.theme==='dark'||document.body.classList.contains('dark');
-        el.style.color=dark?'#f1f3f4':'#202124';el.style.textShadow=dark?'0 1px 2px #000':'0 1px 2px #fff';el.style.transform='translate(-50%, -50%)';
+        el.style.color=dark?'#f1f3f4':'#202124';el.style.textShadow='none';el.style.transform='translate(-50%, -50%)';
       }
       placed.push(R);el.style.display=el.classList.contains('building-map-label')?'flex':'block';el.style.left=x+'px';el.style.top=y+'px';}}
   let frameId=0,lastSatellitePaint=0;
@@ -522,7 +522,7 @@ export async function createDollhouse(host,{assetUrl,M,S,ROOMS,PLAN,onSweep,onTa
         el.style.cssText='display:flex;align-items:center;gap:7px;pointer-events:auto;border:1px solid #ffffff66;border-radius:18px;background:#18222deb;color:white;padding:8px 12px;font:600 12px system-ui;cursor:pointer;';
         if(!t.numbered){
           el.classList.add('building-map-label');
-          el.style.cssText='display:flex;align-items:center;gap:4px;pointer-events:auto;border:0;background:transparent;padding:2px;font:600 10px system-ui;white-space:nowrap;cursor:pointer;';
+          el.style.cssText='display:flex;align-items:center;gap:4px;pointer-events:auto;border:0;border-radius:0;background:transparent;box-shadow:none;backdrop-filter:none;-webkit-backdrop-filter:none;text-shadow:none;padding:2px;font:700 10px system-ui;white-space:nowrap;cursor:pointer;';
           icon.style.width='16px';icon.style.height='16px';icon.style.flex='0 0 16px';
         }
         if(t.numbered){
