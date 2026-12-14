@@ -212,7 +212,7 @@ export async function createSurfaceTravel({host,assetUrl,S,mobile,onPose,preferP
     }).catch(error=>{travelSections=null;throw error;});
     return travelSections;
   }
-  async function prewarm(points,stats,onReady=()=>{},current=()=>true){
+  async function prewarm(points,stats,onReady=()=>{},current=()=>true,radiusOverride=0){
     const extended=points.some(p=>S[p.id]?.source);
     const geometryTiles=extended?await supplementalSections():sections;
     const routeSections=extended && points.some(p=>!S[p.id]?.source)?sections.concat(geometryTiles):geometryTiles;
@@ -221,7 +221,7 @@ export async function createSurfaceTravel({host,assetUrl,S,mobile,onPose,preferP
       const a=points[i],b=points[Math.min(i+1,points.length-1)];
       const steps=Math.max(1,Math.ceil(Math.hypot(b.x-a.x,b.y-a.y,b.z-a.z)/3));
       // A tile outside the expanded segment bounds cannot reach any sample.
-      const radius=mobile?18:30;
+      const radius=radiusOverride || (mobile?18:30);
       const candidates=routeSections.filter(tile=>
         tile.max[0]>=Math.min(a.x,b.x)-radius && tile.min[0]<=Math.max(a.x,b.x)+radius &&
         tile.max[1]>=Math.min(a.y,b.y)-radius && tile.min[1]<=Math.max(a.y,b.y)+radius &&
@@ -315,7 +315,17 @@ export async function createSurfaceTravel({host,assetUrl,S,mobile,onPose,preferP
     const plan=planMotion(points);
     return {metres:plan.metres,durationMs:plan.durationMs};
   }
-  async function flyRoute(ids,pose,T,stats,onStart){if(lost)throw new Error('Surface renderer context lost');
+  let startupWarm=null;
+  function warmStart(id){
+    if(!startupWarm && S[id]){
+      const stats={};
+      startupWarm=prewarm([capturePose(S[id])],stats,undefined,()=>true,8)
+        .then(()=>{window.navmeGeometryWarmup={ready:true,tiles:stats.cachedTiles};})
+        .catch(error=>{window.navmeGeometryWarmup={ready:false,error:String(error.message||error)};});
+    }
+    return startupWarm;
+  }
+  async function flyRoute(ids,pose,T,stats,onStart){await startupWarm;if(lost)throw new Error('Surface renderer context lost');
     const centers=pose.cameraPath||ids.map(id=>capturePose(S[id]));
     const points=centers;
     const plan=planMotion(points),{legs,lengths}=plan;
@@ -450,5 +460,5 @@ export async function createSurfaceTravel({host,assetUrl,S,mobile,onPose,preferP
       return ()=>{el.style.display='none';panoramaBlobs.clear();if(onPose)onPose(null);};
     }catch(error){el.style.display='none';if(onPose)onPose(null);throw error;}
   }
-  return{flyRoute,capturePose,measureRoute};
+  return{flyRoute,capturePose,measureRoute,warmStart};
 }

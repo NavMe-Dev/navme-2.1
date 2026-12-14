@@ -1272,6 +1272,10 @@ Promise.all([...sources.map(readJson),readJson('/triple/catalog.json')]).then(as
   });
   const requested=Number(Q.get('s') ?? Q.get('scan') ?? 0);
   const first=S[requested]?.id ?? activeScans[0].id;
+  // Decode nearby transition geometry while the startup map and chooser load.
+  void ensureSurfaceTravel().then(surface=>surface.warmStart(first)).catch(error=>{
+    window.navmeGeometryWarmup={ready:false,error:String(error.message||error)};
+  });
   viewer=pannellum.viewer('pano',{default:{firstScene:'s'+first,sceneFadeDuration:400,autoLoad:true,compass:false,keyboardZoom:false,disableKeyboardCtrl:true,mouseZoom:!EMBED,doubleClickZoom:!EMBED&&!IS_MOBILE,showZoomCtrl:!EMBED&&!IS_MOBILE,showFullscreenCtrl:!Q.has('embed')&&!IS_IOS},scenes});
   if(Q.has('debug'))window.__pv=viewer;
   viewer.on('load',onSceneLoaded);

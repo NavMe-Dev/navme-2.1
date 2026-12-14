@@ -265,9 +265,10 @@ function wfDbg(level, source, message, meta) {
     }
   }
 
+  let walkthroughBreadcrumbsEnabled=false;
   function updateStep() {
     try{
-      const leg=document.body.classList.contains('nav') && stepI<sweepIds.length-1
+      const leg=walkthroughBreadcrumbsEnabled && document.body.classList.contains('nav') && stepI<sweepIds.length-1
         ? {from:sweepIds[stepI],to:sweepIds[stepI+1]} : null;
       document.getElementById('mpFrame')?.contentWindow?.navmeWalkthroughBreadcrumbs?.(leg);
     }catch{}
@@ -3903,6 +3904,7 @@ function wfDbg(level, source, message, meta) {
   }
 
   async function startRoutePlayback(entryMs, leadMs = 0, tailMs = 0) {
+    walkthroughBreadcrumbsEnabled=false;updateStep();
     const planningGeneration=openGen,planningSdk=mpSdk;
     previewBudget=null;previewPreparing=true;
     setStatus('Preparing preview…');
@@ -5646,6 +5648,7 @@ function wfDbg(level, source, message, meta) {
   /** Prepare the module's sweepIds/sweepNodes/distances for `route`, reusing mpSdk
    *  that's already connected in mp background mode (see showBackground()). */
   async function prepareWalk(route) {
+    walkthroughBreadcrumbsEnabled=true;
     if (navmeTourUrl && !(await enterMatterportRoute())) return 0;
     cancelPickOnMap();
     tourNavSteps = Array.isArray(route && route._navSteps) ? route._navSteps : [];
@@ -5767,7 +5770,7 @@ function wfDbg(level, source, message, meta) {
   }
 
   /** Cancel any in-flight walkToIndex loop (e.g. on exiting Start Preview). */
-  function cancelWalkTo() { walkGen++; hideRouteGuidance(); }
+  function cancelWalkTo() { walkthroughBreadcrumbsEnabled=false;updateStep();walkGen++; hideRouteGuidance(); }
 
   /** Where walkToIndex/moveTo last actually landed, and how many stops prepareWalk found —
    *  lets a caller (ui.js's Next/Prev arrows) step exactly one scan point at a time instead
