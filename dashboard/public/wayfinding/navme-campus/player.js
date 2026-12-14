@@ -550,8 +550,16 @@ async function goTo1(id,opts={}){
   transitioning=false;dirty=true;st.totalMs=Math.round(performance.now()-t0);window.__xfStats.push(st);
   if(token===xfToken)emit('transition.end',{to:id,from:prev,kind,pending:Math.max(0,goPending-1)}); // voice narration queues on this
   return id;}
+let mobileWalkthroughZoomed=false;
 function onSceneLoaded(){
   const id=+viewer.getScene().slice(1),prev=cur;cur=id;const s=S[id];
+  // Start mobile walkthrough panoramas at a 2× framing, then preserve user zoom
+  // through later scan-point transitions.
+  if(!mobileWalkthroughZoomed&&IS_TOUCH&&Math.min(screen.width,screen.height)<700&&viewer.getHfov&&viewer.setHfov){
+    mobileWalkthroughZoomed=true;
+    const hfov=viewer.getHfov();
+    if(Number.isFinite(hfov)&&hfov>42) viewer.setHfov(Math.max(25,hfov/2),0);
+  }
   OB['sweep.current'].set(sweepInfo(id));
   OB['floor.current'].set(FLOORS.find(f=>f.id===s.floorId)||FLOORS[0]||null);
   emit('sweep.enter',{from:prev,to:id});

@@ -187,7 +187,8 @@ function wfDbg(level, source, message, meta) {
         d.className = "mp-dock"; d.id = "mpDock"; d.hidden = true;
         d.innerHTML = '<div class="mp-dock-eta" id="mpDockEta" hidden><div class="mp-dock-lbl" id="mpDockLbl">Distance</div><div class="mp-dock-val" id="mpDockDist">—</div></div>' +
           '<div class="nav-time" id="mpDockTime" hidden><div class="nav-time-label" id="mpDockTimeLabel">Preview time</div><div class="nav-time-value" id="mpDockTimeValue">—</div></div>' +
-          '<button type="button" class="mp-exit" id="mpExit" aria-label="Exit tour">Exit</button>';
+          '<button type="button" class="mp-replay" id="mpReplay" aria-label="Play preview again" title="Play again"><span class="ms">replay</span></button>' +
+          '<button type="button" class="mp-exit mp-exit-icon" id="mpExit" aria-label="Exit tour" title="Exit"><span class="ms">close</span></button>';
         wrap.appendChild(d);
       }
     }
@@ -204,6 +205,16 @@ function wfDbg(level, source, message, meta) {
       select.setAttribute("aria-label", "Preview speed");
       select.innerHTML = '<option value="0.5">0.5×</option><option value="0.75">0.75×</option><option value="1" selected>1×</option><option value="1.25">1.25×</option><option value="1.5">1.5×</option><option value="2">2×</option>';
       $("mpDock").insertBefore(select, $("mpExit"));
+    }
+    if ($("mpDock") && !$("mpReplay")) {
+      const replay = document.createElement("button");
+      replay.type = "button";
+      replay.className = "mp-replay";
+      replay.id = "mpReplay";
+      replay.setAttribute("aria-label", "Play preview again");
+      replay.title = "Play again";
+      replay.innerHTML = '<span class="ms">replay</span>';
+      $("mpDock").insertBefore(replay, $("mpExit"));
     }
   }
 
@@ -249,7 +260,8 @@ function wfDbg(level, source, message, meta) {
               <div class="nav-time-value" id="mpDockTimeValue">—</div>
             </div>
             <select class="mp-speed mp-speed-dock" id="mpSpeedDock" aria-label="Preview speed"><option value="0.5">0.5×</option><option value="0.75">0.75×</option><option value="1" selected>1×</option><option value="1.25">1.25×</option><option value="1.5">1.5×</option><option value="2">2×</option></select>
-            <button type="button" class="mp-exit" id="mpExit" aria-label="Exit tour">Exit</button>
+            <button type="button" class="mp-replay" id="mpReplay" aria-label="Play preview again" title="Play again"><span class="ms">replay</span></button>
+            <button type="button" class="mp-exit mp-exit-icon" id="mpExit" aria-label="Exit tour" title="Exit"><span class="ms">close</span></button>
           </div>
         </div>
       </div>`;
@@ -262,7 +274,7 @@ function wfDbg(level, source, message, meta) {
     ensureDistHudMount();
     ensureGlassHud();
     if (!overlayBound) {
-      const exitBtn = $("mpExit"), playBtn = $("mpPlay"), pauseBtn = $("mpPause"), stopBtn = $("mpStop");
+      const exitBtn = $("mpExit"), replayBtn = $("mpReplay"), playBtn = $("mpPlay"), pauseBtn = $("mpPause"), stopBtn = $("mpStop");
       // Go through window.MpPreview.close (not the bare local close()) so tour.html's
       // override — which navigates back to returnUrl after closing — actually fires;
       // a direct call to the closed-over local function would bypass that monkey-patch.
@@ -270,6 +282,7 @@ function wfDbg(level, source, message, meta) {
       if (playBtn) playBtn.onclick = () => play();
       if (pauseBtn) pauseBtn.onclick = () => pause();
       if (stopBtn) stopBtn.onclick = () => stopWalk();
+      if (replayBtn) replayBtn.onclick = () => { void replayWalk(); };
       for (const id of ["mpSpeed", "mpSpeedDock"]) {
         const speed = $(id);
         if (speed) speed.onchange = () => setPreviewSpeed(speed.value);
@@ -3941,6 +3954,15 @@ function wfDbg(level, source, message, meta) {
     hideDistHud();
     updateStep();
     setStatus("");
+  }
+
+  async function replayWalk() {
+    if (!mpSdk || !sweepIds.length || previewPreparing) return;
+    stopWalk();
+    previewFinished = false;
+    setStatus("Preparing preview…");
+    try { await startRoutePlayback(0, 0, 0); }
+    catch (error) { setStatus("The preview couldn't restart. Please try again.", true); console.warn("[Tour] replay failed", error); }
   }
 
   async function startRoutePlayback(entryMs, leadMs = 0, tailMs = 0) {
