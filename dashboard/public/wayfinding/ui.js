@@ -313,7 +313,7 @@ function wfDbg(level, source, message, meta) {
       panel.querySelectorAll("[data-poi]").forEach(button => button.onclick = () => openPlace(button.dataset.poi));
       frameWindow.navmeOverviewMarkers(items.map((poi,index) => ({
         id:"category:overviewpoi:"+poi.id, label:activeKey ? String(index+1) : (/^lynch hall$/i.test(poi.name) ? 'Hostel · Lynch Hall' : poi.name), name:poi.name,
-        numbered:!!activeKey, color:colorFor(poi), anchorPosition:{x:+poi.x,y:+poi.y,z:+poi.z}
+        numbered:!!activeKey, icon:/library/i.test(poi.name)?'book-open':'building2', color:colorFor(poi), anchorPosition:{x:+poi.x,y:+poi.y,z:+poi.z}
       })));
     }
     window.addEventListener("wf-category-style", () => {
