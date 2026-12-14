@@ -353,7 +353,7 @@ function wfDbg(level, source, message, meta) {
         document.body.append(panel);
         new ResizeObserver(syncDrawerControls).observe(panel);
       }
-      const mapRoute=overview && S.mode==="dir" ? S.route : null;
+      const mapRoute=overview && (S.mode==="dir" || S.mode==="nav") ? S.route : null;
       if(overview && (mapRoute!==lastRoute || target!==lastRouteViewer)){
         target.navmeOverheadRoute?.(mapRoute,S.navSteps);
         lastRoute=mapRoute;lastRouteViewer=target;

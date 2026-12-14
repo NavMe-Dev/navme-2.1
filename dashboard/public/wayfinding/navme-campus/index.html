@@ -9,8 +9,8 @@
 <meta name="mobile-web-app-capable" content="yes">
 <link rel="stylesheet" href="https://navme-maps.onrender.com/maps/uncc-main-campus/vendor/pannellum.css"><link rel="stylesheet" href="https://navme-maps.onrender.com/maps/uncc-main-campus/player.css?v=20261204routeflight17">
 <style>html, body { background: #000 !important; background-color: #000 !important; }</style>
-<!-- The parent viewer's target button owns overview / panorama switching. -->
-<style>#modes{display:none!important}</style>
+<!-- Keep the viewer mode switch available: visitors can return to Dollhouse while a
+     route is selected, and the parent viewer mirrors the route over the overview. -->
 </head><body>
 <div id="inside" class="layer"><div id="pano"></div><canvas id="ov"></canvas><div id="tags"></div></div>
 <div id="dh" class="layer off"><div id="dhlabels"></div><div style="display:none !important" id="loading" role="status" aria-live="polite"><div class="navme-loading-orbit" aria-hidden="true"><i></i><i></i><i></i></div><strong>Preparing the campus map</strong><small>NavMe is loading buildings and accessible paths in the background</small></div></div>
