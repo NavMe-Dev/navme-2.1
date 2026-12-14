@@ -2416,7 +2416,7 @@ function wfDbg(level, source, message, meta) {
    *  turn-by-turn instruction (that nearest-point search had no ordering guarantee,
    *  which is why Next sometimes flew backward, and had no adjacency guarantee, which
    *  is why a single click could skip over many real scan points at once). */
-  function mpNavStep(delta) {
+  async function mpNavStep(delta) {
     if (!window.MpPreview || !window.MpPreview.totalSweepStops) return;
     const total = window.MpPreview.totalSweepStops();
     if (!total) { navGo(S.navI + delta); return; }
@@ -2425,9 +2425,16 @@ function wfDbg(level, source, message, meta) {
     if (target === cur) return;
     const pt = window.MpPreview.sweepPointAt ? window.MpPreview.sweepPointAt(target) : null;
     if (pt) updateNavBannerChrome(nearestNavStepIndex(pt));
-    $("navPrev").disabled = target <= 0;
-    $("navNext").disabled = target >= total - 1;
-    window.MpPreview.walkToIndex(target, updateMpRemaining);
+    $("navPrev").disabled = $("navNext").disabled = true;
+    const generation = walkLoadGeneration;
+    try { await window.MpPreview.walkToIndex(target, updateMpRemaining); }
+    finally {
+      if (S.mode === "nav" && generation === walkLoadGeneration) {
+        const landed = window.MpPreview.currentSweepIndex();
+        $("navPrev").disabled = landed <= 0;
+        $("navNext").disabled = landed >= total - 1;
+      }
+    }
   }
   function bindNav() {
     // mp mode: step the Matterport camera one real scan point per click (mpNavStep —
@@ -2450,6 +2457,7 @@ function wfDbg(level, source, message, meta) {
     if (!S.route || S.mode === "nav") return;
     const run = ++walkLoadGeneration;
     loader.hidden = !isMpMode();
+    if (isMpMode()) $("navPrev").disabled = $("navNext").disabled = true;
     try { await startWalkthrough(); }
     finally { if (walkLoadGeneration === run) loader.hidden = true; }
   }
@@ -2488,6 +2496,7 @@ function wfDbg(level, source, message, meta) {
         updateNavBannerChrome(pt0 ? nearestNavStepIndex(pt0) : 0);
         $("navPrev").disabled = true;
         $("navNext").disabled = total <= 1;
+        if (document.body.classList.contains("navme-tour-bg")) return;
         // Force the camera into the route's actual start sweep (mirrors Tour interior's
         // play() loop, which always flies to sweepIds[0] first) — the mp=1 background's
         // live camera is wherever it last was, not necessarily this route's start point.

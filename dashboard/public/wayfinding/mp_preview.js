@@ -5650,8 +5650,9 @@ function wfDbg(level, source, message, meta) {
   /** Prepare the module's sweepIds/sweepNodes/distances for `route`, reusing mpSdk
    *  that's already connected in mp background mode (see showBackground()). */
   async function prepareWalk(route) {
-    walkthroughBreadcrumbsEnabled=true;
     if (navmeTourUrl && !(await enterMatterportRoute())) return 0;
+    if (!document.body.classList.contains("nav")) return 0;
+    const generation = ++walkGen;
     cancelPickOnMap();
     tourNavSteps = Array.isArray(route && route._navSteps) ? route._navSteps : [];
     destName = (route && route._destName) || null;
@@ -5663,10 +5664,23 @@ function wfDbg(level, source, message, meta) {
     if (mpSdk && sweepIds.length) {
       try { await alignSweepIds(mpSdk); } catch (_) { /* ignore */ }
     }
+    if (generation !== walkGen) return 0;
     stepI = 0;
     lastConfirmedSweep = null;
+    if (navmeTourUrl && sweepIds.length) {
+      const pose = await mpSdk.Camera.getPose();
+      if (generation !== walkGen) return 0;
+      if (!/inside|panorama/i.test(String(pose?.mode)) || String(pose?.sweep) !== String(sweepIds[0])) {
+        await mpSdk.Sweep.moveTo(sweepIds[0], {transition:"instant"});
+      }
+      if (generation !== walkGen) return 0;
+      if (sweepIds.length > 1) await faceNavmeNextStop(1);
+      if (generation !== walkGen) return 0;
+      lastConfirmedSweep = sweepIds[0];
+      renderRouteGuidance(0,false);
+    }
+    walkthroughBreadcrumbsEnabled=true;
     updateStep();
-    if(navmeTourUrl && sweepIds.length)renderRouteGuidance(0);
     return sweepIds.length;
   }
 
