@@ -3,7 +3,12 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <!-- Hide embedded-only chrome before external player scripts or styles load. -->
 <script>if(new URLSearchParams(location.search).get('ui')==='0')document.documentElement.classList.add('navme-embed-ui');</script>
-<style>html.navme-embed-ui #hud,html.navme-embed-ui #map,html.navme-embed-ui #modes,html.navme-embed-ui #fpctl,html.navme-embed-ui #caption,html.navme-embed-ui #measinfo,html.navme-embed-ui #tags,html.navme-embed-ui #tagpop,html.navme-embed-ui #voice,html.navme-embed-ui #btrim,html.navme-embed-ui #trimpanel{display:none!important}</style>
+<style>
+html.navme-embed-ui #hud,html.navme-embed-ui #map,html.navme-embed-ui #modes,html.navme-embed-ui #fpctl,html.navme-embed-ui #caption,html.navme-embed-ui #measinfo,html.navme-embed-ui #tagpop,html.navme-embed-ui #voice,html.navme-embed-ui #btrim,html.navme-embed-ui #trimpanel{display:none!important}
+/* Keep category/building markers visible over the real-world map in embeds. */
+html.navme-embed-ui #tags{display:block!important;pointer-events:none!important}
+html.navme-embed-ui #tags .tagpin{pointer-events:auto!important;background:#fff!important;color:#202124!important;border:1px solid rgba(32,33,36,.18)!important;border-radius:12px!important;box-shadow:0 2px 8px rgba(0,0,0,.22)!important;text-shadow:none!important}
+</style>
 <meta name="theme-color" content="#000000">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="mobile-web-app-capable" content="yes">
