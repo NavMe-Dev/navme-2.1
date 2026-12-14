@@ -31,12 +31,12 @@ for(const [identity,copy] of Object.entries(published)){
   });
 }
 
-test('authored elevator stops remain in order, with adjacent floor changes marked',()=>{
+test('authored boarding and exit stops surround one continuous three-floor cabin ride',()=>{
   const nodes=[0.5,0.5,7.2,7.2,12.7,12.7].map((z,i)=>({id:String(i),x:176.5,y:22.9,z}));
   const route={routing_profile:'step_free',steps:[{type:'elevator',point:{x:176.5,z:-22.9}}]};
   markLiftRides(nodes,route,{preserveStops:true});
-  assert.deepEqual(nodes.map(n=>n.id),['0','1','2','3','4','5']);
-  assert.deepEqual(nodes.filter(n=>n.liftRide).map(n=>n.id),['2','4']);
+  assert.deepEqual(nodes.map(n=>n.id),['0','1','4','5']);
+  assert.deepEqual(nodes.filter(n=>n.liftRide).map(n=>n.id),['4']);
   const automatic=nodes.map(n=>({...n}));
   markLiftRides(automatic,route);
   assert.ok(automatic.length<nodes.length,'unedited routes retain automatic lift consolidation');

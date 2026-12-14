@@ -13,16 +13,7 @@ export function markLiftRides(nodes,route,{preserveStops=false}={}) {
   const lift=(route.steps||[]).some(s=>s.type==='elevator' && s.point &&
     nearShaft({x:s.point.x,y:-s.point.z}));
   if(!lift)return;
-  if(preserveStops){
-    // Authored routes own their stop order; only annotate adjacent floor changes.
-    for(const node of nodes)delete node.liftRide;
-    for(let i=1;i<nodes.length;i++){
-      const entry=nodes[i-1],exit=nodes[i],from=floorOf(entry),to=floorOf(exit);
-      if(!from || !to || from===to || !nearShaft(entry) || !nearShaft(exit))continue;
-      exit.liftRide={from:{...from,anchor:{id:entry.id,x:entry.x,y:entry.y}},to:{...to,anchor:{id:exit.id,x:exit.x,y:exit.y}}};
-    }
-    return;
-  }
+  for(const node of nodes)delete node.liftRide;
   for(let i=0;i<nodes.length-1;i++){
     const entry=nodes[i],from=floorOf(entry);
     if(!from || !nearShaft(entry))continue;
@@ -43,8 +34,8 @@ export function markLiftRides(nodes,route,{preserveStops=false}={}) {
     }
     // Let a single lift leg own the doorway on both landings. Ordinary
     // preview stops in this zone can already be inside the cabin.
-    while(i>0 && nearShaft(nodes[i-1]) && floorOf(nodes[i-1])===from)i--;
-    while(j+1<nodes.length && nearShaft(nodes[j+1]) && floorOf(nodes[j+1])===to)j++;
+    while(!preserveStops && i>0 && nearShaft(nodes[i-1]) && floorOf(nodes[i-1])===from)i--;
+    while(!preserveStops && j+1<nodes.length && nearShaft(nodes[j+1]) && floorOf(nodes[j+1])===to)j++;
     exit=nodes[j];
     nodes.splice(i+1,j-i-1);
     exit.liftRide={from:{...from,anchor:{id:nodes[i].id,x:nodes[i].x,y:nodes[i].y}},to:{...to,anchor:{id:exit.id,x:exit.x,y:exit.y}}};

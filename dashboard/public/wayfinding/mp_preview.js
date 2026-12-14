@@ -98,7 +98,13 @@ function wfDbg(level, source, message, meta) {
   function $(id) { return document.getElementById(id); }
 
   function setPreviewSpeed(value) {
+    const previousSpeed = previewSpeed;
     previewSpeed = Math.max(.5, Math.min(2, Number(value) || 1));
+    if (previousSpeed !== previewSpeed && previewBudget?.countdown && playbackClock && !previewFinished) {
+      const remaining = previewBudget.countdown.remaining(playbackClock.remainingMs() / previousSpeed);
+      previewBudget.countdown = previewBudget.createCountdown(remaining * previousSpeed / previewSpeed);
+      if (!playing || activeCameraMove?.stalled) previewBudget.countdown.freeze();
+    }
     for (const id of ["mpSpeed", "mpSpeedDock"]) {
       const control = $(id);
       if (control && control.value !== String(previewSpeed)) control.value = String(previewSpeed);
@@ -708,7 +714,7 @@ function wfDbg(level, source, message, meta) {
           if(opts.liftRide){
             const generation=playbackGeneration,walk=walkGen,epoch=openGen,auto=playing;
             const current=()=>generation===playbackGeneration && walk===walkGen && epoch===openGen;
-            const lift=await import('/lift-route.js');
+            const lift=await import('/lift-route.js?v=cabin-ride3');
             return lift.flyLift(raw,opts.liftRide,targetId,current,()=>auto&&!playing,opts.playbackRate||1);
           }
           return raw.Sweep.moveTo(targetId, mapped);
@@ -2377,7 +2383,7 @@ function wfDbg(level, source, message, meta) {
       removeOpeningBacktrack(nodes,tourGroundPath,window.WFNavmeshRoute);
     }
     if(route._stepFree || route.routing_profile==='step_free'){
-      const lift=await import('/lift-route.js?v=authored-stops1');lift.markLiftRides(nodes,route,{preserveStops:!!excluded?.authored});
+      const lift=await import('/lift-route.js?v=cabin-ride3');lift.markLiftRides(nodes,route,{preserveStops:!!excluded?.authored});
     }
     const ids = nodes.map(n => n.id);
     sweepIds = ids;
@@ -2720,7 +2726,7 @@ function wfDbg(level, source, message, meta) {
     const group = $("mpDockTime"), value = $("mpDockTimeValue"), label = $("mpDockTimeLabel");
     if (!group || !value) return;
     if (!playbackClock || !window.WFPreviewTiming) { group.hidden = true; return; }
-    const phaseRemaining=playbackClock.remainingMs();
+    const phaseRemaining=playbackClock.remainingMs() / previewSpeed;
     const remaining=previewBudget?.countdown?.remaining(phaseRemaining) ?? phaseRemaining;
     if (label) label.textContent = "Preview time remaining";
     const text = WFPreviewTiming.formatMMSS(previewFinished ? 0 : Math.max(1, remaining));
@@ -2854,7 +2860,7 @@ function wfDbg(level, source, message, meta) {
     } catch (_) {}
     const clock = ensurePlaybackClock();
     const duration=prefixMs+remainingPlaybackSchedule(from);
-    if(previewBudget)previewBudget.countdown=previewBudget.createCountdown(duration);
+    if(previewBudget)previewBudget.countdown=previewBudget.createCountdown(duration / previewSpeed);
     if(clock)clock.reset(duration);
     return run;
   }
@@ -3717,7 +3723,7 @@ function wfDbg(level, source, message, meta) {
     // During the preview introduction stepI already names the next stop.
     const from = options.fromIndex ?? (i === stepI && i > 0 && lastConfirmedSweep === sweepIds[i-1] ? i-1 : stepI);
     if(playing && previewBudget?.legs[i])options={...options,
-      playbackRate:previewBudget.rate * previewSpeed,plannedVisits:previewBudget.legs[i].visits,nextPhoto:ids[i+1],previewFlightMs:previewBudget.legs[i].moveMs,previewTurnMs:previewBudget.legs[i].turnMs};
+      playbackRate:previewBudget.rate * previewSpeed,plannedVisits:previewBudget.legs[i].visits,nextPhoto:ids[i+1],previewFlightMs:previewBudget.legs[i].moveMs,previewTurnMs:previewBudget.legs[i].turnMs / previewSpeed};
     if (from === i) return options;
     const ride = i===from+1 ? nodes[i]?.liftRide : from===i+1 ? nodes[from]?.liftRide : null;
     if(ride)options.liftRide=i>from?ride:{from:ride.to,to:ride.from};
@@ -3766,7 +3772,7 @@ function wfDbg(level, source, message, meta) {
   }
 
   async function faceElevatorEntry(options, current, run) {
-    const tempo=run!=null?(previewBudget?.scale??1):1;
+    const tempo=run!=null?(previewBudget?.scale??1)/previewSpeed:1;
     if(!options.elevatorRide || !options.elevatorEntry)return true;
     const sdk=mpSdk;
     const pose=await sdk.Camera.getPose().catch(()=>null);
@@ -3870,7 +3876,7 @@ function wfDbg(level, source, message, meta) {
 
   async function finishArrivalFacing(i,elevator,run){
     if(navmeTourUrl && i<sweepIds.length-1){
-      if(run!=null){const turnMs=previewBudget?.legs[i]?.arrivalTurnMs??650;if(!(await playbackPhase(turnMs,()=>faceNavmeNextStop(i+1,run,turnMs),run)))return false;}
+      if(run!=null){const turnMs=previewBudget?.legs[i]?.arrivalTurnMs??650;if(!(await playbackPhase(turnMs,()=>faceNavmeNextStop(i+1,run,turnMs / previewSpeed),run)))return false;}
       else await faceNavmeNextStop(i+1);
     }
     if(navmeTourUrl && i===sweepIds.length-1){
@@ -3918,7 +3924,7 @@ function wfDbg(level, source, message, meta) {
         }
         const dwell = scheduledDwellMs(i);
         if (!(await playbackPhase(dwell, () => playbackDelay(dwell, run), run))) return;
-        if(previewBudget?.countdown && playbackClock)previewBudget.countdown.checkpoint(playbackClock.remainingMs());
+        if(previewBudget?.countdown && playbackClock)previewBudget.countdown.checkpoint(playbackClock.remainingMs() / previewSpeed);
       }
       if (!playbackCurrent(run)) return;
       previewFinished = true;
@@ -3993,7 +3999,7 @@ function wfDbg(level, source, message, meta) {
         const options=navmeLegOptions(i,{fromIndex:i-1});
         let moveMs=measured[i-1]?.durationMs ?? scheduledMoveMs(i);
         if(options.liftRide){
-          const {measureLift}=await import('/lift-route.js');
+          const {measureLift}=await import('/lift-route.js?v=cabin-ride3');
           moveMs=await measureLift(planningSdk,options.liftRide,sweepIds[i-1],sweepIds[i]);
         }
         rawLegs.push({moveMs,dwellMs:scheduledDwellMs(i),final:i===sweepIds.length-1,

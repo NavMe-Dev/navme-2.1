@@ -133,7 +133,15 @@ export async function createSurfaceTravel({host,assetUrl,S,mobile,onPose,preferP
       ctx.drawImage(image,x,y,size,size);
     }finally{URL.revokeObjectURL(url);}
   }
-  async function warmPanorama(id,stats){if(panoramaBlobs.has(id))return panoramaBlobs.get(id);
+  const pendingFaces=new Map();
+  async function warmPanorama(id,stats){
+    if(panoramaBlobs.has(id))return panoramaBlobs.get(id);
+    if(!pendingFaces.has(id)){
+      pendingFaces.set(id,downloadFaces(id,stats).finally(()=>pendingFaces.delete(id)));
+    }
+    return pendingFaces.get(id);
+  }
+  async function downloadFaces(id,stats){
     const faces=await Promise.all(faceNames.map(async f=>{const r=await fetch(assetUrl('tiles/'+String(id).padStart(3,'0')+'/1/'+f+'0_0.webp'),{signal:AbortSignal.timeout(30000)});if(!r.ok)throw new Error('Panorama face unavailable');return r.blob();}));
     stats.panoramaDownloadBytes=(stats.panoramaDownloadBytes||0)+faces.reduce((n,b)=>n+b.size,0);panoramaBlobs.set(id,faces);return faces;
   }

@@ -30,7 +30,8 @@
     handoffStarted=true;
     window.NavmeExperienceBoot.wantsMapFrame=false;
     frameReady=true;
-    if(reduce)mapReady=true;
+    // A rendered live map is sufficient; never wait for intro tiles or flight.
+    mapReady=true;
     finish();
   };
   function fallback(){
