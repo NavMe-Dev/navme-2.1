@@ -258,7 +258,11 @@ function wfDbg(level, source, message, meta) {
       });
     });
     function places() {
-      if (!activeKey) return [];
+      if (!activeKey) {
+        if (!/uncc/i.test(meetingBuilding())) return [];
+        const buildingNames = [/^friday building$/i,/^(101 )?chhs( center)?$/i,/^student union$/i,/^mebane building$/i,/^urec building$/i,/^(222B )?woodwards?( building)?$/i,/^lynch hall$/i,/atkins library/i];
+        return buildingNames.map(pattern => POIS.find(p => pattern.test(p.name || ''))).filter(Boolean);
+      }
       return POIS.filter(p => matchesCategory(p, activeKey) &&
         [p.x, p.y, p.z].every(value => value != null && Number.isFinite(Number(value))));
     }
@@ -308,8 +312,8 @@ function wfDbg(level, source, message, meta) {
       panel.querySelectorAll("[data-category]").forEach(button => button.onclick = () => choose(button.dataset.category));
       panel.querySelectorAll("[data-poi]").forEach(button => button.onclick = () => openPlace(button.dataset.poi));
       frameWindow.navmeOverviewMarkers(items.map((poi,index) => ({
-        id:"category:overviewpoi:"+poi.id, label:String(index+1), name:poi.name,
-        numbered:true, color:colorFor(poi), anchorPosition:{x:+poi.x,y:+poi.y,z:+poi.z}
+        id:"category:overviewpoi:"+poi.id, label:activeKey ? String(index+1) : (/^lynch hall$/i.test(poi.name) ? 'Hostel · Lynch Hall' : poi.name), name:poi.name,
+        numbered:!!activeKey, color:colorFor(poi), anchorPosition:{x:+poi.x,y:+poi.y,z:+poi.z}
       })));
     }
     window.addEventListener("wf-category-style", () => {
@@ -814,6 +818,11 @@ function wfDbg(level, source, message, meta) {
   function matchesCategory(p, catKey) {
     if (!p) return false;
     if (!catKey || catKey === ALL_CAT) return true;
+    if (/uncc/i.test(meetingBuilding()) && /^department of\b/i.test(p.name || '') && !/biologic/i.test(p.name)) {
+      const buildingCategory = CHIPS().find(([key]) => key === catKey);
+      if (buildingCategory && /mebane/i.test(buildingCategory[1])) return true;
+      if (buildingCategory && /friday|chhs|student union|woodward|recreation|urec/i.test(buildingCategory[1])) return false;
+    }
     const department = departmentCategories().find(c => c.key === catKey);
     if (department) return department.poiIds.includes(String(p.id));
     const k = normCat(catKey);
