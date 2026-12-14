@@ -644,7 +644,7 @@ function wfDbg(level, source, message, meta) {
             const generation=playbackGeneration,walk=walkGen,epoch=openGen,auto=playing;
             const current=()=>generation===playbackGeneration && walk===walkGen && epoch===openGen;
             const lift=await import('/lift-route.js');
-            return lift.flyLift(raw,opts.liftRide,targetId,current,()=>auto&&!playing);
+            return lift.flyLift(raw,opts.liftRide,targetId,current,()=>auto&&!playing,opts.playbackRate||1);
           }
           return raw.Sweep.moveTo(targetId, mapped);
         },
@@ -877,6 +877,11 @@ function wfDbg(level, source, message, meta) {
   // NavMe Z-up {x=east,y=north,z=up} → Matterport Y-up
   function rtToMp(p) { return { x: +p.x, y: +(p.z || 0), z: -(+p.y) }; }
 
+  function savedScan(sweeps,id){
+    if(id==null)return null;
+    return sweeps.find(s=>s.sid===String(id) || s.matterport_id===String(id) || s.aliases?.includes(String(id)));
+  }
+  function toCombinedLanding(p){return {x:p.x,y:p.z,z:-p.y};}
   function parseSweepEntries(vals) {
     const out = [];
     for (const sw of vals) {
@@ -895,7 +900,7 @@ function wfDbg(level, source, message, meta) {
         }
       }
       const floorInfo = sw.floorInfo || {};
-      out.push({ sid, position: { x, y, z }, neighbours, matterport_id: sw.matterport_id || null,
+      out.push({ sid, landing:sw.captureSource && sw.floorPosition ? toCombinedLanding(sw.floorPosition) : null, position: { x, y, z }, neighbours, matterport_id: sw.matterport_id || null,
         aliases: Array.from(new Set([sw.id, sw.sid, sw.uuid].filter(v => typeof v === "string" && v))),
         native_floor_id: typeof floorInfo.id === "string" ? floorInfo.id : null,
         native_floor_sequence: Number.isFinite(floorInfo.sequence) ? floorInfo.sequence
@@ -1537,15 +1542,33 @@ function wfDbg(level, source, message, meta) {
       const x=b.x-a.x, y=b.y-a.y, u=c.x-b.x, w=c.y-b.y;
       if (Math.hypot(x,y)<.01 || Math.hypot(u,w)<.01) continue;
       const angle=Math.atan2(x*w-y*u,x*u+y*w)*180/Math.PI;
-      if (Math.abs(angle)<.1) continue;
+      if (Math.abs(angle)<20) continue;
       // Match guidance's +20-degree classification bias at the same vertex.
       if (Math.abs(angle)+20>=20) bends.push(distances[i]);
     }
     const candidates=[];
+    // Only nearby scans can pass the eight-metre corridor test below.
+    const cells=new Map(), size=16;
+    for(const sw of sweeps){
+      const key=Math.floor(sw.position.x/size)+','+Math.floor(-sw.position.z/size);
+      if(!cells.has(key))cells.set(key,[]);
+      cells.get(key).push(sw);
+    }
+    function nearby(a,b){
+      const loX=Math.floor((Math.min(a.x,b.x)-8)/size), hiX=Math.floor((Math.max(a.x,b.x)+8)/size);
+      const loY=Math.floor((Math.min(a.y,b.y)-8)/size), hiY=Math.floor((Math.max(a.y,b.y)+8)/size);
+      if((hiX-loX+1)*(hiY-loY+1)>cells.size)return sweeps;
+      const found=[];
+      for(let x=loX;x<=hiX;x++)for(let y=loY;y<=hiY;y++){
+        const cell=cells.get(x+','+y);
+        if(cell)found.push(...cell);
+      }
+      return found;
+    }
     for (let i=1; i<path.length; i++) {
       const a=path[i-1], b=path[i], dx=b.x-a.x, dy=b.y-a.y, dz=b.z-a.z;
       const horizontal=dx*dx+dy*dy;
-      for (const sw of sweeps) {
+      for (const sw of nearby(a,b)) {
         const {x,y:eye,z}=sw.position;
         const t=horizontal ? Math.max(0,Math.min(1,((x-a.x)*dx+(-z-a.y)*dy)/horizontal)) : 0;
         const foot={x:a.x+t*dx,y:a.y+t*dy,z:a.z+t*dz};
@@ -1600,7 +1623,7 @@ function wfDbg(level, source, message, meta) {
     function landingScan(at,foot){
       const eligible=sweeps.map(sw=>({sw,foot,at,
         offset:Math.hypot(sw.position.x-foot.x,-sw.position.z-foot.y)}))
-        .filter(c=>c.offset<=6 && Math.abs(c.sw.position.y-foot.z)<=.65)
+        .filter(c=>c.offset<=6 && Math.abs((c.sw.landing||c.sw.position).y-foot.z)<=.65)
         .sort((a,b)=>a.offset-b.offset);
       return eligible.find(canReach)||null;
     }
@@ -1681,7 +1704,7 @@ function wfDbg(level, source, message, meta) {
                Math.hypot(foot.x-end.x,foot.y-end.y)<spacing*.4)continue;
             const candidates=[];
             for(const sw of sweeps){
-              const id=String(sw.sid),p=sw.position,offset=Math.hypot(p.x-foot.x,-p.z-foot.y);
+              const id=String(sw.sid),p=sw.landing||sw.position,offset=Math.hypot(p.x-foot.x,-p.z-foot.y);
               if(offset>(stepFree?2:15) || reserved.has(id) || excluded?.has(id) || Math.abs(p.y-foot.z)>(stepFree ? .65 : 2.8))continue;
               // A nearby panorama may be behind the last stop or past the bend.
               const along=((p.x-a.x)*dx+(-p.z-a.y)*dy+(p.y-a.z)*dz)/length;
@@ -1690,7 +1713,7 @@ function wfDbg(level, source, message, meta) {
             }
             candidates.sort((u,v)=>u.offset-v.offset);
             for(const {sw,offset,along} of candidates){
-              const p=sw.position;
+              const p=sw.landing||sw.position;
               // Validate the scan against the interpolated route elevation.
               const anchor=rtToMp(foot);
               if(Math.abs(anchor.y-p.y)>(stepFree ? .65 : 1))continue;
@@ -1833,6 +1856,9 @@ function wfDbg(level, source, message, meta) {
       return best;
     }
     function readStops(copy){
+      if(copy.version===2 && Array.isArray(copy.stops)){
+        copy={...copy,stops:copy.stops.filter(stop=>byId.has(String(stop.id)))};
+      }
       const defaults=nodes.map((node,i)=>({source:i,id:byId.has(String(copy[i]))?String(copy[i]):original[i],at:node.routeIndex}));
       if(copy.version===2 && Array.isArray(copy.stops) && copy.stops.length>=2 &&
         copy.stops.every(entry=>byId.has(String(entry.id)))){
@@ -2122,7 +2148,13 @@ function wfDbg(level, source, message, meta) {
       .filter(p => isFinite(p.x) && isFinite(p.y));
     if (pts.length < 2) return;
 
-    const rtSweeps = await rtReadSweeps(sdk);
+    const allSweeps=await rtReadSweeps(sdk);
+    // These captures are on the library entrance spur. Their distance from
+    // the through sidewalk is within the normal intermediate-scan radius.
+    const library='triple-atkins-library-entrance';
+    const visitsLibrary=[route._fromPoi,route._toPoi].some(p=>String(p?.id)===library);
+    const entranceIds=new Set(['83','111','333','345','804','883','1011','1036','1474','1624','1655','1859','1976','2389','2636','3251','3277','3339','3410']);
+    const rtSweeps=visitsLibrary?allSweeps:allSweeps.filter(s=>!entranceIds.has(String(s.sid)));
     if (!rtSweeps.length) {
       console.warn("[MpPreview] Sweep data unavailable — cannot compute tour route from navPath");
       return;
@@ -2142,7 +2174,7 @@ function wfDbg(level, source, message, meta) {
         const authored=capturedViewpoint(poi.camera_viewpoint);
         if(authored?.model_id===modelId){
           const p=authored.camera_position;
-          return rtNearestSweep(rtSweeps,{x:p.x,y:target.y,z:p.z});
+          return savedScan(rtSweeps,authored.sweep_id) || rtNearestSweep(rtSweeps,{x:p.x,y:target.y,z:p.z});
         }
         const look=[poi.expected_x,poi.expected_y,poi.expected_z].every(Number.isFinite)
           ? modelToSdk({x:poi.expected_x,y:poi.expected_y,z:poi.expected_z}) : target;
@@ -2185,7 +2217,7 @@ function wfDbg(level, source, message, meta) {
         }
       }
       const plan=navmeRouteStops(cameraPoints,rtSweeps,c=>{
-        const foot=rtToMp(c.foot), scan=c.sw.position;
+        const foot=rtToMp(c.foot), scan=c.sw.landing||c.sw.position;
         // Check the actual scan landing on the selected mesh. Flattening
         // the height lets a scan on an overlapping stair flight pass.
         if(Math.abs(scan.y-foot.y)>(stepFree ? .65 : 1))return false;
@@ -2233,6 +2265,13 @@ function wfDbg(level, source, message, meta) {
     }
     }
     applyEndpointViews();
+    const seen=new Set([String(nodes[0].id),String(nodes.at(-1).id)]);
+    nodes=nodes.filter((node,i,all)=>{
+      if(i===0 || i===all.length-1)return true;
+      const id=String(node.id);
+      if(seen.has(id))return false;
+      seen.add(id);return true;
+    });
     const excluded=await editPreviewScans(nodes,rtSweeps,route,sdk);
     excludedPreviewScans=Array.from(excluded||[]);
     // Saved route edits must not replace the POI's selected starting view.
@@ -2587,7 +2626,8 @@ function wfDbg(level, source, message, meta) {
     const group = $("mpDockTime"), value = $("mpDockTimeValue"), label = $("mpDockTimeLabel");
     if (!group || !value) return;
     if (!playbackClock || !window.WFPreviewTiming) { group.hidden = true; return; }
-    const remaining = playbackClock.remainingMs();
+    const phaseRemaining=playbackClock.remainingMs();
+    const remaining=previewBudget?.countdown?.remaining(phaseRemaining) ?? phaseRemaining;
     if (label) label.textContent = "Preview time remaining";
     const text = WFPreviewTiming.formatMMSS(previewFinished ? 0 : Math.max(1, remaining));
     if (value.textContent !== text) value.textContent = text;
@@ -2596,6 +2636,9 @@ function wfDbg(level, source, message, meta) {
   function ensurePlaybackClock() {
     if (!playbackClock && window.WFPreviewTiming) {
       playbackClock = WFPreviewTiming.create({onUpdate: () => updateTravelTime()});
+      const {freeze,resume}=playbackClock;
+      playbackClock.freeze=()=>{previewBudget?.countdown?.freeze();freeze();};
+      playbackClock.resume=()=>{previewBudget?.countdown?.resume();resume();};
     }
     return playbackClock;
   }
@@ -2716,7 +2759,9 @@ function wfDbg(level, source, message, meta) {
       }).catch(() => {});
     } catch (_) {}
     const clock = ensurePlaybackClock();
-    if (clock) clock.reset(prefixMs + remainingPlaybackSchedule(from));
+    const duration=prefixMs+remainingPlaybackSchedule(from);
+    if(previewBudget)previewBudget.countdown=previewBudget.createCountdown(duration);
+    if(clock)clock.reset(duration);
     return run;
   }
   async function playbackDelay(ms, run) {
@@ -3555,8 +3600,10 @@ function wfDbg(level, source, message, meta) {
     // move to a second cached scan at arrival; only restore matching framing.
     const destinationView = routeDestinationPoiId == null ? null : savedPoiViews.get(String(routeDestinationPoiId));
     const position=destinationView?.position, rotation=destinationView?.rotation;
+    const arrivedScan=destinationView && savedScan(await rtReadSweeps(sdk),destinationView.sweepId);
+    if(sdk!==mpSdk || !current())return;
     if(destinationView?.modelId===modelId && position && rotation &&
-      Math.hypot(pose.position.x-position.x,pose.position.y-position.y,pose.position.z-position.z)<.75 &&
+      (arrivedScan?String(pose.sweep)===arrivedScan.sid:Math.hypot(pose.position.x-position.x,pose.position.y-position.y,pose.position.z-position.z)<.75) &&
       Number.isFinite(rotation.pitch) && Number.isFinite(rotation.yaw)){
       await sdk.Camera.setRotation({x:rotation.pitch,y:rotation.yaw},{speed:450});
       return;
@@ -3576,7 +3623,7 @@ function wfDbg(level, source, message, meta) {
     // During the preview introduction stepI already names the next stop.
     const from = options.fromIndex ?? (i === stepI && i > 0 && lastConfirmedSweep === sweepIds[i-1] ? i-1 : stepI);
     if(playing && previewBudget?.legs[i])options={...options,
-      playbackRate:LIVE_PREVIEW_RATE,plannedVisits:previewBudget.legs[i].visits,nextPhoto:ids[i+1],previewFlightMs:previewBudget.legs[i].moveMs,previewTurnMs:previewBudget.legs[i].turnMs};
+      playbackRate:previewBudget.rate,plannedVisits:previewBudget.legs[i].visits,nextPhoto:ids[i+1],previewFlightMs:previewBudget.legs[i].moveMs,previewTurnMs:previewBudget.legs[i].turnMs};
     if (from === i) return options;
     const ride = i===from+1 ? nodes[i]?.liftRide : from===i+1 ? nodes[from]?.liftRide : null;
     if(ride)options.liftRide=i>from?ride:{from:ride.to,to:ride.from};
@@ -3604,9 +3651,10 @@ function wfDbg(level, source, message, meta) {
       options = {...options, elevatorRide:true, elevatorEntry};
     }
     const scanStops=[];
+    const planned=new Set(path.map(String));
     for(const visit of visits){
       const id=visit.scanId ?? visit.photoId;
-      if(id==null)continue;
+      if(id==null || !planned.has(String(id)))continue;
       const previous=scanStops.at(-1);
       if(previous && previous.id===id){
         previous.holdMs=Math.max(previous.holdMs,visit.pause?visit.holdMs:0);
@@ -3620,7 +3668,7 @@ function wfDbg(level, source, message, meta) {
       const id=visit.scanId??visit.photoId;
       if(id!=null && scanStops[stopIndex]?.id===id)scanStops[stopIndex++].vertex=index;
     });
-    return {...options,path:scanStops.map(stop=>stop.id),scanStops,ground:geometry};
+    return {...options,path,scanStops:path.map(id=>scanStops.find(s=>String(s.id)===String(id))||{id}),ground:geometry};
   }
 
   async function faceElevatorEntry(options, current, run) {
@@ -3728,7 +3776,7 @@ function wfDbg(level, source, message, meta) {
 
   async function finishArrivalFacing(i,elevator,run){
     if(navmeTourUrl && i<sweepIds.length-1){
-      if(run!=null){const turnMs=previewBudget?.legs[i]?.turnMs??650;if(!(await playbackPhase(turnMs,()=>faceNavmeNextStop(i+1,run,turnMs),run)))return false;}
+      if(run!=null){const turnMs=previewBudget?.legs[i]?.arrivalTurnMs??650;if(!(await playbackPhase(turnMs,()=>faceNavmeNextStop(i+1,run,turnMs),run)))return false;}
       else await faceNavmeNextStop(i+1);
     }
     if(navmeTourUrl && i===sweepIds.length-1){
@@ -3776,6 +3824,7 @@ function wfDbg(level, source, message, meta) {
         }
         const dwell = scheduledDwellMs(i);
         if (!(await playbackPhase(dwell, () => playbackDelay(dwell, run), run))) return;
+        if(previewBudget?.countdown && playbackClock)previewBudget.countdown.checkpoint(playbackClock.remainingMs());
       }
       if (!playbackCurrent(run)) return;
       previewFinished = true;
@@ -3826,7 +3875,6 @@ function wfDbg(level, source, message, meta) {
     if(navmeTourUrl)entryMs=0;
     if(sweepNodes[0]?.instruction)tailMs=Math.max(tailMs,scheduledDwellMs(0));
     if(navmeTourUrl){
-      const legs={};
       let measured=[];
       if(mpSdk.Sweep.measureRoute){
         try{measured=await mpSdk.Sweep.measureRoute(sweepIds.slice(1).map((_,j)=>{
@@ -3834,27 +3882,27 @@ function wfDbg(level, source, message, meta) {
           return {path:options.path||sweepIds.slice(j,j+2),scanStops:options.scanStops,ground:options.ground};
         }),excludedPreviewScans);}catch(error){console.warn('Preview timing unavailable',error);previewPreparing=false;setStatus('Preview timing could not load. Please retry.',true);return;}
       }
+      const {planPreview,previewCountdown}=await import('/preview-schedule.mjs');
+      const rawLegs=[];
       for(let i=1;i<sweepIds.length;i++){
-        const elevator=navmeLegOptions(i,{fromIndex:i-1}).elevatorRide;
-        const moveMs=Number.isFinite(measured[i-1]?.durationMs)?measured[i-1].durationMs:scheduledMoveMs(i),dwellMs=scheduledDwellMs(i);
-        legs[i]={moveMs:moveMs/LIVE_PREVIEW_RATE,dwellMs:dwellMs/LIVE_PREVIEW_RATE,turnMs:350/LIVE_PREVIEW_RATE,elevator,visits:measured[i-1]?.visits};
+        const options=navmeLegOptions(i,{fromIndex:i-1});
+        let moveMs=measured[i-1]?.durationMs ?? scheduledMoveMs(i);
+        if(options.liftRide){
+          const {measureLift}=await import('/lift-route.js');
+          moveMs=await measureLift(planningSdk,options.liftRide,sweepIds[i-1],sweepIds[i]);
+        }
+        rawLegs.push({moveMs,dwellMs:scheduledDwellMs(i),final:i===sweepIds.length-1,
+          elevator:!!options.elevatorRide,liftRide:!!options.liftRide,visits:measured[i-1]?.visits});
       }
-      // Measured times use the same acceleration/braking profile as the renderer.
-      // 90 seconds is a target; never squeeze stops or alter acceleration to force it.
-      const startView=savedPoiViews.get(String(routeStartPoiId));
-      const reservedMs=leadMs+entryMs+tailMs+350+(startView?0:180)+450;
-      for(const [index,leg] of Object.entries(legs)){
-        leg.overheadMs=leg.turnMs+(leg.elevator?1450/LIVE_PREVIEW_RATE:0);
-        if(leg.elevator && Number(index)<sweepIds.length-1)leg.overheadMs+=leg.turnMs;
-      }
-      previewBudget={legs,scale:1/LIVE_PREVIEW_RATE,targetMs:90000,totalMs:reservedMs+Object.values(legs)
-        .reduce((sum,leg)=>sum+leg.moveMs+leg.dwellMs+leg.overheadMs,0)};
+      if(planningGeneration!==openGen || planningSdk!==mpSdk)return;
+      previewBudget=planPreview(rawLegs,leadMs+entryMs+tailMs+450,LIVE_PREVIEW_RATE);
+      previewBudget.createCountdown=previewCountdown;
     }
     previewPreparing=false;
     if(planningGeneration!==openGen || planningSdk!==mpSdk)return;
     const startView = savedPoiViews.get(String(routeStartPoiId));
-    const entryTurnMs=navmeTourUrl?350:0;
-    const run = beginPlayback(1, leadMs + entryMs + tailMs + entryTurnMs + (startView && navmeTourUrl?0:180));
+    const entryTurnMs=0;
+    const run = beginPlayback(1, leadMs + entryMs + tailMs + entryTurnMs + (!navmeTourUrl && !startView?180:0));
     introductionActive = true;
     updateDistHud(0);
     try {
@@ -5111,9 +5159,9 @@ function wfDbg(level, source, message, meta) {
     const preferredPoint = preferred && [preferred.x,preferred.z].every(Number.isFinite)
       ? {x:preferred.x,y:mpTarget.y,z:preferred.z} : null;
     const mpFace = (face && face.x != null) ? modelToSdk(face) : null;
-    const sw = preferredPoint ? rtNearestSweep(rtSweeps, preferredPoint)
+    const sw = (view.preferredId && savedScan(rtSweeps,view.preferredId)) || (preferredPoint ? rtNearestSweep(rtSweeps, preferredPoint)
       : navmeTourUrl ? rtFramedSweep(rtSweeps, mpTarget, mpFace || mpTarget)
-        : rtNearestSweep(rtSweeps, mpTarget);
+        : rtNearestSweep(rtSweeps, mpTarget));
     if (!sw) return false;
     if (navmeTourUrl && !document.body.classList.contains("nav")) {
       // Use the source Matterport ID, never NavMe's numeric sweep index.
@@ -5220,25 +5268,31 @@ function wfDbg(level, source, message, meta) {
   /** Load an authored POI viewpoint without moving the camera. */
   async function ensureSavedPoiView(poi) {
     if (!poi || poi.id == null || !navmeTourUrl || !mpSdk) return false;
-    const key = String(poi.id);
+    const key=String(poi.id);
+    if(key.startsWith('triple-')){
+      const local=capturedViewpoint(poi.camera_viewpoint);
+      if(local && local.model_id===modelId){rememberSavedPoiView(poi,local,modelId);return true;}
+    }
     if (savedPoiViews.get(key)?.modelId === modelId) return true;
     savedPoiViews.delete(key);
     const cfg = (window.WF && WF.cfg) || {};
     const slug = (window.WF && WF.building && WF.building.slug) || cfg.slug || "";
-    if (!slug || typeof fetch !== "function") return false;
+    const embedded=capturedViewpoint(poi.camera_viewpoint);
+    if(embedded?.model_id===modelId)rememberSavedPoiView(poi,embedded,modelId);
+    if (!slug || typeof fetch !== "function") return savedPoiViews.has(key);
     const apiBase = (cfg.apiBase || (window.WF_CONFIG && WF_CONFIG.apiBase) || "/api/v1/public/").replace(/\/?$/, "/");
     try {
       const response = await fetch(apiBase + "buildings/" + encodeURIComponent(slug)
         + "/camera-viewpoints/" + encodeURIComponent(key), { cache: "no-store", headers: { Accept: "application/json" } });
-      if (!response.ok) return false;
+      if (!response.ok) return savedPoiViews.has(key);
       const data = await response.json();
       if (data && data.building_slug === slug && String(data.location_id) === key
           && data.model_id === modelId && data.status === "saved") {
         const saved = capturedViewpoint(data.viewpoint);
         if (saved) { rememberSavedPoiView(poi, saved, modelId); return true; }
       }
-    } catch (_) { /* safe fallback */ }
-    return false;
+    } catch (_) { /* embedded viewpoint stays available offline */ }
+    return savedPoiViews.has(key);
   }
 
   function setRouteContext(context = {}) {
@@ -5304,7 +5358,7 @@ function wfDbg(level, source, message, meta) {
       const face=expected.every(v=>v!=null&&Number.isFinite(Number(v)))?modelToSdk({x:+expected[0],y:+expected[1],z:+expected[2]}):target;
       const sweeps=await rtReadSweeps(sdk);
       const preferred=saved?.camera_position;
-      const scan=preferred?rtNearestSweep(sweeps,{x:preferred.x,y:target.y,z:preferred.z}):rtFramedSweep(sweeps,target,face);
+      const scan=savedScan(sweeps,saved?.sweep_id) || (preferred?rtNearestSweep(sweeps,{x:preferred.x,y:target.y,z:preferred.z}):rtFramedSweep(sweeps,target,face));
       if(!scan||!relevant())return null;
       const rotation=saved?{x:saved.camera_rotation.pitch,y:saved.camera_rotation.yaw}:facingRotationNavme(scan.position,face);
       if(!rotation)return null;
@@ -5338,7 +5392,7 @@ function wfDbg(level, source, message, meta) {
       const cfg = (window.WF && WF.cfg) || {};
       const slug = (window.WF && WF.building && WF.building.slug) || cfg.slug || "";
       let saved = capturedViewpoint(poi.camera_viewpoint);
-      if (slug && typeof fetch === "function") {
+      if (slug && !String(poi.id).startsWith("triple-") && typeof fetch === "function") {
         const apiBase = (cfg.apiBase || (window.WF_CONFIG && WF_CONFIG.apiBase) || "/api/v1/public/").replace(/\/?$/, "/");
         try {
           const response = await fetch(apiBase + "buildings/" + encodeURIComponent(slug)
@@ -5358,7 +5412,7 @@ function wfDbg(level, source, message, meta) {
       }
       if (!current()) return false;
       const view = saved && saved.model_id === activeModel
-        ? {preferredPosition:saved.camera_position,rotation:saved.camera_rotation} : {};
+        ? {preferredPosition:saved.camera_position,preferredId:saved.sweep_id,rotation:saved.camera_rotation} : {};
       const focused = await focusAt(point, face, gen, {...view,instant:!!options?.instant});
       if (focused && saved) rememberSavedPoiView(poi, saved, activeModel);
       if (focused && current()) {
@@ -5380,7 +5434,7 @@ function wfDbg(level, source, message, meta) {
         const sweeps = await rtReadSweeps(sdk);
         const scan = sweeps.find(s=>String(s.sid)===String(pose?.sweep))
           || (pose?.position ? rtNearestSweep(sweeps, pose.position) : null);
-        if (current() && scan && pose.rotation) savedPoiViews.set(String(poi.id), {
+        if (current() && !saved && scan && pose.rotation) savedPoiViews.set(String(poi.id), {
           poiId:String(poi.id),modelId:activeModel,sweepId:String(scan.sid),
           position:{...scan.position},
           rotation:{pitch:pose.rotation.x,yaw:pose.rotation.y}

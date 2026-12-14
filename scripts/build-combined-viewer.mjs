@@ -2,7 +2,7 @@ import {cpSync, mkdirSync, writeFileSync} from 'node:fs';
 
 const out='combined-dist';
 mkdirSync(out,{recursive:true});
-for(const asset of ['wayfinding','campus-model/overview','NavMe_wb.png','lift-route.js','combined-scanpoints.js','mapsets','maps','triple','ar-floor-layers.svg','ar-nav-phone.svg']){
+for(const asset of ['wayfinding','campus-model/overview','NavMe_wb.png','lift-route.js','preview-schedule.mjs','combined-scanpoints.js','mapsets','maps','triple','ar-floor-layers.svg','ar-nav-phone.svg']){
   cpSync('dashboard/public/'+asset,out+'/'+asset,{recursive:true});
 }
 function entry(folder,edit){

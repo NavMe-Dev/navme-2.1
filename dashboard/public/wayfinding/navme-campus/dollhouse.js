@@ -3,7 +3,6 @@
 // decluttered room labels, clickable sweep markers and tags. Falls back to legacy dollhouse.bin if dh2.json is missing.
 import * as THREE from './vendor/three.module.min.js';
 import {createOverheadRoute} from './overhead-route.js';
-import {loadTriple} from './triple-overview.js';
 import {addEsriOverview} from './esri-overview.js?v=tile-worker1';
 import {frameCampusOverview,frameMarkersInViewport} from './campus-geometry.js';
 import {loadCampusOverview} from './campus-overview.js';
@@ -88,12 +87,16 @@ export async function createDollhouse(host,{assetUrl,M,S,ROOMS,PLAN,onSweep,onTa
   let overview,updateSatellite,finishFirstFrame;
   window.navmeOverviewFirstFrame=new Promise(resolve=>{finishFirstFrame=resolve;});
   if(satellite){
-    overview=await loadTriple(scene);
+    // The public scan catalog already contains the extent needed for framing.
+    const bounds=new THREE.Box3();
+    for(const scan of activeScans)bounds.expandByPoint(new THREE.Vector3(scan.x,scan.y,scan.floor));
+    overview={bounds,home:(camera,controls)=>frameCampusOverview(camera,controls,bounds,[bounds])};
+    ctl.enableRotate=false;
+    ctl.maxDistance=90000000;
     ctl.screenSpacePanning=true;
     Object.assign(host.style,{inset:'0',width:'100%',height:'100%'});
-    let lastPackages=0;
-    const tick=()=>{const count=overview.group.children.reduce((n,g)=>n+g.children.length,0);const changed=count!==lastPackages;lastPackages=count;tick.ready=count>0;return changed;};
-    tick.ready=false;updateSatellite=tick;
+    addEsriOverview(scene,overview,host,cam).then(update=>{updateSatellite=update||undefined;})
+      .catch(error=>console.warn('Campus basemap unavailable:',error.message));
   }else if(!dhFile){
     overview=await loadCampusOverview(scene,S,uni,stats).catch(error=>{console.warn(error);return null;});
   }
@@ -107,7 +110,7 @@ export async function createDollhouse(host,{assetUrl,M,S,ROOMS,PLAN,onSweep,onTa
     const p=new THREE.Points(g,mat);p.frustumCulled=false;ptsGroup.add(p);stats.points+=n;}
   let rest=Promise.resolve();
   if(overview){
-    stats.file=satellite?'triple-mapset':'campus-overview';stats.firstChunkMs=Math.round(performance.now()-t0);
+    stats.file=satellite?'esri-street-map':'campus-overview';stats.firstChunkMs=Math.round(performance.now()-t0);
     bb.copy(overview.bounds);if(overview.ready)rest=overview.ready;
     cam.fov=64;cam.updateProjectionMatrix();
   }else if(info){
@@ -231,7 +234,7 @@ export async function createDollhouse(host,{assetUrl,M,S,ROOMS,PLAN,onSweep,onTa
     if(th)return{type:'tag',hitType:'tag',id:th.object.userData.id,point:{x:th.point.x,y:th.point.y,z:th.point.z},screen};
     if(hitOpts.clickToWalkthrough){
       if(overview?.group && !hover){
-        const hit=ray.intersectObjects(overview.group.children,true).find(h=>{
+        const hit=ray.intersectObjects(overview.group.children,false).find(h=>{
           const p=h.point;
           if(p.z<uni.uMin.value || p.z>uni.uMax.value)return false;
           for(let i=0;i<uni.uTrimN.value;i++){
@@ -241,13 +244,7 @@ export async function createDollhouse(host,{assetUrl,M,S,ROOMS,PLAN,onSweep,onTa
           return true;
         });
         if(hit){
-          const p=hit.point,source=hit.object.parent.userData.source;
-          if(source && source.slug!=='uncc-main-campus'){
-            const node=source.nodes.reduce((a,b)=>a.position.distanceToSquared(p)<=b.position.distanceToSquared(p)?a:b);
-            const scan=activeScans.find(s=>s.source===source.slug && s.tile===node.tile);
-            if(scan)return {type:'sweep',id:scan.id,screen};
-          }
-          let id=-1,distance=Infinity;
+          const p=hit.point;let id=-1,distance=Infinity;
           for(const s of activeScans){
             if(!allFloors && Math.abs(s.floor-floorZ)>=.75)continue;
             const d=(s.x-p.x)**2+(s.y-p.y)**2+(s.z-p.z)**2;
@@ -343,7 +340,7 @@ export async function createDollhouse(host,{assetUrl,M,S,ROOMS,PLAN,onSweep,onTa
       if(boot?.wantsMapFrame && !homeMotion && !viewportMotion && (!satellite || updateSatellite?.ready)){
         boot.setMapFrame();
       }
-      if(finishFirstFrame && (!satellite || overview?.group?.userData.firstPackageReady)){
+      if(finishFirstFrame && (!satellite || tilesChanged)){
         finishFirstFrame(true);finishFirstFrame=null;
       }
     }
