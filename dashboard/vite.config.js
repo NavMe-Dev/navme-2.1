@@ -336,6 +336,12 @@ export default defineConfig({
         }
         const viewer = fs.readFileSync(path.join(distDir,'wayfinding','index.html'),'utf8');
         fs.writeFileSync(indexHtml,publicHome(viewer));
+        // Keep the short public UNCC URL independent of dashboard fallback
+        // rules. The viewer keeps /uncc in the address bar and resolves its
+        // own route parameters through WF_ROUTE_ALIASES.
+        const unccDir = path.join(distDir, 'uncc');
+        fs.mkdirSync(unccDir, { recursive: true });
+        fs.copyFileSync(path.join(distDir, 'wayfinding', 'index.html'), path.join(unccDir, 'index.html'));
         const logo = path.join(__dirname, 'public', 'NavMe_wb.png');
         if (fs.existsSync(logo)) {
           fs.copyFileSync(logo, path.join(distDir, 'favicon.ico'));
