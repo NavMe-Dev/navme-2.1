@@ -124,22 +124,53 @@ function unproject(sx,sy,B){B=B||basis();return norm(add(B.F,add(mul(B.R,(sx-B.W
 /* ---------- overlay drawing: floor cursor, measurements, tag stems ---------- */
 let hover=null,mouse=null,dragging=false,dirty=true,measureStart=null;
 let scanHits=[];
-let walkthroughBreadcrumbs=[],breadcrumbScan=-1,breadcrumbStart=0;
+let breadcrumbLeg=null;
 const breadcrumbLogo=new Image();
 breadcrumbLogo.src=new URL('../img/navme-blue-arrow.png',document.currentScript.src).href;
+breadcrumbLogo.onload=()=>{dirty=true;};
 window.navmeWalkthroughBreadcrumbs=leg=>{
-  walkthroughBreadcrumbs=[];breadcrumbScan=-1;
-  const a=leg && S[Number(leg.from)],b=leg && S[Number(leg.to)];
-  if(a && b && a.id!==b.id){
-    const length=Math.hypot(b.x-a.x,b.y-a.y,b.floor-a.floor);
-    const count=Math.min(200,Math.max(1,Math.ceil(length)));
-    for(let j=0;j<=count;j++){
-      const t=j/count;
-      walkthroughBreadcrumbs.push([a.x+(b.x-a.x)*t,a.y+(b.y-a.y)*t,a.floor+(b.floor-a.floor)*t+.06]);
-    }
-  }
+  breadcrumbLeg=leg && S[Number(leg.to)] ? {from:Number(leg.from),to:Number(leg.to)} : null;
   dirty=true;
 };
+
+// Two local floor footprints, always directed from the occupied scan to the next stop.
+function breadcrumbFootprints(current,target,floor){
+  const dx=target.x-current.x,dy=target.y-current.y,length=Math.hypot(dx,dy);
+  if(length<.8)return [];
+  const forward=[dx/length,dy/length,0],right=[forward[1],-forward[0],0];
+  return [.38,.72].map(t=>({
+    point:[current.x+forward[0]*Math.min(length,5)*t,current.y+forward[1]*Math.min(length,5)*t,floor],
+    forward,right,half:Math.min(.42,length*.13)
+  }));
+}
+
+// Project a subdivided floor image, rather than stretching three corners of a
+// screen-space rectangle. Its top edge (arrow tip) is always the forward edge.
+function drawFloorBreadcrumb(point,forward,right,half,B){
+  if(!breadcrumbLogo.complete||!breadcrumbLogo.naturalWidth)return;
+  const grid=4,points=[];
+  for(let v=0;v<=grid;v++)for(let u=0;u<=grid;u++){
+    const q=project(add(point,add(mul(right,(u/grid*2-1)*half),mul(forward,(1-v/grid*2)*half))),B);
+    if(!q)return;
+    points.push(q);
+  }
+  function triangle(ids,uv){
+    const [a,b,c]=ids.map(i=>points[i]),[[u0,v0],[u1,v1],[u2,v2]]=uv;
+    const det=(u1-u0)*(v2-v0)-(u2-u0)*(v1-v0);
+    const ax=((b[0]-a[0])*(v2-v0)-(c[0]-a[0])*(v1-v0))/det;
+    const ay=((b[1]-a[1])*(v2-v0)-(c[1]-a[1])*(v1-v0))/det;
+    const bx=((c[0]-a[0])*(u1-u0)-(b[0]-a[0])*(u2-u0))/det;
+    const by=((c[1]-a[1])*(u1-u0)-(b[1]-a[1])*(u2-u0))/det;
+    ctx.save();ctx.beginPath();ctx.moveTo(a[0],a[1]);ctx.lineTo(b[0],b[1]);ctx.lineTo(c[0],c[1]);ctx.closePath();ctx.clip();
+    ctx.transform(ax,ay,bx,by,a[0]-ax*u0-bx*v0,a[1]-ay*u0-by*v0);
+    ctx.drawImage(breadcrumbLogo,0,0,1,1);ctx.restore();
+  }
+  for(let v=0;v<grid;v++)for(let u=0;u<grid;u++){
+    const a=v*(grid+1)+u,b=a+1,c=a+grid+1,d=c+1;
+    triangle([a,b,c],[[u/grid,v/grid],[(u+1)/grid,v/grid],[u/grid,(v+1)/grid]]);
+    triangle([b,d,c],[[(u+1)/grid,v/grid],[(u+1)/grid,(v+1)/grid],[u/grid,(v+1)/grid]]);
+  }
+}
 
 function ring(P,n,r,B,style){
   let a=Math.abs(n[2])<0.9?norm(cross(n,[0,0,1])):[1,0,0];const b=cross(n,a);const pts=[];
@@ -165,35 +196,20 @@ function drawOverlay(){
     ctx.lineWidth=2;ctx.strokeStyle=L.live?'#ffd54f':'#ffc107';ctx.setLineDash(L.live?[6,4]:[]);ctx.beginPath();ctx.moveTo(p[0],p[1]);ctx.lineTo(q[0],q[1]);ctx.stroke();ctx.setLineDash([]);
     for(const e of [p,q]){ctx.fillStyle='#ffc107';ctx.beginPath();ctx.arc(e[0],e[1],4,0,7);ctx.fill();}
     if(L.t){const mx=(p[0]+q[0])/2,my=(p[1]+q[1])/2,w=ctx.measureText(L.t).width+12;ctx.fillStyle='rgba(0,0,0,.75)';ctx.fillRect(mx-w/2,my-11,w,22);ctx.fillStyle='#ffc107';ctx.textAlign='center';ctx.textBaseline='middle';ctx.fillText(L.t,mx,my);}}
-  if(walkthroughBreadcrumbs.length){
-    const camera=cam();
-    if(breadcrumbScan!==cur){
-    let nearest=0,best=Infinity;
-    walkthroughBreadcrumbs.forEach((point,i)=>{
-      const distance=Math.hypot(point[0]-camera[0],point[1]-camera[1],point[2]-S[cur].floor);
-      if(distance<best){best=distance;nearest=i;}
-    });
-    breadcrumbStart=nearest;breadcrumbScan=cur;
-    }
-    let drawnBreadcrumbs=0,skippedNearest=false;
-    for(const point of walkthroughBreadcrumbs.slice(breadcrumbStart+1)){
-      if(Math.abs(point[2]-S[cur].floor)>1.5 || (Dl&&!seen(point)))continue;
+  if(breadcrumbLeg && cur===breadcrumbLeg.from && cur!==breadcrumbLeg.to){
+    const current=S[cur],target=S[breadcrumbLeg.to];
+    for(const footprint of breadcrumbFootprints(current,target,scanRingHeight(current))){
+      let {point,forward,right,half}=footprint;
+      // Use the current panorama's measured surface when available. Never lerp
+      // toward a distant floor height: that puts nearby arrows in mid-air.
+      const hit=raycast(norm(sub(point,cam())),false);
+      if(hit){
+        if(!hit.floor || Math.hypot(hit.position[0]-point[0],hit.position[1]-point[1])>.65)continue;
+        point=[...hit.position];point[2]+=.035;
+      }
       const q=project(point,B);
-      if(!q || q[0]<0 || q[0]>W || q[1]<0 || q[1]>H)continue;
-      const end=walkthroughBreadcrumbs.at(-1),dx=end[0]-camera[0],dy=end[1]-camera[1],length=Math.hypot(dx,dy);
-      if(length<.1)break;
-      const forward=[dx/length,dy/length,0],right=[forward[1],-forward[0],0],half=.42;
-      const corner=project(add(point,add(mul(right,-half),mul(forward,half))),B);
-      const across=project(add(point,add(mul(right,half),mul(forward,half))),B);
-      const bottom=project(add(point,add(mul(right,-half),mul(forward,-half))),B);
-      if(!corner||!across||!bottom)continue;
-      // Hide the nearest visible arrow, which stretches at the bottom edge.
-      if(!skippedNearest){skippedNearest=true;continue;}
-      ctx.save();
-      ctx.transform(across[0]-corner[0],across[1]-corner[1],bottom[0]-corner[0],bottom[1]-corner[1],corner[0],corner[1]);
-      if(breadcrumbLogo.complete&&breadcrumbLogo.naturalWidth)ctx.drawImage(breadcrumbLogo,0,0,1,1);
-      ctx.restore();
-      if(++drawnBreadcrumbs===2)break;
+      if(!q||q[0]<0||q[0]>W||q[1]<0||q[1]>H)continue;
+      drawFloorBreadcrumb(point,forward,right,half,B);
     }
   }
   // tag stems
