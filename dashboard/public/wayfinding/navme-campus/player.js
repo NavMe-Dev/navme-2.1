@@ -196,13 +196,13 @@ function drawOverlay(){
     const P=[s.x,s.y,scanRingHeight(s)],q=project(P,B);if(!q||q[0]<0||q[0]>W||q[1]<0||q[1]>H||(Dl&&!seen(P)))continue;
     if(editing){
       const radius=Math.min(.18,Math.max(.09,8*q[2]/B.f));
-      ring(P,[0,0,1],radius,B,{stroke:'rgba(0,0,0,.55)',w:4});
-      ring(P,[0,0,1],radius,B,{stroke:'rgba(255,255,255,.98)',w:2});
+      ring(P,[0,0,1],radius,B,{stroke:'rgba(0,0,0,.38)',w:3});
+      ring(P,[0,0,1],radius,B,{stroke:'rgba(255,255,255,.52)',w:1.5});
       scanHits.push({id,x:q[0],y:q[1]});
       continue;
     }
     const radius=Math.min(.09,6*q[2]/B.f);
-    ring(P,[0,0,1],radius,B,{stroke:'rgba(255,255,255,.9)',fill:'rgba(0,0,0,.12)',w:1.5});
+    ring(P,[0,0,1],radius,B,{stroke:'rgba(210,218,230,.52)',fill:'rgba(20,30,45,.08)',w:1.25});
     scanHits.push({id,x:q[0],y:q[1]});
   }
   // Small surface cursor
