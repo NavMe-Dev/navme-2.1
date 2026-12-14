@@ -357,10 +357,16 @@ function wfDbg(level, source, message, meta) {
         document.body.append(panel);
         new ResizeObserver(syncDrawerControls).observe(panel);
       }
+      document.body.classList.toggle("route-map-open", overview);
       const mapRoute=overview && (S.mode==="dir" || S.mode==="nav") ? S.route : null;
       if(overview && (mapRoute!==lastRoute || target!==lastRouteViewer)){
         target.navmeOverheadRoute?.(mapRoute,S.navSteps);
         lastRoute=mapRoute;lastRouteViewer=target;
+      }
+      if(overview && mapRoute){
+        const progress=window.MpPreview?.mapVisitProgress?.();
+        const matching=progress && String(progress.from)===String(S.from?.id) && String(progress.to)===String(S.to?.id);
+        target.navmeOverheadProgress?.(matching?progress:null);
       }
       if(!overview)lastRouteViewer=null;
       panel.hidden = !overview || document.body.classList.contains("scan-editor-open") || ["nav","dir","place","journey","meeting","saved"].includes(S.mode);

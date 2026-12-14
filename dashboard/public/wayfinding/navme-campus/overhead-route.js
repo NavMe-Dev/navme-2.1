@@ -7,10 +7,10 @@ export function createOverheadRoute(host,camera,controls,planeZ){
   layer.hidden=true;
   host.append(layer);
   const ctx=layer.getContext('2d'), projected=new THREE.Vector3();
-  let current=null,points=[],stops=[],total=0,cursor=null,lastView='';
+  let current=null,points=[],stops=[],total=0,cursor=null,lastView='',progress=null,progressKey='',instructionScans=[];
   function set(route,steps){
     if(current===route)return;
-    current=route;cursor=null;lastView='';
+    current=route;cursor=null;lastView='';progress=null;progressKey='';
     points=(route?.navPath?.length?route.navPath:route?.smoothed)||[];
     layer.hidden=points.length<2;
     if(layer.hidden)return;
@@ -20,8 +20,25 @@ export function createOverheadRoute(host,camera,controls,planeZ){
       bounds.expandByPoint(new THREE.Vector3(p.x,p.y,planeZ));
       if(i){const prev=points[i-1];total+=Math.hypot(p.x-prev.x,p.y-prev.y,(p.z||0)-(prev.z||0));}
     });
-    stops=steps.filter(step=>step.pt).map(step=>step.pt);
+    stops=(steps||[]).filter(step=>step.pt).map(step=>step.pt);
     bounds.expandByScalar(7);frameCampusOverview(camera,controls,bounds,[bounds]);
+  }
+  function setProgress(value){
+    const key=value?JSON.stringify([value.index,value.finished,value.stops]):'';
+    if(key===progressKey)return;
+    progressKey=key;progress=value;lastView='';
+    // Match the original instruction markers to ordered playback scans. Scans
+    // supply progress only; they must never become additional map markers.
+    let previous=0;
+    instructionScans=stops.map(stop=>{
+      let best=previous,distance=Infinity;
+      for(let i=previous;i<(value?.stops.length||0);i++){
+        const p=value.stops[i];
+        const d=Math.hypot(p.x-stop.x,p.y-stop.y,(p.z||0)-(stop.z||0));
+        if(d<distance){distance=d;best=i;}
+      }
+      previous=best;return best;
+    });
   }
   function follow(point){
     if(layer.hidden || !point || !Number.isFinite(point.x)||!Number.isFinite(point.y))return;
@@ -52,8 +69,28 @@ export function createOverheadRoute(host,camera,controls,planeZ){
       ctx.lineWidth=2;ctx.strokeStyle='white';ctx.stroke();
       if(label){ctx.font='bold 11px system-ui';ctx.fillStyle='white';ctx.textAlign='center';ctx.textBaseline='middle';ctx.fillText(label,x,y);}
     }
-    stops.forEach((s,i)=>dot(s,9,'#1556ac',String(i+1)));
-    if(cursor)dot(cursor,7,'#00875a');
+    if(progress){
+      const positions=stops;
+      let currentInstruction=0;
+      instructionScans.forEach((scan,i)=>{if(scan<=progress.index)currentInstruction=i;});
+      positions.forEach((s,i)=>{
+        const visited=i<currentInstruction || progress.finished;
+        const here=i===currentInstruction && !progress.finished;
+        if(here){
+          const [x,y]=screen(s);ctx.beginPath();ctx.arc(x,y,17,0,Math.PI*2);
+          ctx.fillStyle='rgba(26,115,232,.24)';ctx.fill();
+        }
+        dot(s,here?11:9,visited?'#087f5b':here?'#1967da':'#ffffff',visited?'✓':here?'●':null);
+        if(!visited&&!here){const [x,y]=screen(s);ctx.strokeStyle='#1556ac';ctx.lineWidth=2;ctx.stroke();ctx.fillStyle='#1556ac';ctx.font='bold 11px system-ui';ctx.textAlign='center';ctx.textBaseline='middle';ctx.fillText(String(i+1),x,y);}
+      });
+      // Compact, non-interactive key: symbols communicate status without color alone.
+      const width=Math.min(w-24,310),x=(w-width)/2,y=h-54;
+      ctx.fillStyle='rgba(255,255,255,.96)';ctx.fillRect(x,y,width,36);
+      ctx.font='600 11px system-ui';ctx.textAlign='center';ctx.textBaseline='middle';
+      [['✓ Visited','#087f5b'],['● Current section','#1967da'],['○ Upcoming','#374151']].forEach(([label,color],i)=>{ctx.fillStyle=color;ctx.fillText(label,x+width*(i+.5)/3,y+18);});
+      layer.setAttribute('aria-label',`${progress.finished?positions.length:currentInstruction} instruction points passed. Current section ${currentInstruction+1} of ${positions.length}.`);
+    }else stops.forEach((s,i)=>dot(s,9,'#1556ac',String(i+1)));
+    if(cursor&&!progress)dot(cursor,7,'#00875a');
   }
-  return {set,follow,frame,get active(){return !layer.hidden;}};
+  return {set,setProgress,follow,frame,get active(){return !layer.hidden;}};
 }

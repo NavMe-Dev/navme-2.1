@@ -992,6 +992,7 @@ let dh=null,dhLoading=null,dhEntering=false;
 let overviewMarkers=[];
 window.navmeOverviewMode=()=>mode===MODES.DOLLHOUSE && !!dh;
 window.navmeOverheadRoute=(route,steps)=>dh?.setOverheadRoute(route,steps);
+window.navmeOverheadProgress=progress=>dh?.overhead?.setProgress(progress);
 let followingRouteOnMap=false;
 window.navmeRouteBackground=(enabled,route,steps)=>{
   if(enabled){

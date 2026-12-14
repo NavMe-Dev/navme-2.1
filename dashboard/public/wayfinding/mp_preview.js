@@ -329,6 +329,11 @@ function wfDbg(level, source, message, meta) {
     }
   }
 
+  let mapProgressActive=false;
+  function clearMapProgress(){
+    mapProgressActive=false;mapPausedPreview=null;mapWasNav=false;
+    try{$("mpFrame")?.contentWindow?.navmeOverheadProgress?.(null);}catch{}
+  }
   let walkthroughBreadcrumbsEnabled=false;
   function updateStep() {
     try{
@@ -715,9 +720,9 @@ function wfDbg(level, source, message, meta) {
             const generation=playbackGeneration,walk=walkGen,epoch=openGen,auto=playing;
             const current=()=>generation===playbackGeneration && walk===walkGen && epoch===openGen;
             const lift=await import('/lift-route.js?v=cabin-ride3');
-            return lift.flyLift(raw,opts.liftRide,targetId,current,()=>auto&&!playing,opts.playbackRate||1);
+            return lift.flyLift({...raw,Sweep:{...raw.Sweep,moveTo:(id,options)=>trackedRawMove(raw,id,options)}},opts.liftRide,targetId,current,()=>auto&&!playing,opts.playbackRate||1);
           }
-          return raw.Sweep.moveTo(targetId, mapped);
+          return trackedRawMove(raw,targetId,mapped);
         },
         measureRoute:async (legs,excluded=[]) => raw.Sweep.measureRoute(await Promise.all(legs.map(async leg=>({
           path:await Promise.all(leg.path.map(navmeSweepId)),ground:leg.ground,
@@ -2847,6 +2852,7 @@ function wfDbg(level, source, message, meta) {
   function beginPlayback(from, prefixMs = 0) {
     cancelPlayback();
     const run = playbackGeneration;
+    mapProgressActive=true;
     playing = true; stopped = false; previewFinished = false;
     lastConfirmedSweep = null; lastConfirmedRotation = null; latestPlaybackPose = null;
     const sdk = mpSdk;
@@ -3507,6 +3513,12 @@ function wfDbg(level, source, message, meta) {
   // Inside view instead of requesting the same Dollhouse view again. From Inside,
   // remember the scan and viewing direction so the overview button can bring both back.
   let homeTogglePose = null, homeToggleTask = null;
+  let mapPausedPreview=null, mapWasNav=false, pendingRawMove=null;
+  async function trackedRawMove(raw,id,options){
+    const task=Promise.resolve().then(()=>raw.Sweep.moveTo(id,options));
+    pendingRawMove=task;
+    try{return await task;}finally{if(pendingRawMove===task)pendingRawMove=null;}
+  }
   let routeMarkerLayer = null, routeMarkerPoseSub = null, routeMarkerRaf = 0;
 
   function clearRouteMarkers() {
@@ -3555,11 +3567,15 @@ function wfDbg(level, source, message, meta) {
     if (homeToggleTask && homeToggleTask.sdk === sdk && homeToggleTask.epoch === epoch && homeToggleTask.session === session) {
       return homeToggleTask.promise;
     }
+    if(playing){mapPausedPreview=playbackGeneration;mapWasNav=document.body.classList.contains('nav');pause();}
     const entry = { sdk, epoch, session };
     const stale = () => ({ active: false, ok: false, stale: true });
     const run = async () => {
       let inOverview = !!homeTogglePose;
       try {
+        // Finish the current camera hop before changing mode; the paused loop
+        // cannot launch another hop or spend the remaining preview countdown.
+        if(pendingRawMove)await pendingRawMove.catch(()=>{});
         const pose = sdk.Camera && typeof sdk.Camera.getPose === "function" ? await sdk.Camera.getPose() : null;
         if (!current()) return stale();
         if (!pose) return { active: !!homeTogglePose, ok: false };
@@ -3584,6 +3600,10 @@ function wfDbg(level, source, message, meta) {
           }
           if (!current()) return stale();
           homeTogglePose = null;
+          document.body.classList.remove('route-map-open');
+          if(mapWasNav)document.body.classList.add('nav');
+          const resume=mapPausedPreview;mapPausedPreview=null;mapWasNav=false;
+          if(resume!==null && playbackCurrent(resume))void play(resume);
           return { active: false, ok: true };
         }
         if (typeof sid !== "string" || !sid) return { active: false, ok: false };
@@ -3594,11 +3614,16 @@ function wfDbg(level, source, message, meta) {
         if (!(await ensureDollhouse(sdk, current))) return current() ? { active: false, ok: false } : stale();
         if (!current()) return stale();
         homeTogglePose = saved;
+        document.body.classList.add("route-map-open");
         if (typeof document !== "undefined" && document.body) document.body.classList.remove("nav");
         try { if (categoryMarkers && typeof categoryMarkers.refresh === "function") categoryMarkers.refresh(); } catch (_) { /* Labels cannot fail a completed camera move. */ }
         return { active: true, ok: true };
       } catch (e) {
         if (!current()) return stale();
+        if(!inOverview && mapPausedPreview!==null){
+          const resume=mapPausedPreview;mapPausedPreview=null;mapWasNav=false;
+          if(playbackCurrent(resume))void play(resume);
+        }
         console.warn("[MpPreview] toggleHomeView failed", e);
         return { active: inOverview && !!homeTogglePose, ok: false };
       }
@@ -4637,6 +4662,7 @@ function wfDbg(level, source, message, meta) {
 
   let previewRequest=0;
   async function open(route) {
+    clearMapProgress();
     const request=++previewRequest;
     const overlay=ensureOverlay(),dock=$("mpDock");
     setPreviewSpeed(1);
@@ -4820,6 +4846,7 @@ function wfDbg(level, source, message, meta) {
   }
 
   function close() {
+    clearMapProgress();
     window.wfHideArrivalCard?.();
     previewRequest++;
     const loader=$("mpPreviewLoader");
@@ -5733,6 +5760,7 @@ function wfDbg(level, source, message, meta) {
   /** Prepare the module's sweepIds/sweepNodes/distances for `route`, reusing mpSdk
    *  that's already connected in mp background mode (see showBackground()). */
   async function prepareWalk(route) {
+    clearMapProgress();previewFinished=false;
     if (navmeTourUrl && !(await enterMatterportRoute())) return 0;
     if (!document.body.classList.contains("nav")) return 0;
     const generation = ++walkGen;
@@ -5762,6 +5790,7 @@ function wfDbg(level, source, message, meta) {
       lastConfirmedSweep = sweepIds[0];
       renderRouteGuidance(0,false);
     }
+    mapProgressActive=true;
     walkthroughBreadcrumbsEnabled=true;
     updateStep();
     return sweepIds.length;
@@ -5869,7 +5898,7 @@ function wfDbg(level, source, message, meta) {
   }
 
   /** Cancel any in-flight walkToIndex loop (e.g. on exiting Start Preview). */
-  function cancelWalkTo() { walkthroughBreadcrumbsEnabled=false;updateStep();walkGen++; hideRouteGuidance(); }
+  function cancelWalkTo() { clearMapProgress();walkthroughBreadcrumbsEnabled=false;updateStep();walkGen++; hideRouteGuidance(); }
 
   /** Where walkToIndex/moveTo last actually landed, and how many stops prepareWalk found —
    *  lets a caller (ui.js's Next/Prev arrows) step exactly one scan point at a time instead
@@ -5889,8 +5918,16 @@ function wfDbg(level, source, message, meta) {
   // Keep the existing connection, iframe, route and sweep catalog intact.
   function pauseForPlanNavigation() { if (playing) pause(); cancelWalkTo(); }
 
+  function mapVisitProgress(){
+    if(!mapProgressActive || !sweepNodes.length || !sweepIds.length)return null;
+    let index=Math.max(0,Math.min(stepI,sweepNodes.length-1));
+    // A paused hop can have arrived before the playback loop advances stepI.
+    if(lastConfirmedSweep!=null && String(sweepIds[index+1])===String(lastConfirmedSweep))index++;
+    return {from:routeStartPoiId,to:routeDestinationPoiId,index,
+      stops:sweepNodes.map(n=>({x:n.x,y:n.y,z:n.z})),finished:previewFinished};
+  }
   window.MpPreview = {
-    enterMatterportRoute, returnToNavme,
+    mapVisitProgress, enterMatterportRoute, returnToNavme,
     open, close, showBackground, recoverBackground, focusAt, focusPoi, restoreScanPoint, setFloor, zoomBy, resetView, toggleHomeView, currentScanPoint, setRouteMarkers, clearRouteMarkers,
     prepareWalk, nearestIndexForPoint, walkToIndex, cancelWalkTo, moveTo,
     setRouteContext, ensureSavedPoiView, restoreSavedPoiView,

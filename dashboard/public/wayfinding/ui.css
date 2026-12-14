@@ -1388,3 +1388,9 @@ body.navme-tour-bg #btnMe{display:none!important}
 .dir-extra-row input{min-width:0;width:100%;height:36px;box-sizing:border-box;border:1px solid var(--txt2);border-radius:8px;background:transparent;color:var(--txt);padding:6px 8px;font-size:16px}
 .dir-extra-row .ib{flex:0 0 28px;width:28px;height:32px;padding:0}
 .dir-extra-row .ms{font-size:18px}
+
+/* Route actions belong to panorama mode; retain the route while viewing the map. */
+body.route-map-open #sheet.route-summary{display:none!important}
+body.route-map-open.dir .ctrls.cbot{bottom:16px!important}
+
+body.route-map-open #mpDock,body.route-map-open #navBar,body.route-map-open #sheet.route-summary{display:none!important}
