@@ -6,11 +6,17 @@ function storageKey(key){
 }
 export async function readCombinedScans(key){
   const response=await fetch('/triple/route-scans.json',{cache:'no-store'});
-  if(response.ok){const copies=await response.json();if(copies[storageKey(key)])return copies[storageKey(key)];}
+  const copies=response.ok?await response.json():{};
+  const published=copies[storageKey(key)];
   if(['localhost','127.0.0.1'].includes(location.hostname)){
-    try{return JSON.parse(localStorage.getItem(storageKey(key)));}catch{}
+    let local;
+    try{local=JSON.parse(localStorage.getItem(storageKey(key)));}catch{}
+    if(local?.version===2 && local.stops?.length>=2 && (!published || Number(local.savedAt)>Number(published.savedAt||0))){
+      await saveRouteScans(null,key,local);
+      return local;
+    }
   }
-  return null;
+  return published || null;
 }
 export async function saveRouteScans(slug,key,copy){
   const response=await fetch('/editor/save-route-scans',{method:'PUT',headers:{'Content-Type':'application/json'},body:JSON.stringify({key:storageKey(key),copy})});

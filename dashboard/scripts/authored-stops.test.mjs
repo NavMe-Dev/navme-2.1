@@ -7,7 +7,7 @@ import {markLiftRides} from '../public/lift-route.js';
 const source=fs.readFileSync(new URL('../public/wayfinding/mp_preview.js',import.meta.url),'utf8');
 const published=JSON.parse(fs.readFileSync(new URL('../public/triple/route-scans.json',import.meta.url),'utf8'));
 const editor=source.slice(source.indexOf('  async function editPreviewScans('),source.indexOf('  // When route.sweep_ids is empty'))
-  .replace("await import('/combined-scanpoints.js')",'combinedModule');
+  .replace(/await import\('\/combined-scanpoints\.js(?:\?[^']*)?'\)/,'combinedModule');
 
 for(const [identity,copy] of Object.entries(published)){
   const parts=JSON.parse(identity.slice('combined-uncc:route-stops:'.length));

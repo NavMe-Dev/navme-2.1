@@ -1,0 +1,37 @@
+<!doctype html>
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Publish saved scanpoint edits</title>
+<style>body{font:16px system-ui;max-width:600px;margin:40px auto;padding:20px;color:#172033}button{font:inherit;padding:12px 18px;border:0;border-radius:12px;background:#1673ed;color:white}pre{white-space:pre-wrap}</style>
+<h1>Publish saved scanpoint edits</h1>
+<p>Open this page in the same browser as your working local scanpoint editor. It copies saved routes into the deployment files, keeping their exact stop order.</p>
+<button id="publish">Copy saved edits for publication</button>
+<pre id="status" role="status"></pre>
+<script type="module">
+const button=document.querySelector('#publish'),status=document.querySelector('#status');
+button.onclick=async()=>{
+  if(!['localhost','127.0.0.1'].includes(location.hostname)){status.textContent='Open this page on your local editor, port 3003.';return;}
+  button.disabled=true;
+  try{
+    const response=await fetch('/triple/route-scans.json',{cache:'no-store'});
+    if(!response.ok)throw Error('Could not read the publication file.');
+    const published=await response.json(),pending=new Map();
+    for(let i=0;i<localStorage.length;i++){
+      const key=localStorage.key(i);
+      if(!key.startsWith('combined-uncc:route-stops:'))continue;
+      const copy=JSON.parse(localStorage.getItem(key));
+      if(copy?.version!==2 || !Array.isArray(copy.stops) || copy.stops.length<2)continue;
+      const prior=published[key];
+      if(prior && JSON.stringify(prior)===JSON.stringify(copy))continue;
+      if(prior && Number(prior.savedAt)>Number(copy.savedAt||0))continue;
+      pending.set(key,copy);
+    }
+    let count=0;
+    for(const [key,copy] of pending){
+      const saved=await fetch('/editor/save-route-scans',{method:'PUT',headers:{'Content-Type':'application/json'},body:JSON.stringify({key,copy})});
+      if(!saved.ok)throw Error(await saved.text());
+      count++;
+    }
+    status.textContent=count?`Copied ${count} saved route(s). Tell me “copied” so I can commit these files for deployment.`:'No additional browser-saved routes found. In the editor, click “Update this scan point”, then “Save and preview” for each route direction. This page cannot read unsaved changes in another tab.';
+  }catch(error){status.textContent=error.message;}finally{button.disabled=false;}
+};
+</script>

@@ -1876,7 +1876,7 @@ function wfDbg(level, source, message, meta) {
       try { copies = await window.WFNav.refreshRouteScanCopies(slug,profile); }
       catch (error) { console.warn('[Scanpoints] Using last loaded saved stops:',error.message); }
     }
-    const {readCombinedScans}=await import('/combined-scanpoints.js');
+    const {readCombinedScans}=await import('/combined-scanpoints.js?v=publish-local2');
     const combined=await readCombinedScans(key);
     let saved = copies[key] || copies[legacyKey];
     // Minor path differences across deployments can change the geometry hash.
@@ -3931,7 +3931,7 @@ function wfDbg(level, source, message, meta) {
       else if (failed) setStatus(`Your tour is complete, but ${failed} ${failed === 1 ? "stop" : "stops"} couldn't be shown. You can explore the available stops again.`);
       else setStatus("");
       const destinationPoiId=routeDestinationPoiId;
-      setTimeout(()=>{if(playbackCurrent(run)&&previewFinished)window.dispatchEvent(new CustomEvent('wf-preview-complete',{detail:{destinationPoiId}}));},0);
+      setTimeout(()=>{if(playbackCurrent(run)&&previewFinished)window.dispatchEvent(new CustomEvent('wf-preview-complete',{detail:{destinationPoiId,fromName,toName:destName}}));},0);
     })().catch(error => {
       if (!playbackCurrent(run)) return;
       pause();
@@ -3964,6 +3964,7 @@ function wfDbg(level, source, message, meta) {
 
   async function replayWalk() {
     if (!mpSdk || !sweepIds.length || previewPreparing) return;
+    window.wfHideArrivalCard?.();
     stopWalk();
     previewFinished = false;
     setStatus("Preparing preview…");
@@ -4813,6 +4814,7 @@ function wfDbg(level, source, message, meta) {
   }
 
   function close() {
+    window.wfHideArrivalCard?.();
     previewRequest++;
     const loader=$("mpPreviewLoader");
     if(loader)loader.hidden=true;

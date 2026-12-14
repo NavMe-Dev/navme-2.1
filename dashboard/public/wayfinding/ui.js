@@ -2274,7 +2274,7 @@ function wfDbg(level, source, message, meta) {
       : "";
     setSheet(`
       <div class="route-mode-tabs" role="group" aria-label="Compare route options">
-        <button class="route-profile" data-step-free="false" aria-pressed="${!S.stepFree}" aria-label="Stairs allowed" title="Stairs allowed"><span class="ms" aria-hidden="true">stairs</span><span class="route-mode-time" data-profile-time="default">${S.stepFree?'…':fmtMin(r.time_s)}</span></button>
+        <button class="route-profile" data-step-free="false" aria-pressed="${!S.stepFree}" aria-label="Walking (stairs allowed)" title="Walking (stairs allowed)"><span class="ms" aria-hidden="true">directions_walk</span><span class="route-mode-time" data-profile-time="default">${S.stepFree?'…':fmtMin(r.time_s)}</span></button>
         <button class="route-profile" data-step-free="true" aria-pressed="${S.stepFree}" aria-label="Without stairs" title="Without stairs"><span class="ms" aria-hidden="true">accessible</span><span class="route-mode-time" data-profile-time="step_free">${S.stepFree?fmtMin(r.time_s):'…'}</span></button>
       </div>
       <div class="route-head">
@@ -3465,10 +3465,16 @@ function wfDbg(level, source, message, meta) {
   function isJourneyLeg() { return !!journey && String(S.from?.id)===String(journey.stops[journey.index]?.id) && String(S.to?.id)===String(journey.stops[journey.index+1]?.id); }
   window.addEventListener('wf-preview-closed', () => { setRouteBackground(false); journeyPreviewPending=false; if(journey)journey.autoPreview=false; });
   window.addEventListener('wf-preview-complete', event => {
-    if (!journey?.autoPreview || !isJourneyLeg() || String(event.detail?.destinationPoiId)!==String(S.to?.id)) return;
-    if (journey.index+2 >= journey.stops.length) { journey.autoPreview=false; return; }
-    journey.index++; journeyPreviewPending=true;
-    setTimeout(() => { if(journeyPreviewPending)runJourneyLeg(); },0);
+    if (journey?.autoPreview && isJourneyLeg() && String(event.detail?.destinationPoiId)===String(S.to?.id)) {
+      if (journey.index+2 < journey.stops.length) {
+        journey.index++; journeyPreviewPending=true;
+        setTimeout(() => { if(journeyPreviewPending)runJourneyLeg(); },0);
+        return;
+      }
+      journey.autoPreview=false;
+    }
+    showArrivalCard({context:'tour_interior',name:event.detail?.toName || nameOf(S.to),
+      fromName:event.detail?.fromName || nameOf(S.from),toName:event.detail?.toName || nameOf(S.to)});
   });
 
   function meetingBuilding() { return WF.building?.slug || WF.cfg?.slug || pageQuery().get('b') || ''; }
