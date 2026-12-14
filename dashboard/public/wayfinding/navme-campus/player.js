@@ -175,7 +175,7 @@ function drawOverlay(){
     });
     breadcrumbStart=nearest;breadcrumbScan=cur;
     }
-    let drawnBreadcrumbs=0;
+    let drawnBreadcrumbs=0,skippedNearest=false;
     for(const point of walkthroughBreadcrumbs.slice(breadcrumbStart+1)){
       if(Math.abs(point[2]-S[cur].floor)>1.5 || (Dl&&!seen(point)))continue;
       const q=project(point,B);
@@ -187,11 +187,13 @@ function drawOverlay(){
       const across=project(add(point,add(mul(right,half),mul(forward,half))),B);
       const bottom=project(add(point,add(mul(right,-half),mul(forward,-half))),B);
       if(!corner||!across||!bottom)continue;
+      // Hide the nearest visible arrow, which stretches at the bottom edge.
+      if(!skippedNearest){skippedNearest=true;continue;}
       ctx.save();
       ctx.transform(across[0]-corner[0],across[1]-corner[1],bottom[0]-corner[0],bottom[1]-corner[1],corner[0],corner[1]);
       if(breadcrumbLogo.complete&&breadcrumbLogo.naturalWidth)ctx.drawImage(breadcrumbLogo,0,0,1,1);
       ctx.restore();
-      if(++drawnBreadcrumbs===3)break;
+      if(++drawnBreadcrumbs===2)break;
     }
   }
   // tag stems
