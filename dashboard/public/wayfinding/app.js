@@ -980,6 +980,13 @@ require([
       }
       const satellite2d = map2d.basemap, satellite3d = map3d.basemap;
       async function makeBasemap(kind) {
+        // Use Esri's dark canvas for the dark appearance so the basemap matches
+        // the dark UI instead of switching to a separate open-map tile style.
+        if (kind === "dark") {
+          const base = new TileLayer({ url: "https://services.arcgisonline.com/ArcGIS/rest/services/Canvas/World_Dark_Gray_Base/MapServer" });
+          const labels = new TileLayer({ url: "https://services.arcgisonline.com/ArcGIS/rest/services/Canvas/World_Dark_Gray_Reference/MapServer" });
+          return { bm: new Basemap({ baseLayers: [base, labels], title: "Esri Dark Gray Canvas" }), label: "Esri Dark Gray Canvas" };
+        }
         try {
           const st = await vtStyle(OFM[kind]);
           const lyr = new VectorTileLayer({ style: JSON.parse(JSON.stringify(st)), copyright: OFM_COPY });

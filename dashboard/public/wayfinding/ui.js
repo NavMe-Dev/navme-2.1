@@ -454,6 +454,7 @@ function wfDbg(level, source, message, meta) {
     } else {
       $("togHC").checked = !document.body.classList.contains("dark");
     }
+    if (savedTheme === "dark" && wf && wf.setStyle && !isMpMode()) void wf.setStyle("dark").catch(() => {});
     syncSidebarPreferences();
     if (window.WFVenueInfo) window.WFVenueInfo.render();
     window.dispatchEvent(new Event("wf-category-style"));
@@ -3094,6 +3095,8 @@ function wfDbg(level, source, message, meta) {
             btn.classList.toggle("on", !!res.active);
             btn.querySelector(".ms").textContent = res.active ? "arrow_back" : "my_location";
           }
+          const viewToggle = $("btnDollhouse");
+          if (viewToggle) viewToggle.querySelector(".ms").textContent = res.active ? "language" : "directions_walk";
           if (res.ok === false) toast(t("viewer.mpViewFailed"));
         }).catch(() => toast(t("viewer.mpViewFailed"))).finally(() => {
           btn.disabled = false;
@@ -3498,6 +3501,8 @@ function wfDbg(level, source, message, meta) {
   }
   function openMeetingPoint() {
     closeDirectionsIfOpen();
+    S.mode = "meeting";
+    document.body.classList.remove("dir", "overview-directory-visible");
     const places=journeyPlaces();
     setSheet(`<section class="journey-ui" aria-labelledby="meetingTitle">
       <div class="journey-heading"><span class="ms journey-heading-icon" aria-hidden="true">share_location</span><div><h1 id="meetingTitle">Meet here</h1><p>Send a spot. Make meeting up easier.</p></div></div>
@@ -3792,6 +3797,10 @@ function wfDbg(level, source, message, meta) {
     $("togHC").onchange = () => {
       const light = $("togHC").checked;
       document.body.classList.toggle("dark", !light);
+      if (wf && wf.setStyle && !isMpMode()) {
+        const target = light && wf.style === "dark" ? "map" : (!light ? "dark" : null);
+        if (target) void wf.setStyle(target).catch(() => {});
+      }
       localStorage.setItem("wf_theme", light ? "light" : "dark"); syncSidebarPreferences();
     };
     $("appearanceSelect").onchange = () => { $("togHC").checked = $("appearanceSelect").value === "light"; $("togHC").onchange(); };
