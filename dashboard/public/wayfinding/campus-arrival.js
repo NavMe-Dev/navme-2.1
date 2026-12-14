@@ -23,13 +23,13 @@
       root.remove();
     },reduce?0:360);
   }
-  window.NavmeExperienceBoot.finish=function(){appReady=true;finish();};
+  window.NavmeExperienceBoot.finish=function(){appReady=true;window.NavmeExperienceBoot.wantsMapFrame=true;finish();};
   // Fade directly into the live rendered frame at its exact viewport.
   window.NavmeExperienceBoot.setMapFrame=function(){
-    if(closed || handoffStarted || !appReady || !mapReady)return;
+    if(closed || handoffStarted || !appReady)return;
     handoffStarted=true;
     window.NavmeExperienceBoot.wantsMapFrame=false;
-    frameReady=true;
+    frameReady=true;mapReady=true;
     finish();
   };
   function fallback(){
@@ -45,7 +45,7 @@
     // A network failure must not trap a ready application behind the overlay.
     setTimeout(()=>{mapReady=true;finish();},5000);
   }
-  const timeout=setTimeout(fallback,20000);
+  const timeout=setTimeout(fallback,6000);
   async function start(){
     try{
       const [Map,SceneView,reactiveUtils,Basemap,TileLayer]=await new Promise((resolve,reject)=>{
@@ -72,7 +72,7 @@
       if(closed || failed)return;
       const target=window.NavmeExperienceBoot.mapTarget||{longitude:lon,latitude:lat,z:1700};
       await view.goTo({position:target,tilt:0,heading:0},
-        {animate:!reduce,duration:3200,easing:'in-out-cubic'});
+        {animate:!reduce,duration:1400,easing:'in-out-cubic'});
       if(closed || failed)return;
       await reactiveUtils.whenOnce(()=>!view.updating);
       if(closed || failed)return;
