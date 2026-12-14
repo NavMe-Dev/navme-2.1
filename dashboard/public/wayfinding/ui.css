@@ -453,6 +453,7 @@ body.dir .ctop{top:182px}
 .mp-exit{background:var(--red,#d93025)}
 .mp-replay .ms,.mp-exit .ms{font-size:22px}
 .mp-exit:active{transform:scale(.97)}
+@media(min-width:768px){body.mp-bg-mode.nav #ctrls,body.mp-bg-mode.route-guidance-active #ctrls{bottom:110px!important;right:20px!important}}
 .route-mode-time::after{content:' approx.';font-size:9px;font-weight:400}
 .route-head .sum>.big,.route-head .sum>.route-approx{display:none}
 .route-head .sum>.muted{white-space:nowrap;font-size:12px}

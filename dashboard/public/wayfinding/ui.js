@@ -55,7 +55,7 @@ function wfDbg(level, source, message, meta) {
     const slug = window.WF?.building?.slug || window.WF?.cfg?.slug;
     return data?.building === slug ? data.categories : [];
   }
-  const CHIPS = () => CHIP_KEYS.map(([c, k]) => [c, catNamesByKey[c] ? localized(catNamesByKey[c], k) : t(k)]);
+  const CHIPS = () => CHIP_KEYS.map(([c, k]) => [c, catNamesByKey[c] ? localized(catNamesByKey[c], k) : t(k)]).filter(([key]) => key === ALL_CAT || POIS.some(p => matchesCategory(p,key)));
   // Category chips come from the NavMe Dashboard's own navme_categories (name + Lucide
   // icon_key) when the building has any, instead of the viewer's fixed built-in set —
   // see wf.categories (app.js) / navme-gmap/sync (admin.py). Applies in every mode, not
@@ -819,7 +819,7 @@ function wfDbg(level, source, message, meta) {
     if (!p) return false;
     if (!catKey || catKey === ALL_CAT) return true;
     if (/uncc/i.test(meetingBuilding()) && /^department of\b/i.test(p.name || '') && !/biologic/i.test(p.name)) {
-      const buildingCategory = CHIPS().find(([key]) => key === catKey);
+      const buildingCategory = CHIP_KEYS.find(([key]) => key === catKey);
       if (buildingCategory && /mebane/i.test(buildingCategory[1])) return true;
       if (buildingCategory && /friday|chhs|student union|woodward|recreation|urec/i.test(buildingCategory[1])) return false;
     }

@@ -33,7 +33,10 @@ export async function addEsriOverview(scene,overview,host,cam){
   scene.add(group);
   let worker=null;
   const pending=new Map();
-  const tileBase='https://server.arcgisonline.com/ArcGIS/rest/services/World_Topo_Map/MapServer/tile/';
+  const themeBase=()=>window.parent.document.body.classList.contains('dark')
+    ?'https://services.arcgisonline.com/ArcGIS/rest/services/Canvas/World_Dark_Gray_Base/MapServer/tile/'
+    :'https://server.arcgisonline.com/ArcGIS/rest/services/World_Topo_Map/MapServer/tile/';
+  let tileBase=themeBase(),themeGeneration=0;
   // Keep the campus renderer for detailed overlays. Load the global view only
   // after the user has zoomed well beyond campus.
   let globe=null, globeHost=null, globeLoading=false, retryGlobe=0, lastCamera='';
@@ -65,7 +68,7 @@ export async function addEsriOverview(scene,overview,host,cam){
     finally{globeLoading=false;}
   }
   function legacy(key,request){
-    loader.load(tileBase+key,request.loaded,undefined,request.failed);
+    loader.load(key,request.loaded,undefined,request.failed);
   }
   if(typeof Worker==='function' && typeof createImageBitmap==='function'){
     try{
@@ -89,13 +92,20 @@ export async function addEsriOverview(scene,overview,host,cam){
     }catch{}
   }
   function loadTile(key,loaded,failed){
+    key=tileBase+key;
     if(!worker){legacy(key,{loaded,failed});return;}
     pending.set(key,{loaded,failed});
-    worker.postMessage({key,url:tileBase+key});
+    worker.postMessage({key,url:key});
   }
   let active=0,tilesChanged=false;
   const update=()=>{
     if(!host.clientWidth||!host.clientHeight)return;
+    if(tileBase!==themeBase()){
+      tileBase=themeBase();themeGeneration++;
+      for(const tile of tiles.values())if(tile.mesh){group.remove(tile.mesh);tile.mesh.material.map.dispose();tile.mesh.material.dispose();tile.mesh.geometry.dispose();}
+      tiles.clear();tilesChanged=true;
+      globe?.destroy();globe=null;globeHost?.remove();globeHost=null;lastCamera='';
+    }
     cam.updateMatrixWorld();
     const altitude=Math.abs(cam.position.z-zPlane);
     const far=Math.max(3000,altitude*5);
@@ -149,7 +159,9 @@ export async function addEsriOverview(scene,overview,host,cam){
       if(!tile.mesh)complete=false;
       if(tile.mesh||tile.loading||tile.retry>now||active>=6)continue;
       tile.loading=true;active++;
+      const generation=themeGeneration;
       loadTile(key,texture=>{
+        if(generation!==themeGeneration){texture.dispose();active--;return;}
         texture.colorSpace=THREE.SRGBColorSpace;
         const positions=[];
         for(const [u,v] of [[0,0],[1,0],[0,1],[1,1]]){
