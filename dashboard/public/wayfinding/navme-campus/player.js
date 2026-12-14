@@ -124,6 +124,23 @@ function unproject(sx,sy,B){B=B||basis();return norm(add(B.F,add(mul(B.R,(sx-B.W
 /* ---------- overlay drawing: floor cursor, measurements, tag stems ---------- */
 let hover=null,mouse=null,dragging=false,dirty=true,measureStart=null;
 let scanHits=[];
+let walkthroughBreadcrumbs=[],breadcrumbScan=-1,breadcrumbStart=0;
+window.navmeWalkthroughBreadcrumbs=route=>{
+  walkthroughBreadcrumbs=[];breadcrumbScan=-1;
+  const path=route?.navPath || route?.smoothed || route?.nodes || [];
+  for(let i=1;i<path.length;i++){
+    const a=path[i-1],b=path[i];
+    if(![a.x,a.y,a.z,b.x,b.y,b.z].every(Number.isFinite))continue;
+    const length=Math.hypot(b.x-a.x,b.y-a.y,b.z-a.z);
+    const count=Math.max(1,Math.ceil(length));
+    for(let j=0;j<count && walkthroughBreadcrumbs.length<6000;j++){
+      const t=j/count;
+      walkthroughBreadcrumbs.push([a.x+(b.x-a.x)*t,a.y+(b.y-a.y)*t,a.z+(b.z-a.z)*t+.06]);
+    }
+  }
+  dirty=true;
+};
+
 function ring(P,n,r,B,style){
   let a=Math.abs(n[2])<0.9?norm(cross(n,[0,0,1])):[1,0,0];const b=cross(n,a);const pts=[];
   for(let i=0;i<=40;i++){const t=i/40*2*Math.PI;const q=project(add(P,add(mul(a,r*Math.cos(t)),mul(b,r*Math.sin(t)))),B);if(!q)return;pts.push(q);}
@@ -148,6 +165,24 @@ function drawOverlay(){
     ctx.lineWidth=2;ctx.strokeStyle=L.live?'#ffd54f':'#ffc107';ctx.setLineDash(L.live?[6,4]:[]);ctx.beginPath();ctx.moveTo(p[0],p[1]);ctx.lineTo(q[0],q[1]);ctx.stroke();ctx.setLineDash([]);
     for(const e of [p,q]){ctx.fillStyle='#ffc107';ctx.beginPath();ctx.arc(e[0],e[1],4,0,7);ctx.fill();}
     if(L.t){const mx=(p[0]+q[0])/2,my=(p[1]+q[1])/2,w=ctx.measureText(L.t).width+12;ctx.fillStyle='rgba(0,0,0,.75)';ctx.fillRect(mx-w/2,my-11,w,22);ctx.fillStyle='#ffc107';ctx.textAlign='center';ctx.textBaseline='middle';ctx.fillText(L.t,mx,my);}}
+  if(walkthroughBreadcrumbs.length){
+    const camera=cam();
+    if(breadcrumbScan!==cur){
+    let nearest=0,best=Infinity;
+    walkthroughBreadcrumbs.forEach((point,i)=>{
+      const distance=Math.hypot(point[0]-camera[0],point[1]-camera[1],point[2]-S[cur].floor);
+      if(distance<best){best=distance;nearest=i;}
+    });
+    breadcrumbStart=nearest;breadcrumbScan=cur;
+    }
+    for(const point of walkthroughBreadcrumbs.slice(breadcrumbStart,breadcrumbStart+18)){
+      if(Math.abs(point[2]-S[cur].floor)>1.5 || (Dl&&!seen(point)))continue;
+      const q=project(point,B);
+      if(!q || q[0]<0 || q[0]>W || q[1]<0 || q[1]>H)continue;
+      ctx.beginPath();ctx.arc(q[0],q[1],Math.max(2,Math.min(8,B.f*.07/q[2])),0,Math.PI*2);
+      ctx.fillStyle='#2684ff';ctx.fill();ctx.lineWidth=1.5;ctx.strokeStyle='white';ctx.stroke();
+    }
+  }
   // tag stems
   if(tagsVisible){for(const t of OB['tag.data'].get()){const s=tagScreen[t.id];if(!s||!s.vis)continue;ctx.lineWidth=1.5;ctx.strokeStyle='rgba(255,255,255,.85)';ctx.beginPath();ctx.moveTo(s.a[0],s.a[1]);ctx.lineTo(s.t[0],s.t[1]);ctx.stroke();ctx.fillStyle='#fff';ctx.beginPath();ctx.arc(s.a[0],s.a[1],2.5,0,7);ctx.fill();}}
   // Small rings at the actual neighbouring scan positions.

@@ -82,6 +82,15 @@
       for(const poi of additions.pois)if(!navmePois.some(p=>String(p.id)===poi.id))navmePois.push({...poi});
     }
 
+    for(const poi of navmePois){
+      const category=categories.find(c=>String(c.id)===String(poi.category_id));
+      if(category && !poi.category_name)poi.category_name=category.name;
+    }
+    const atm=navmePois.find(p=>String(p.id)==='025fdda7-0247-4923-a590-dc801d88cb7c');
+    if(atm){
+      Object.assign(atm,{category:'atm',category_name:'ATMs',category_id:'atm'});
+      if(!categories.some(c=>c.id==='atm'))categories.push({id:'atm',name:'ATMs',icon_key:'bank'});
+    }
     if(slug()==='uncc-main-campus')window.applyUnccPoiDirectory(navmePois,categories);
     const A = georef.model_to_epsg3857_affine;
     const det = A[0][0] * A[1][1] - A[0][1] * A[1][0];

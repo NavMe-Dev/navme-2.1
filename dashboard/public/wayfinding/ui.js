@@ -2436,6 +2436,7 @@ function wfDbg(level, source, message, meta) {
     if (!S.route || S.mode === "nav") return;
     setRouteBackground(true);
     S.mode = "nav"; document.body.classList.add("nav");
+    try{$("mpFrame")?.contentWindow?.navmeWalkthroughBreadcrumbs?.(S.route);}catch{}
     $("navBanner").hidden = false; $("navBar").hidden = false; closePop();
     applyPadding();
     arrivedAnnounced = false;
@@ -2586,6 +2587,7 @@ function wfDbg(level, source, message, meta) {
     if (s.type === "arrive" && !isMpMode()) toast(t("viewer.youArrived", { name: nameOf(S.to) }));
   }
   function exitNav() {
+    try{$("mpFrame")?.contentWindow?.navmeWalkthroughBreadcrumbs?.(null);}catch{}
     setRouteBackground(false);
     window.MpPreview?.returnToNavme?.();
     if (isMpMode() && window.MpPreview && window.MpPreview.cancelWalkTo) window.MpPreview.cancelWalkTo();
