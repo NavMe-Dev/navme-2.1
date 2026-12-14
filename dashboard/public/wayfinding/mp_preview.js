@@ -1877,7 +1877,7 @@ function wfDbg(level, source, message, meta) {
       catch (error) { console.warn('[Scanpoints] Using last loaded saved stops:',error.message); }
     }
     const {readCombinedScans}=await import('/combined-scanpoints.js');
-    const combined=readCombinedScans(key);
+    const combined=await readCombinedScans(key);
     let saved = copies[key] || copies[legacyKey];
     // Minor path differences across deployments can change the geometry hash.
     // Reuse only an unambiguous edit for the same directed POIs and profile,

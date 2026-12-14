@@ -4,10 +4,16 @@ function storageKey(key){
   const hasEndpoints=identity[3]!=null && identity[4]!=null;
   return 'combined-uncc:route-stops:'+JSON.stringify(hasEndpoints?identity.slice(0,5):identity);
 }
-export function readCombinedScans(key){
-  try{return JSON.parse(localStorage.getItem(storageKey(key)));}
-  catch{return null;}
+export async function readCombinedScans(key){
+  const response=await fetch('/triple/route-scans.json',{cache:'no-store'});
+  if(response.ok){const copies=await response.json();if(copies[storageKey(key)])return copies[storageKey(key)];}
+  if(['localhost','127.0.0.1'].includes(location.hostname)){
+    try{return JSON.parse(localStorage.getItem(storageKey(key)));}catch{}
+  }
+  return null;
 }
-export function saveRouteScans(slug,key,copy){
+export async function saveRouteScans(slug,key,copy){
+  const response=await fetch('/editor/save-route-scans',{method:'PUT',headers:{'Content-Type':'application/json'},body:JSON.stringify({key:storageKey(key),copy})});
+  if(!response.ok)throw Error('Scanpoint publication failed: '+await response.text());
   localStorage.setItem(storageKey(key),JSON.stringify(copy));
 }
