@@ -57,7 +57,17 @@ function wfDbg(level, source, message, meta) {
     const slug = window.WF?.building?.slug || window.WF?.cfg?.slug;
     return data?.building === slug ? data.categories : [];
   }
-  const CHIPS = () => CHIP_KEYS.map(([c, k]) => [c, catNamesByKey[c] ? localized(catNamesByKey[c], k) : t(k)]).filter(([key]) => key === ALL_CAT || POIS.some(p => matchesCategory(p,key)));
+  const directory = window.CampusDirectory;
+  const isCampus = () => meetingBuilding() === 'uncc-main-campus';
+  function placeLabel(p) {
+    const locale = window.WFi18n?.getLocale?.() || 'en';
+    const translated = !/^en/i.test(locale) && p.names?.[locale];
+    if (!isCampus()) return translated || p.display_name || p.name;
+    if (translated || p._remote) return directory.withoutRoomSuffix(translated || p.display_name || p.name);
+    return directory.placeName(p);
+  }
+  const visitorFloor = p => isCampus() ? directory.placeFloor(p) : wf.floorLabel(p.floor);
+  const CHIPS = () => isCampus() ? directory.buildings : CHIP_KEYS.map(([c, k]) => [c, catNamesByKey[c] ? localized(catNamesByKey[c], k) : t(k)]).filter(([key]) => key === ALL_CAT || POIS.some(p => matchesCategory(p,key)));
   // Category chips come from the NavMe Dashboard's own navme_categories (name + Lucide
   // icon_key) when the building has any, instead of the viewer's fixed built-in set —
   // see wf.categories (app.js) / navme-gmap/sync (admin.py). Applies in every mode, not
@@ -104,6 +114,12 @@ function wfDbg(level, source, message, meta) {
     // generic entry there so a POI whose category string doesn't match any dashboard
     // category name still renders instead of breaking on an undefined icon/color/label.
     if (!CAT_BASE.room) CAT_BASE.room = { icon: "place", color: [95, 99, 104], labelKey: "viewer.catRoom" };
+    if (isCampus()) {
+      directory.buildings.forEach(([key,label],i) => {
+        CAT_BASE[key] = {icon:'apartment',color:CHIP_PALETTE[i],labelKey:label};
+      });
+      return;
+    }
     departmentCategories().forEach((c, i) => {
       CAT_BASE[c.key] = { icon: c.icon, color: CHIP_PALETTE[i % CHIP_PALETTE.length], labelKey: c.name };
       CHIP_KEYS.push([c.key, c.name]);
@@ -114,6 +130,8 @@ function wfDbg(level, source, message, meta) {
   const isDesk = () => window.matchMedia("(min-width:768px)").matches;
   let wf, POIS = [], byId = {}, fuse, thumbs = new Set();
   function buildSearchIndex() {
+    POIS.forEach(p => p.tagsText = [cat(p).label, visitorFloor(p), p.note || ""].join(" "));
+    if (isCampus()) { fuse = directory.index(POIS); return; }
     fuse = new Fuse(POIS, { keys: [{ name: "name", weight: 0.6 }, { name: "code", weight: 0.2 }, { name: "category", weight: 0.1 }, { name: "tagsText", weight: 0.1 }], threshold: 0.4, ignoreLocation: true, includeMatches: false });
   }
   const S = { mode: "home",
@@ -155,11 +173,44 @@ function wfDbg(level, source, message, meta) {
     const bottom = parseFloat(getComputedStyle(element).bottom) || 0;
     return Math.max(32,innerHeight-drawerTopLimit()-bottom);
   }
+  function campusBuildingRow(key, label, count) {
+    const photo = directory.buildingPhoto(key);
+    return `<button type="button" class="campus-building-row" data-category="${esc(key)}">
+      <span class="campus-building-icon"><span class="ms" aria-hidden="true">apartment</span>
+        ${photo ? `<img src="${esc(photo)}" width="56" height="36" alt="" decoding="async">` : ""}
+      </span>
+      <span class="campus-building-name">${esc(label)}</span>
+      <span class="campus-building-count">${count} ${count === 1 ? 'place' : 'places'}</span>
+      <span class="ms campus-building-next" aria-hidden="true">chevron_right</span>
+    </button>`;
+  }
+
+  function directoryResult(p, distance, preview = true) {
+    const [kind,icon] = isCampus() ? directory.kind(p) : [cat(p).label,cat(p).icon];
+    const photo = poiGalleryUrls(p, WF.shopsByPoiId?.[p.id], 1, false)[0];
+    const meta = distance != null ? distance+' m from building' : visitorFloor(p);
+    return `<button type="button" data-poi="${esc(p.id)}" ${preview && !photo && (!isCampus() || p.camera_viewpoint) ? `data-preview-poi="${esc(p.id)}"` : ""} class="directory-result">
+      <span class="directory-copy"><span class="directory-result-name">${esc(placeLabel(p))}</span>
+        <small>${esc(kind)}${meta ? " · "+esc(meta) : ""}</small>
+        ${p.hours ? `<small>${esc(p.hours)}</small>` : ''}
+      </span>
+      <span class="directory-photo"><span class="ms" aria-hidden="true">${icon}</span>
+        ${photo ? `<img src="${esc(photo)}" loading="lazy" decoding="async" alt="">` : ''}</span>
+    </button>`;
+  }
+
   function initOverviewDirectory() {
-    let panel, frameWindow, activeKey = "", lastItems = "";
+    let panel, frameWindow, activeKey = "", lastItems = null;
     let collapsed = false;
     let previewObserver;
     let drawerFraction = .36;
+    let query = "", floor = "", type = "", range = "";
+    let clusterIds = null;
+    const findPlace = pattern => POIS.find(p=>pattern?.test((p.base_name || p.name || "").trim()));
+    const anchor = key => {
+      const pattern = directory.buildings.find(b=>b[0] === key)?.[2];
+      return findPlace(pattern);
+    };
     let drawerDragging = false;
     function syncDrawerControls() {
       if (!panel || panel.hidden) return;
@@ -236,6 +287,7 @@ function wfDbg(level, source, message, meta) {
 
     function categoryCard(key, label) {
       const members = POIS.filter(p => matchesCategory(p, key));
+      if (isCampus()) return campusBuildingRow(key, label, members.length);
       const labelled = members.find(p => p.name?.toLowerCase() === label.toLowerCase());
       const poi = labelled || members.find(p => p.photo_url || p.photo_urls?.length || p.gallery_images?.length) || members[0];
       const urls = poi ? poiGalleryUrls(poi, (WF.shopsByPoiId || {})[poi.id], 1) : [];
@@ -253,77 +305,253 @@ function wfDbg(level, source, message, meta) {
       if (!image) return;
       panel.querySelectorAll('[data-preview-poi]').forEach(card => {
         if (card.dataset.previewPoi !== String(event.detail.id)) return;
-        const host = card.querySelector('.overview-card-photo');
+        const host = card.querySelector('.overview-card-photo, .directory-photo');
         let img = host.querySelector('img');
         if (!img) { img = document.createElement('img'); img.alt = byId[event.detail.id]?.name || ''; img.decoding = 'async'; host.append(img); }
         img.hidden = false; img.src = image;
       });
     });
-    function places() {
-      if (!activeKey) {
-        if (!/uncc/i.test(meetingBuilding())) return [];
-        const buildingNames = [/^friday building$/i,/^(101 )?chhs( center)?$/i,/^student union$/i,/^mebane building$/i,/^urec building$/i,/^(222B )?woodwards?( building)?$/i,/^lynch hall$/i,/atkins library/i];
-        return buildingNames.map(pattern => POIS.find(p => pattern.test(p.name || ''))).filter(Boolean);
+    const directoryFilters = (items) => ({
+      floor: {label:'All floors', icon:'layers', value:floor,
+        choices:[...new Set(items.map(visitorFloor).filter(Boolean))].sort((a,b)=>a.localeCompare(b,undefined,{numeric:true}))},
+      type: {label:'Place type', icon:'category', value:type,
+        choices:[...new Set(items.map(p=>directory.kind(p)[0]))].sort()},
+      range: {label:'All places', icon:'near_me', value:range,
+        choices:['Inside only','Nearby only','Within 50 m']},
+    });
+    function directoryControls(items) {
+      const title = CHIPS().find(([key])=>key===activeKey)?.[1];
+      return `<label class="directory-search"><span class="ms" aria-hidden="true">search</span>
+          <input type="search" maxlength="100" aria-label="Search inside ${esc(title)}" placeholder="Search inside ${esc(title)}" value="${esc(query)}"></label>
+        <div class="directory-filters" role="group" aria-label="Place filters">
+          ${Object.entries(directoryFilters(items)).map(([key,filter])=>`
+            <button type="button" class="directory-filter-chip" data-filter="${key}" aria-controls="directoryFilterOptions" aria-expanded="false">
+              <span class="ms" aria-hidden="true">${filter.icon}</span>
+              <span class="directory-filter-value"></span>
+              <span class="ms directory-filter-arrow" aria-hidden="true">expand_more</span>
+            </button>`).join('')}
+        </div>
+        <div id="directoryFilterOptions" class="directory-filter-popover" popover="auto"></div>`;
+    }
+    function bindDirectoryFilters(items,input) {
+      const popup = panel.querySelector('.directory-filter-popover');
+      const triggers = [...panel.querySelectorAll('.directory-filter-chip')];
+      let trigger;
+      const sync = () => {
+        const filters = directoryFilters(items);
+        for (const button of triggers) {
+          const {label,value} = filters[button.dataset.filter];
+          button.querySelector('.directory-filter-value').textContent = value || label;
+          button.setAttribute('aria-label',value ? label + ', ' + value : label);
+          button.classList.toggle('filtered',Boolean(value));
+        }
+      };
+      const close = () => {
+        popup.hidePopover();
+        trigger?.focus({preventScroll:true});
+      };
+      popup.addEventListener('toggle', () => {
+        triggers.forEach(button=>button.setAttribute('aria-expanded',String(button===trigger && popup.matches(':popover-open'))));
+      });
+      for (const button of triggers) button.onclick = () => {
+        if (trigger === button && popup.matches(':popover-open')) { close(); return; }
+        trigger = button;
+        const {label,value,choices} = directoryFilters(items)[button.dataset.filter];
+        popup.innerHTML = `<div class="directory-filter-heading">${esc(label)}</div>
+          <div class="directory-filter-choices" role="group" aria-label="${esc(label)}">
+          ${['', ...choices].map(choice=>`<button type="button" data-value="${esc(choice)}" aria-pressed="${choice===value}">
+            <span>${esc(choice || (button.dataset.filter === 'type' ? 'All types' : label))}</span>
+            <span class="ms" aria-hidden="true">check</span>
+          </button>`).join('')}</div>`;
+        const rect = button.getBoundingClientRect();
+        popup.style.maxWidth = Math.min(264, innerWidth-16)+'px';
+        popup.style.left = Math.max(8, Math.min(rect.left, innerWidth-Math.min(264,innerWidth-16)-8))+'px';
+        if(!popup.matches(':popover-open')) popup.showPopover();
+        const above = rect.top-8, below = innerHeight-rect.bottom-8;
+        const openUp = below < 196 && above > below;
+        popup.style.maxHeight = Math.max(96,Math.min(320,openUp ? above : below))+'px';
+        popup.style.top = (openUp ? Math.max(8,rect.top-popup.offsetHeight-6) : rect.bottom+6)+'px';
+        popup.querySelector('[aria-pressed=true]')?.focus({preventScroll:true});
+      };
+      popup.onclick = event => {
+        const choice = event.target.closest('button[data-value]');
+        if (!choice) return;
+        clusterIds = null;
+        const {value} = choice.dataset;
+        switch(trigger.dataset.filter){
+          case 'floor': floor = value; range = ''; break;
+          case 'type': type = value; range = ''; break;
+          case 'range':
+            range = value;
+            if (range !== 'Inside only') query = input.value = floor = type = '';
+            break;
+        }
+        close();
+        sync();
+        updateResults(items);
+      };
+      popup.onkeydown = event => {
+        if (event.key === 'Escape') { event.preventDefault(); close(); return; }
+        const choices = [...popup.querySelectorAll('button[data-value]')];
+        const current = choices.indexOf(document.activeElement);
+        const offset = event.key === 'ArrowDown' ? 1 : event.key === 'ArrowUp' ? -1 : 0;
+        if (!offset && event.key !== 'Home' && event.key !== 'End') return;
+        event.preventDefault();
+        const next = event.key === 'Home' ? 0 : event.key === 'End' ? choices.length-1 :
+          (current+offset+choices.length)%choices.length;
+        choices[next]?.focus();
+      };
+      input.oninput = () => {
+        clusterIds = null;
+        query = input.value;
+        if (query.trim()) range = '';
+        sync();
+        updateResults(items);
+      };
+      sync();
+    }
+    function updateResults(items, updateMarkers = true) {
+      const inside = activeKey && isCampus();
+      let matches = items, nearby = [];
+      if (inside) {
+        const origin = anchor(activeKey);
+        const accepts = p => matchesCategory(p,activeKey) && (!floor || floor===visitorFloor(p)) &&
+          (!type || type===directory.kind(p)[0]);
+        matches = range==='Nearby only' || range==='Within 50 m' ? [] :
+          query.trim() ? fuse(query,accepts) : items.filter(accepts);
+        if (!query.trim() && !floor && !type && range!=='Inside only') {
+          nearby = POIS.map(p=>({p,d:directory.nearby(origin,p)}))
+            .filter(({d})=>d!=null && (range!=='Within 50 m' || d<=50)).sort((a,b)=>a.d-b.d);
+        }
       }
-      return POIS.filter(p => matchesCategory(p, activeKey) &&
-        [p.x, p.y, p.z].every(value => value != null && Number.isFinite(Number(value))));
+      const list = panel.querySelector('.overview-places');
+      if (activeKey) {
+        const shown = clusterIds ? matches.filter(p=>clusterIds.has(p.id)) : matches;
+        const shownNearby = clusterIds ? nearby.filter(({p})=>clusterIds.has(p.id)) : nearby;
+        const count = shown.length + shownNearby.length;
+        const badge = panel.querySelector('.overview-count');
+        badge.textContent = count;
+        badge.setAttribute('aria-label',count+(count===1?' place':' places'));
+        const results = shown.map(p=>directoryResult(p)).join('') +
+          (shownNearby.length ? '<h3>Nearby</h3><small>Within 120 m of the building marker, in a straight line</small>'+shownNearby.map(({p,d})=>directoryResult(p,d)).join('') : '');
+        list.innerHTML = (clusterIds ? '<button type="button" class="directory-cluster-back">← Back to all results</button>' : '') +
+          (results || '<p>No places match these filters.</p><button type="button" class="directory-reset">Clear filters</button>');
+        list.scrollTop = 0;
+        previewObserver.disconnect();
+        list.querySelectorAll('[data-preview-poi]').forEach(card => previewObserver.observe(card));
+        list.querySelectorAll('img').forEach(img=>img.onerror=()=>img.hidden=true);
+        list.onclick = event => {
+          const button = event.target.closest('button');
+          if (button?.dataset.poi) openPlace(button.dataset.poi);
+          else if (button?.classList.contains('directory-cluster-back')) {
+            clusterIds = null;
+            updateResults(items, false);
+            panel.querySelector('.directory-search input')?.focus();
+          } else if (button?.classList.contains('directory-reset')) {
+            clusterIds = null;
+            query = floor = type = range = "";
+            render();
+            panel.querySelector('input')?.focus();
+          }
+        };
+      }
+      if (!updateMarkers) return;
+      const markers = matches.concat(nearby.map(row=>row.p)).filter(p=>[p.x,p.y,p.z].every(Number.isFinite));
+      frameWindow?.navmeOverviewMarkers?.(markers.map(p=>{
+        const building = !activeKey && directory.buildings.find(([key])=>anchor(key)===p);
+        const landmark = !activeKey && directory.landmarks.find(([,pattern])=>findPlace(pattern)===p);
+        return {id:'category:overviewpoi:'+p.id,label:building?.[1] || landmark?.[0] || placeLabel(p),name:placeLabel(p),
+          directoryPlace:!!activeKey, campusLandmark:!!(building || landmark),
+          preferName:landmark?.[0] === "Hostel - Lynch Hall",
+          icon:activeKey ? directory.kind(p)[2] : (landmark?.[2] || 'building2'),
+          color:rgb((activeKey ? CAT[activeKey] : cat(p)).color),anchorPosition:{x:p.x,y:p.y,z:p.z}};
+      }).reverse());
     }
     function openPlace(id) {
       const poi = byId[id];
       if (!poi) return;
-      selectPlace(poi, {fly:true});
+      selectPlace(poi, {fly:false, sheet:"half"});
     }
     function render() {
-      if (drawerDragging) { lastItems = ""; return; }
-      const items = places();
-      const colorFor = poi => rgb((activeKey ? CAT[activeKey] : cat(poi)).color);
+      if (drawerDragging) { lastItems = null; return; }
+      lastItems = fuse;
+      const items = activeKey ? POIS.filter(p=>matchesCategory(p,activeKey)) :
+        isCampus() ? [...directory.buildings.map(([key])=>anchor(key)),
+          ...directory.landmarks.map(([,pattern])=>findPlace(pattern))].filter(Boolean) : [];
+      const campus = isCampus();
+      panel.classList.toggle("campus-directory", campus);
+      panel.classList.toggle("campus-directory-home", campus && !activeKey);
       panel.innerHTML = `
         <button type="button" class="overview-handle" aria-label="Resize Explore campus drawer" aria-expanded="${!collapsed}"><span></span></button>
         <header class="overview-header">
-          <span class="ms" aria-hidden="true">view_in_ar</span>
-          <div><strong>${activeKey ? esc(CHIPS().find(([key]) => key === activeKey)?.[1] || "Places") : "Explore campus"}</strong></div>
-          <button type="button" class="overview-collapse" aria-label="Toggle place list" aria-expanded="${!collapsed}"><span class="overview-count" aria-label="${activeKey ? items.length + ' places' : CHIPS().length + ' categories'}">${activeKey ? items.length : CHIPS().length}</span><span class="ms" aria-hidden="true">${collapsed ? "expand_less" : "expand_more"}</span></button>
+          ${activeKey ? '<button type="button" class="overview-back" aria-label="Back to campus"><span class="ms" aria-hidden="true">arrow_back</span></button>' : campus ? "" : '<span class="ms" aria-hidden="true">apartment</span>'}
+          <h2 class="overview-title">${activeKey ? esc(CHIPS().find(([key]) => key === activeKey)?.[1] || "Places") : "Explore campus"}</h2>
+          <button type="button" class="overview-collapse" aria-label="Toggle place list" aria-expanded="${!collapsed}"><span class="overview-count" ${campus && !activeKey ? "hidden" : ""} aria-label="${activeKey ? items.length + ' places' : CHIPS().length + (isCampus() ? ' buildings' : ' categories')}">${activeKey ? items.length : CHIPS().length}</span><span class="ms" aria-hidden="true">${collapsed ? "expand_less" : "expand_more"}</span></button>
         </header>
         <div class="overview-content">
-          ${activeKey ? '<button type="button" class="overview-back"><span class="ms" aria-hidden="true">arrow_back</span>All categories</button>' : ""}
-          <div class="overview-categories" ${activeKey ? "hidden" : ""} aria-label="Category colors">${CHIPS().map(([key,label]) => categoryCard(key,label)).join("")}</div>
-          <div class="overview-places" ${!activeKey ? "hidden" : ""} aria-label="Mapped places">${items.map((poi,index) =>
-            `<button type="button" data-poi="${esc(poi.id)}" aria-label="Open ${esc(poi.name)}"><b style="background:${colorFor(poi)}">${index+1}</b><span>${esc(poi.name)}</span><span class="ms" aria-hidden="true">chevron_right</span></button>`).join("") || '<p class="muted">No mapped places in this category yet.</p>'}</div>
+          ${activeKey && isCampus() ? directoryControls(items) : ""}
+          <div class="overview-categories" ${activeKey ? "hidden" : ""} aria-label="Explore campus">${activeKey ? "" : CHIPS().map(([key,label]) => categoryCard(key,label)).join("")}</div>
+          ${campus && !activeKey ? '<a class="campus-photo-credits" href="img/campus-buildings/credits.html" target="_blank" rel="noopener">Photo credits</a>' : ""}
+          <div class="overview-places" ${!activeKey ? "hidden" : ""} aria-label="Mapped places"></div>
         </div>`;
       panel.classList.toggle("collapsed", collapsed);
       layoutDrawer();
       bindDrawerHandle();
       previewObserver?.disconnect();
-      panel.querySelectorAll('.overview-card-photo img').forEach(img => { img.onerror = () => { img.hidden = true; }; });
+      panel.querySelectorAll('.overview-card-photo img, .campus-building-icon img').forEach(img => { img.onerror = () => { img.hidden = true; }; });
       previewObserver = new IntersectionObserver(entries => {
         for (const entry of entries) {
           if (!entry.isIntersecting || panel.hidden || collapsed) continue;
           const poi = byId[entry.target.dataset.previewPoi];
-          if (poi) window.MpPreview?.preparePoiCameraImage?.(poi, {isRelevant:() => {
+          if (poi) window.MpPreview?.preparePoiCameraImage?.(poi, {publishedOnly:isCampus(), isRelevant:() => {
             if (!entry.target.isConnected || panel.hidden || collapsed) return false;
             const a=entry.target.getBoundingClientRect(),b=panel.getBoundingClientRect();
             return a.bottom>b.top && a.top<b.bottom;
           }});
         }
-      }, {root:panel.querySelector('.overview-categories'), rootMargin:'40px'});
+      }, {root:panel.querySelector(activeKey ? '.overview-places' : '.overview-categories'), rootMargin:'40px'});
       panel.querySelectorAll('[data-preview-poi]').forEach(card => previewObserver.observe(card));
       panel.querySelector(".overview-collapse").onclick = () => { collapsed = !collapsed; render(); };
-      const choose = key => { activeKey = key; render(); };
+      const choose = key => toggleChip(key || null);
       const back = panel.querySelector(".overview-back");
       if (back) back.onclick = () => choose("");
       panel.querySelectorAll("[data-category]").forEach(button => button.onclick = () => choose(button.dataset.category));
-      panel.querySelectorAll("[data-poi]").forEach(button => button.onclick = () => openPlace(button.dataset.poi));
-      frameWindow.navmeOverviewMarkers(items.map((poi,index) => ({
-        id:"category:overviewpoi:"+poi.id, label:activeKey ? String(index+1) : (/^lynch hall$/i.test(poi.name) ? 'Hostel · Lynch Hall' : poi.name), name:poi.name,
-        numbered:!!activeKey, icon:/library/i.test(poi.name)?'book-open':'building2', color:colorFor(poi), anchorPosition:{x:+poi.x,y:+poi.y,z:+poi.z}
-      })));
+      const input = panel.querySelector('.directory-search input');
+      if (input) bindDirectoryFilters(items,input);
+      updateResults(items);
     }
     window.addEventListener("wf-category-style", () => {
-      activeKey = CHIPS().some(([key]) => key === S.filter) ? S.filter : "";
+      const key = CHIPS().some(([key]) => key === S.filter) ? S.filter : "";
+      if (activeKey !== key) {
+        clusterIds = null;
+        query = floor = type = range = "";
+        drawerFraction = key ? .66 : .36;
+        collapsed = false;
+        activeKey = key;
+      }
+      if (activeKey || (isCampus() && S.filter === ALL_CAT)) collapsed = false;
       if (frameWindow) render();
     });
+    const canPickMapPlace = () => panel && (!panel.hidden ||
+      (S.mode === "place" && overviewDetails && !$("sheet").hidden));
+    window.addEventListener("navme-overview-cluster", event => {
+      if (!activeKey || !canPickMapPlace() || !Array.isArray(event.detail)) return;
+      if (S.mode === "place") {
+        $("sheetClose").click();
+        panel.hidden = false;
+        document.body.classList.add("overview-directory-visible");
+      }
+      clusterIds = new Set(event.detail.filter(id=>byId[id]));
+      if (collapsed) {
+        collapsed = false;
+        render();
+      } else {
+        updateResults(POIS.filter(p=>matchesCategory(p,activeKey)), false);
+      }
+      panel.querySelector('.directory-cluster-back')?.focus({preventScroll:true});
+    });
     window.addEventListener("navme-overview-poi", event => {
-      if (panel && !panel.hidden) openPlace(event.detail);
+      if (canPickMapPlace() && S.mode !== "dir" && S.mode !== "nav") openPlace(event.detail);
     });
     let lastRoute,lastRouteViewer;
     function fitOverview(frame, target) {
@@ -371,15 +599,20 @@ function wfDbg(level, source, message, meta) {
         target.navmeOverheadProgress?.(matching?progress:null);
       }
       if(!overview)lastRouteViewer=null;
-      panel.hidden = !overview || document.body.classList.contains("scan-editor-open") || ["nav","dir","place","journey","meeting","saved"].includes(S.mode);
+      const scopedPlaces = isCampus() && (activeKey || S.filter === ALL_CAT);
+      panel.hidden = !(overview || scopedPlaces) || document.body.classList.contains("scan-editor-open") || ["nav","dir","place","journey","meeting","saved"].includes(S.mode);
       document.body.classList.toggle("overview-directory-visible", !panel.hidden);
-      if (panel.hidden) { document.body.classList.remove('overview-raised'); return; }
-      const key = CHIPS().map(category => category.join()).join("|") + POIS.map(poi => poi.id).join("|");
-      if (frameWindow !== target || key !== lastItems) {
-        frameWindow = target; lastItems = key; render();
+      if (panel.hidden) {
+        panel.querySelector('.directory-filter-popover:popover-open')?.hidePopover();
+        document.body.classList.remove('overview-raised');
+        return;
+      }
+      if (frameWindow !== target || fuse !== lastItems) {
+        frameWindow = target;
+        render();
       }
       syncDrawerControls();
-      fitOverview(frame,target);
+      if (overview) fitOverview(frame,target);
     }, 250);
   }
 
@@ -397,8 +630,6 @@ function wfDbg(level, source, message, meta) {
       }
     };
     wf.catColor = (c) => (CAT[c] || CAT.room).color;
-    buildSearchIndex();
-    POIS.forEach(p => p.tagsText = [cat(p).label, wf.floorLabel(p.floor), p.note || ""].join(" "));
     loadCampus();
     if (window.WFi18n) WFi18n.onChange(() => refreshI18nChrome());
     window.addEventListener("wf-metadata-updated", () => { applyDynamicCategories(); refreshI18nChrome(); });
@@ -431,6 +662,7 @@ function wfDbg(level, source, message, meta) {
     syncViewMode();
     const uiLayer = new wf.esri.GraphicsLayer({ title: "UI markers" }); wf.map2d.add(uiLayer); S.uiLayer = uiLayer;
     applyDynamicCategories();
+    buildSearchIndex();
     initOverviewDirectory();
     buildChips(); bindSearch(); bindDirections(); bindControls(); bindSheet(); bindDrawer(); bindNav();
     wf.onRoute = onRoute;
@@ -446,7 +678,7 @@ function wfDbg(level, source, message, meta) {
       if (S.mode === "home" && $("venueTabPanel")) renderVenueTab();
     });
     window.addEventListener("wf-pois-updated", () => {
-      POIS = wf.pois.slice(); byId = {}; POIS.forEach(p => byId[p.id] = p); buildSearchIndex();
+      POIS = wf.pois.slice(); byId = {}; POIS.forEach(p => { localizePoiDetails(p); byId[p.id] = p; }); buildSearchIndex();
       if (S.mode === "home" && $("venueTabPanel")) { ensureExplore(); renderVenueTab(); }
     });
     document.addEventListener("keydown", (e) => {
@@ -518,7 +750,6 @@ function wfDbg(level, source, message, meta) {
     POIS.forEach(localizePoiDetails);
     buildSearchIndex();
     if (wf && wf.redrawPOIs) try { wf.redrawPOIs(); } catch (_) {}
-    POIS.forEach(p => p.tagsText = [cat(p).label, wf.floorLabel(p.floor), p.note || ""].join(" "));
     buildChips();
     window.dispatchEvent(new Event("wf-category-style"));
     // Floor picker: real-floor buttons show a language-agnostic digit (wf.floorLabel's
@@ -672,7 +903,7 @@ function wfDbg(level, source, message, meta) {
       let html = includeMe ? `<option value="me">${esc(meLabel)}</option>` : `<option value="">—</option>`;
       pois.forEach(p => {
         const sel = selected && selected !== "me" && selected.id === p.id ? " selected" : "";
-        html += `<option value="${esc(p.id)}"${sel}>${esc(p.name)}</option>`;
+        html += `<option value="${esc(p.id)}"${sel}>${esc(placeLabel(p))}</option>`;
       });
       return html;
     };
@@ -713,7 +944,7 @@ function wfDbg(level, source, message, meta) {
     if (placeLab) {
       placeLab.hidden = !(S.place || S.to);
       const nm = $("shPlaceName");
-      if (nm) nm.textContent = (S.place || S.to) ? (S.place || S.to).name : "";
+      if (nm) nm.textContent = nameOf(S.place || S.to);
     }
     fillShareSelects();
     let kind = "view";
@@ -826,11 +1057,7 @@ function wfDbg(level, source, message, meta) {
   function matchesCategory(p, catKey) {
     if (!p) return false;
     if (!catKey || catKey === ALL_CAT) return true;
-    if (/uncc/i.test(meetingBuilding()) && /^department of\b/i.test(p.name || '') && !/biologic/i.test(p.name)) {
-      const buildingCategory = CHIP_KEYS.find(([key]) => key === catKey);
-      if (buildingCategory && /mebane/i.test(buildingCategory[1])) return true;
-      if (buildingCategory && /friday|chhs|student union|woodward|recreation|urec/i.test(buildingCategory[1])) return false;
-    }
+    if (isCampus()) return directory.building(p) === catKey;
     const department = departmentCategories().find(c => c.key === catKey);
     if (department) return department.poiIds.includes(String(p.id));
     const k = normCat(catKey);
@@ -839,11 +1066,11 @@ function wfDbg(level, source, message, meta) {
       (Array.isArray(p.category_ids) && p.category_ids.includes(catKey)) ||
       (Array.isArray(p.categories) && p.categories.some(x => x === catKey || normCat(x) === k));
   }
-  function search(txt, local) {
+  function search(txt, local, scope) {
     txt = (txt || "").trim();
     if (!txt) return null;
     const run = q => {
-      const r = fuse.search(q, { limit: 30 }).map(x => x.item);
+      const r = isCampus() ? fuse(q, scope, 30) : fuse.search(q, { limit: 30 }).map(x => x.item);
       if (!local && rfuse) r.push(...rfuse.search(q, { limit: 10 }).map(x => x.item));
       return r;
     };
@@ -869,7 +1096,15 @@ function wfDbg(level, source, message, meta) {
         acItems.push({ building: b });
         html += `<li role="option" id="ac${acItems.length - 1}"><span class="ic" style="background:rgba(26,115,232,.12)"><span class="ms fill" style="color:var(--blue)">apartment</span></span><span class="t"><b>${esc(buildingDisplayName(b))}</b><div class="s">${esc(b.address || "")}</div></span></li>`;
       });
-      if (!buildings.length) html += `<li class="hdr ac-message" role="presentation">${esc(t("viewer.noMatches", { q: txt }))}</li>`;
+      if (isCampus() && qtxt) {
+        const places = search(txt, false) || [];
+        if (places.length) html += '<li class="hdr" role="presentation">Places</li>';
+        for (const poi of places) {
+          acItems.push({poi});
+          html += itemHtml(poi, false, acItems.length - 1);
+        }
+      }
+      if (!acItems.length) html += `<li class="hdr ac-message" role="presentation">${esc(t("viewer.noMatches", { q: txt }))}</li>`;
       list.innerHTML = html; list.hidden = false; document.body.classList.add("ac-open"); acSel = -1; input.setAttribute("aria-expanded", "true");
       list.querySelectorAll("li[role=option]").forEach((li) => { li.onmousedown = (e) => { e.preventDefault(); pickAc(+li.id.slice(2)); }; });
       const top = $("top").getBoundingClientRect().top, fb = $("searchBox").getBoundingClientRect().bottom;
@@ -883,7 +1118,7 @@ function wfDbg(level, source, message, meta) {
     const localOnly = input !== $("q") || S.uxMode === "places";
     const directionSearch = input === $("fromQ") || input === $("toQ") || !!input.onJourneyPick;
     const selectedCategory = directionSearch ? directionCategories[input.id] : ALL_CAT;
-    let res = search(txt, localOnly);
+    let res = search(txt, localOnly, directionSearch ? p => matchesCategory(p, selectedCategory) : undefined);
     if (directionSearch) {
       res = (res || POIS.slice()).filter(p => matchesCategory(p, selectedCategory));
       syncCategoryButtons(selectedCategory);
@@ -922,7 +1157,7 @@ function wfDbg(level, source, message, meta) {
     const savedMatches = !directionSearch ? savedSearchMatches(txt) : [];
     if (savedMatches.length) {
       html += `<li class="hdr" role="presentation">Saved places</li>`;
-      savedMatches.forEach(item => { acItems.push({ saved: item }); html += `<li role="option" id="ac${acItems.length - 1}" aria-label="${esc(item.label || item.name)}"><span class="ic" style="background:rgba(26,115,232,.12)"><span class="ms fill">bookmark</span></span><span class="t"><b>${esc(item.label || item.name)}</b><div class="s">Saved place · ${esc(item.category || "Scan point")}</div></span></li>`; });
+      savedMatches.forEach(item => { acItems.push({ saved: item }); html += `<li role="option" id="ac${acItems.length - 1}" aria-label="${esc(savedPlaceLabel(item))}"><span class="ic" style="background:rgba(26,115,232,.12)"><span class="ms fill">bookmark</span></span><span class="t"><b>${esc(savedPlaceLabel(item))}</b><div class="s">Saved place · ${esc(item.category || "Scan point")}</div></span></li>`; });
     }
     if (!html) {
       list.innerHTML = "";
@@ -940,8 +1175,8 @@ function wfDbg(level, source, message, meta) {
   }
   function itemHtml(p, hist, i) {
     const c = cat(p);
-    return `<li role="option" id="ac${i}" aria-label="${esc(p.name)}"><span class="ic ${hist ? "hist" : ""}" style="${hist ? "" : "background:" + rgb(c.color)}"><span class="ms ${hist ? "" : "fill"}">${hist ? "history" : c.icon}</span></span>
-      <span class="t"><b>${esc(p.name)}</b>${p.code && p.code !== p.name ? '<div class="s">'+esc(p.code)+'</div>' : ""}</span></li>`;
+    return `<li role="option" id="ac${i}" aria-label="${esc(placeLabel(p))}"><span class="ic ${hist ? "hist" : ""}" style="${hist ? "" : "background:" + rgb(c.color)}"><span class="ms ${hist ? "" : "fill"}">${hist ? "history" : c.icon}</span></span>
+      <span class="t"><b>${esc(placeLabel(p))}</b>${p.code && p.code !== p.name && p.code !== placeLabel(p) ? '<div class="s">'+esc(p.code)+'</div>' : ""}</span></li>`;
   }
   function moveAc(d) {
     const lis = $("acList").querySelectorAll("li[role=option]"); if (!lis.length) return;
@@ -958,9 +1193,9 @@ function wfDbg(level, source, message, meta) {
       return;
     }
     if (it.building) { enterBuilding(it.building.slug); return; }
-    if (it.saved) { const p = it.saved.is_scan_point ? savedScanPointPlace(it.saved) : byId[it.saved.id]; if (p) { target.value = p.name; selectPlace(p, { fly: true }); } return; }
+    if (it.saved) { const p = it.saved.is_scan_point ? savedScanPointPlace(it.saved) : byId[it.saved.id]; if (p) { target.value = placeLabel(p); selectPlace(p, { fly: true }); } return; }
     if (it.poi && it.poi._remote) { goBuilding(it.poi._remote.slug, it.poi.id); return; }
-    if (target === $("q")) { if (it.poi) { pushRecent(it.poi.id); target.value = it.poi.name; target.blur(); setUxMode("places"); selectPlace(it.poi, { fly: true }); } }
+    if (target === $("q")) { if (it.poi) { pushRecent(it.poi.id); target.value = placeLabel(it.poi); target.blur(); setUxMode("places"); selectPlace(it.poi, { fly: true }); } }
     else {
       const activeJourney=isJourneyLeg();
       const which = target === $("fromQ") ? "from" : "to";
@@ -1050,7 +1285,7 @@ function wfDbg(level, source, message, meta) {
   }
   function buildChips() {
     const chips = CHIPS();
-    const chipsHtml = chips.map(([c, l]) => chipBtnHtml(c, l, CAT[c].icon, rgb(CAT[c].color))).join("");
+    const chipsHtml = chips.map(([c, l]) => chipBtnHtml(esc(c), esc(l), CAT[c].icon, rgb(CAT[c].color))).join("");
     $("chips").innerHTML = allChipHtml() + chipsHtml;
     bindCategoryButtons($("chips"));
     syncCategoryButtons(S.mode === "dir" ? directionCategories[S.dirFocus === "from" ? "fromQ" : "toQ"] : S.filter);
@@ -1106,6 +1341,11 @@ function wfDbg(level, source, message, meta) {
     if (!key) return;
     // A marker always opens the category list; it never toggles it off or picks a destination.
     S.filter = null;
+    if (isCampus()) {
+      const building = key.replace(/\s+/g, ' ');
+      if (CHIPS().some(([id])=>id===building)) toggleChip(building);
+      return;
+    }
     toggleChip(key, new Set(poiIds.map(String)));
   }
   function categoryMarkerContext() {
@@ -1122,12 +1362,23 @@ function wfDbg(level, source, message, meta) {
   function toggleChip(c, memberIds) {
     // Category choices are navigation, not on/off toggles: tapping the active category
     // must reliably reopen its POI list instead of unexpectedly returning home.
+    if (isCampus()) {
+      closeAc();
+      $("q").value = CHIPS().find(([key])=>key===c)?.[1] || "";
+      $("btnClearQ").hidden = !$("q").value;
+    }
     S.filter = c;
     document.querySelectorAll("#chips .chip[data-cat]").forEach(b => { const on = b.dataset.cat === S.filter; b.classList.toggle("on", on); b.setAttribute("aria-pressed", on); });
     window.dispatchEvent(new Event("wf-category-style"));
     const showingAll = S.filter === ALL_CAT;
     wf.poiFilter = (S.filter && !showingAll && !departmentCategories().some(c => c.key === S.filter)) ? new Set([S.filter]) : null; wf.redrawPOIs();
     if (!S.filter) { S.categoryPoiIds = null; showHome(); return; }
+    if (isCampus() && (showingAll || CHIPS().some(([key])=>key===c))) {
+      S.categoryPoiIds = null;
+      S.mode = "list";
+      closeSheet();
+      return;
+    }
     if (showingAll) {
       S.categoryPoiIds = null;
       S.mode = "list"; showCategoryDirectory("half");
@@ -1157,22 +1408,43 @@ function wfDbg(level, source, message, meta) {
   }
   function showCategoryList(items, title, state) {
     if (S.filter === ALL_CAT && S.mode !== "dir") { showCategoryDirectory(state); return; }
+    if (S.mode === "dir" && isCampus()) {
+      const rows = items.map(p => directoryResult(p, null, false)).join("");
+      setSheet(`<header class="campus-picker-heading"><button type="button" id="campusPickerBack" aria-label="Back to Explore campus"><span class="ms" aria-hidden="true">arrow_back</span></button><h2>${esc(title)}</h2></header>
+        <div class="campus-picker-results">${rows || '<p>No mapped places in this building.</p>'}</div>`, state || "half");
+      const body = $("sheetBody");
+      $("sheet").classList.add("category-list");
+      $("campusPickerBack").onclick = () => {
+        directionCategories[S.dirFocus === "to" ? "toQ" : "fromQ"] = ALL_CAT;
+        syncCategoryButtons(ALL_CAT);
+        showCategoryDirectory("half");
+        body.querySelector(".campus-building-row")?.focus({preventScroll:true});
+      };
+      bindList();
+      return;
+    }
     const department = departmentCategories().find(c => c.key === S.filter || c.name === title);
     const note = department ? `<p class="muted department-note">${items.length ? "Related campus places · draft grouping, not department office locations." : "No confirmed location mapped yet. This department is listed in the campus vision."}</p>` : "";
     setSheet(note + listHtml(items, title), state || "half");
     $("sheet").classList.add("category-list");
-    bindList(items);
+    bindList();
   }
   function showCategoryDirectory(state) {
+    const campusPicker = S.mode === "dir" && isCampus();
     const rows = CHIPS().map(([key, label]) => {
+      const count = POIS.filter(p => matchesCategory(p, key)).length;
+      if (campusPicker) return campusBuildingRow(key, label, count);
       const style = CAT[key];
-      return `<li><button type="button" class="category-choice" data-list-category="${esc(key)}"><span class="ms" style="color:${rgb(style.color)}" aria-hidden="true">${esc(style.icon)}</span><span>${esc(label)}<small class="department-count">${POIS.filter(p => matchesCategory(p, key)).length} places</small></span></button></li>`;
+      return `<li><button type="button" class="category-choice" data-category="${esc(key)}"><span class="ms" style="color:${rgb(style.color)}" aria-hidden="true">${esc(style.icon)}</span><span>${esc(label)}<small class="department-count">${count} places</small></span></button></li>`;
     }).join("");
-    setSheet(`<h1 class="pname">${esc(t("viewer.allCategories") || "All")}</h1><ul class="category-directory">${rows}</ul>`, state || "half");
+    setSheet(campusPicker
+      ? `<header class="campus-picker-heading"><h2>Explore campus</h2></header><div class="campus-picker-results">${rows}</div>`
+      : `<h1 class="pname">${esc(t("viewer.allCategories") || "All")}</h1><ul class="category-directory">${rows}</ul>`, state || "half");
     $("sheet").classList.add("category-list");
-    $("sheetBody").querySelectorAll("[data-list-category]").forEach(button => {
+    $("sheetBody").querySelectorAll(".campus-building-icon img").forEach(img => { img.onerror = () => { img.hidden = true; }; });
+    $("sheetBody").querySelectorAll("[data-category]").forEach(button => {
       button.onclick = () => {
-        const key = button.dataset.listCategory;
+        const key = button.dataset.category;
         if (S.mode === "dir") {
           const input = $(S.dirFocus === "to" ? "toQ" : "fromQ");
           if (input) directionCategories[input.id] = key;
@@ -1180,6 +1452,7 @@ function wfDbg(level, source, message, meta) {
           const items = POIS.filter(p => matchesCategory(p, key));
           const title = (CHIPS().find(x => x[0] === key) || [, key])[1];
           showCategoryList(items, title, "half");
+          if (campusPicker) $("campusPickerBack")?.focus({preventScroll:true});
           return;
         }
         toggleChip(key);
@@ -1189,12 +1462,12 @@ function wfDbg(level, source, message, meta) {
   function listHtml(items, title) {
     if (!items.length) return `<h1 class="pname">${esc(title)}</h1><div class="warn"><span class="ms">info</span><div>${esc(t("viewer.noMappedYet", { title: title.toLowerCase() }))}</div></div>`;
     return `<h1 class="pname">${esc(title)} <span class="muted">(${items.length})</span></h1><ul class="list">` + items.map(p => { const c = cat(p);
-      return `<li data-id="${p.id}" tabindex="0" role="button" aria-label="${esc(p.name)}"><span class="ic" style="background:${rgb(c.color)}"><span class="ms fill">${c.icon}</span></span><div style="flex:1;min-width:0"><div>${esc(p.name)}</div></div>${sfBadge(p, true)}</li>`; }).join("") + "</ul>";
+      return `<li data-id="${esc(p.id)}" tabindex="0" role="button" aria-label="${esc(placeLabel(p))}"><span class="ic" style="background:${rgb(c.color)}"><span class="ms fill">${c.icon}</span></span><div style="flex:1;min-width:0"><div>${esc(placeLabel(p))}</div></div>${sfBadge(p, true)}</li>`; }).join("") + "</ul>";
   }
-  function bindList(items) {
-    $("sheetBody").querySelectorAll(".list li").forEach(li => {
+  function bindList() {
+    $("sheetBody").querySelectorAll(".list li, .campus-picker-results [data-poi]").forEach(li => {
       const go = () => {
-        const p = byId[li.dataset.id];
+        const p = byId[li.dataset.id ?? li.dataset.poi];
         if (!p) return;
         if (S.mode === "dir") {
           const which = S.dirFocus === "to" ? "to" : "from";
@@ -1214,7 +1487,7 @@ function wfDbg(level, source, message, meta) {
         selectPlace(p, { fly: true });
       };
       li.onclick = go;
-      li.onkeydown = (e) => { if (e.key === "Enter") go(); };
+      if (li.tagName === "LI") li.onkeydown = (e) => { if (e.key === "Enter") go(); };
     });
   }
 
@@ -1296,7 +1569,7 @@ function wfDbg(level, source, message, meta) {
     }
     return out.slice(0, limit);
   }
-  function poiGalleryUrls(p, shop, limit) {
+  function poiGalleryUrls(p, shop, limit, includeNearby = true) {
     const cameraPhoto=window.MpPreview?.poiCameraImage?.(p?.id);
 
 
@@ -1319,7 +1592,7 @@ function wfDbg(level, source, message, meta) {
     }
     add(shop && shop.cover_image_url);
     if (shop && Array.isArray(shop.gallery_images)) shop.gallery_images.forEach(add);
-    nearbyThumbs(p, limit || 8).forEach(add);
+    if (includeNearby) nearbyThumbs(p, limit || 8).forEach(add);
     return urls.slice(0, limit || 8);
   }
   /** 09:00 -> "9:00 AM". Falsy input (e.g. a closed day's null open/close) -> "". */
@@ -1462,14 +1735,15 @@ function wfDbg(level, source, message, meta) {
     const host=$('sheetBody')?.querySelector('[data-poi-camera-photo]');
     if(!photo?.url||!host||host.dataset.poiCameraPhoto!==event.detail.id)return;
     const scroll = host.querySelector('.poi-photo-cards')?.scrollLeft || 0;
-    host.innerHTML = poiGalleryHtml(S.place, poiGalleryUrls(S.place, (WF.shopsByPoiId || {})[S.place.id], 8));
+    host.innerHTML = poiGalleryHtml(S.place, poiGalleryUrls(S.place, (WF.shopsByPoiId || {})[S.place.id], 8, !isCampus()));
+    host.hidden = !host.firstElementChild;
     const strip = host.querySelector('.poi-photo-cards');
     if (strip) strip.scrollLeft = scroll;
   });
   function poiGalleryHtml(p, urls) {
     if (!urls.length) return '';
-    return `<img class="photo poi-main-photo" src="${esc(urls[0])}" alt="${esc(p.name)}" decoding="async">
-      ${urls.length > 1 ? `<div class="poi-photo-cards" role="region" tabindex="0" aria-label="More photos of ${esc(p.name)}">${urls.slice(1).map((url, i) => `<figure class="poi-photo-card"><img src="${esc(url)}" alt="${esc(p.name)} — nearby view ${i+1}" loading="lazy" decoding="async"></figure>`).join('')}</div>` : ''}`;
+    return `<img class="photo poi-main-photo" src="${esc(urls[0])}" alt="${esc(placeLabel(p))}" decoding="async">
+      ${urls.length > 1 ? `<div class="poi-photo-cards" role="region" tabindex="0" aria-label="More photos of ${esc(placeLabel(p))}">${urls.slice(1).map((url, i) => `<figure class="poi-photo-card"><img src="${esc(url)}" alt="${esc(placeLabel(p))} — nearby view ${i+1}" loading="lazy" decoding="async"></figure>`).join('')}</div>` : ''}`;
   }
   function poiDescription(p, shop) {
     const authored = [p?.description, p?.note, shop?.description].find(value => String(value || "").trim());
@@ -1482,38 +1756,39 @@ function wfDbg(level, source, message, meta) {
     return data?.building === building ? data.pois?.[String(p?.id)] : null;
   }
 
-  let overviewSelection=0;
+  let overviewDetails=false;
   function selectPlace(p, o = {}) {
-    if(o.fly!==false && document.body.classList.contains('overview-directory-visible') && window.MpPreview?.focusPoi){
-      const selection=++overviewSelection;
-      window.MpPreview.focusPoi(p,{instant:true}).then(ok=>{
-        if(selection!==overviewSelection)return;
-        if(ok)selectPlace(p,{...o,fly:false});
-        else toast('This panorama could not load. Please try again.');
-      }).catch(()=>{if(selection===overviewSelection)toast('This panorama could not load. Please try again.');});
-      return;
+    if (S.mode !== "place") overviewDetails = document.body.classList.contains("overview-directory-visible");
+    if (overviewDetails) {
+      o = {...o,fly:false};
+      $("overviewDirectory").querySelector('.directory-filter-popover:popover-open')?.hidePopover();
+      $("overviewDirectory").hidden = true;
+      document.body.classList.remove("overview-directory-visible","overview-raised");
     }
-
     if (window.WFViewerLifecycle) window.WFViewerLifecycle.record("navigation", {action:o.fly === false ? "poi-details" : "poi-select"});
     if (typeof window !== "undefined" && window.WFPlanViewer) window.dispatchEvent(new CustomEvent("wf-place-selected", {detail: {id: String(p.id)}}));
     S.place = p; S.mode = "place"; document.body.classList.remove("dir");
-    $("q").value = p.name; $("btnClearQ").hidden = false;
+    $("q").value = placeLabel(p); $("btnClearQ").hidden = false;
     if (p.floor !== wf.currentFloor()) wf.setFloor(p.floor);
     markPlace(p);
     const shop = (window.WF.shopsByPoiId || {})[String(p.id)] || null;
-    const c = cat(p), galleryUrls = poiGalleryUrls(p, shop, 8);
+    const galleryUrls = poiGalleryUrls(p, shop, 8, !isCampus());
     const description = poiDescription(p, shop);
+    const building = isCampus() && CHIPS().find(([key])=>key===directory.building(p));
+    const detailFloor = isCampus() ? directory.locationDetail(p) : visitorFloor(p);
     setSheet(`
-      <h1 class="pname">${esc(shop ? shop.name : p.name)}</h1>
-      ${sfBadge(p)}
+      <h1 class="pname">${esc(isCampus() || p.display_name ? placeLabel(p) : shop ? shop.name : p.name)}</h1>
+      ${building ? `<div class="directory-location">${esc(building[1])} · ${esc(detailFloor || "Floor unverified")}</div>` : ""}
+      ${p.step_free_from_parking == null ? "" : sfBadge(p)}
       <div class="actions actions-row1">
         <button class="pill primary pill-sm" id="pDir"><span class="ms fill">directions</span>${esc(t("viewer.directions"))}</button>
         <button class="pill pill-sm" id="p3d"><span class="ms">view_in_ar</span>${esc(isMpMode() ? (t("viewer.viewInAr") || "View in AR") : t("viewer.viewIn3d"))}</button>
         <button class="pill pill-sm pill-icon" id="pSave" aria-label="Save place" title="Save place"><span class="ms">bookmark_border</span></button>
         <button class="pill pill-sm pill-icon" id="pShare" aria-label="${esc(t("viewer.share"))}" title="${esc(t("viewer.share"))}"><span class="ms">share</span></button>
       </div>
-      <div data-poi-camera-photo="${esc(p.id)}">${poiGalleryHtml(p, galleryUrls)}</div>
+
       ${description ? `<details class="poi-description" open><summary>About this place</summary><p>${esc(description)}</p></details>` : ""}
+      <div data-poi-camera-photo="${esc(p.id)}" ${galleryUrls.length ? "" : "hidden"}>${poiGalleryHtml(p, galleryUrls)}</div>
       ${shop ? shopSectionHtml(shop) : ""}
       <ul class="facts">
         <li><span class="ms">location_on</span><div>${p.code && p.code !== p.name ? esc(p.code) : ""}<div class="muted">${esc(WF.cfg.name || "")}${WF.cfg.address ? ", " + esc(WF.cfg.address) : ""}</div></div></li>
@@ -1946,7 +2221,7 @@ function wfDbg(level, source, message, meta) {
   }
   function nameOf(x) {
     if (x === "me") return (S.locMeta && S.locMeta.label) || t("viewer.currentLocation");
-    return x ? x.name : "";
+    return x ? (isCampus() ? placeLabel(x) : x.name) : "";
   }
   function directionFieldLabel(x) {
     return nameOf(x);
@@ -1999,7 +2274,7 @@ function wfDbg(level, source, message, meta) {
       syncDirFields();
       computeRoute();
       mpFocusSelection("from");
-      toast("From · " + p.name);
+      toast("From · " + nameOf(p));
       if (!S.to) {
         S.dirFocus = "to";
         try { $("toQ").focus(); } catch (e) { }
@@ -2009,7 +2284,7 @@ function wfDbg(level, source, message, meta) {
       syncDirFields();
       computeRoute();
       mpFocusSelection("to");
-      toast("To · " + p.name);
+      toast("To · " + nameOf(p));
     }
   }
 
@@ -2112,7 +2387,7 @@ function wfDbg(level, source, message, meta) {
     return Object.assign({}, S.route, {
       _fromPoi: S.from === 'me' ? null : S.from,
       _toPoi: S.to,
-      _destName: S.to && S.to.name ? S.to.name : null,
+      _destName: nameOf(S.to) || null,
       _fromName: S.from === "me" ? "Your Location" : (S.from && S.from.name ? S.from.name : null),
       _navSteps: S.navSteps,
       _destXYZ: (S.to && S.to !== "me" && S.to.expected_x != null) ? { x: S.to.expected_x, y: S.to.expected_y, z: S.to.expected_z }
@@ -2444,7 +2719,7 @@ function wfDbg(level, source, message, meta) {
    *  which is why Next sometimes flew backward, and had no adjacency guarantee, which
    *  is why a single click could skip over many real scan points at once). */
   async function mpNavStep(delta) {
-    if (!window.MpPreview || !window.MpPreview.totalSweepStops) return;
+    if (arrivedAnnounced || !window.MpPreview || !window.MpPreview.totalSweepStops) return;
     const total = window.MpPreview.totalSweepStops();
     if (!total) { navGo(S.navI + delta); return; }
     const cur = window.MpPreview.currentSweepIndex();
@@ -2539,17 +2814,13 @@ function wfDbg(level, source, message, meta) {
     }
     navGo(S.navSteps.length > 1 ? 1 : 0);
   }
-  /** Fires the shared "Destination reached" card (with thumbs up/down route feedback)
-   *  exactly once per nav session — mp-mode (Start Preview) only; see call sites. Same
-   *  card Walkthrough Wayfinding and Tour interior show, for a consistent arrival
-   *  moment everywhere. */
   let arrivedAnnounced = false;
   function announceArrivalOnce() {
     if (arrivedAnnounced) return;
     arrivedAnnounced = true;
     if (window.wfShowArrivalCard) {
       window.wfShowArrivalCard({
-        name: nameOf(S.to), context: "start_preview",
+        name: S.to ? placeLabel(S.to) : "", context: "start_preview",
         fromName: nameOf(S.from), toName: nameOf(S.to),
         onDone: () => exitNav(),
       });
@@ -2614,6 +2885,7 @@ function wfDbg(level, source, message, meta) {
     // final landing triggers the arrival card in updateMpRemaining().
   }
   function navGo(i) {
+    if (arrivedAnnounced) return;
     updateNavBannerChrome(i);
     const n = S.navSteps.length; i = S.navI;
     const s = S.navSteps[i], prev = S.navSteps[Math.max(0, i - 1)];
@@ -2642,7 +2914,7 @@ function wfDbg(level, source, message, meta) {
       else v.goTo({ center: [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2], zoom: TOUR_ZOOM, rotation: 0 }, { duration: 800 }).catch(() => { });
       placeMe();
     }
-    if (s.type === "arrive" && !isMpMode()) toast(t("viewer.youArrived", { name: nameOf(S.to) }));
+    if (s.type === "arrive" && !isMpMode()) announceArrivalOnce();
   }
   function exitNav() {
     ++walkLoadGeneration;
@@ -3258,6 +3530,7 @@ function wfDbg(level, source, message, meta) {
       body.append(pinned,content);
     }
 
+    $("sheet").classList.toggle("campus-place-details", isCampus() && Boolean(body.querySelector("#pDir")));
     $("sheet").classList.toggle("route-summary", !!$("sheetBody").querySelector(".route-mode-tabs"));
     $("sheet").classList.toggle("venue-info", !!$("sheetBody").querySelector(".venue-panel"));
     $("sheet").hidden = false;
@@ -3293,6 +3566,15 @@ function wfDbg(level, source, message, meta) {
     h.addEventListener("click",()=>{if(isDesk())expandOrCycle();});
     h.addEventListener("pointercancel",()=>{y0=null;sh.classList.remove("dragging");setSheetState(sh.dataset.state||"half");});
     $("sheetClose").onclick = () => {
+      if (S.mode === "place" && overviewDetails) {
+        overviewDetails = false;
+        clearSelection();
+        closeSheet();
+        S.mode = S.filter ? "list" : "home";
+        $("q").value = CHIPS().find(([key])=>key===S.filter)?.[1] || "";
+        $("btnClearQ").hidden = !$("q").value;
+        return;
+      }
       if((S.mode==="dir" && S.route) || (S.mode==="place" && S.place)){
         setSheetState("collapsed");h.focus({preventScroll:true});return;
       }
@@ -3492,8 +3774,10 @@ function wfDbg(level, source, message, meta) {
       }
       journey.autoPreview=false;
     }
-    showArrivalCard({context:'tour_interior',name:event.detail?.toName || nameOf(S.to),
-      fromName:event.detail?.fromName || nameOf(S.from),toName:event.detail?.toName || nameOf(S.to)});
+    const destination = byId[event.detail?.destinationPoiId] || S.to;
+    showArrivalCard({context:'tour_interior',name:destination ? placeLabel(destination) : event.detail?.toName,
+      fromName:event.detail?.fromName || nameOf(S.from),toName:event.detail?.toName || nameOf(S.to),
+      onDone: () => window.MpPreview?.close?.()});
   });
 
   function meetingBuilding() { return WF.building?.slug || WF.cfg?.slug || pageQuery().get('b') || ''; }
@@ -3527,7 +3811,7 @@ function wfDbg(level, source, message, meta) {
     }
     return [...places.values()].sort((a,b)=>a.name.localeCompare(b.name));
   }
-  function placeOptions(places) { return places.map(p=>`<option value="${esc(p.id)}">${esc(p.name)}</option>`).join(''); }
+  function placeOptions(places) { return places.map(p=>`<option value="${esc(p.id)}">${esc(placeLabel(p))}</option>`).join(''); }
   async function captureMeetingScan() {
     const point=await window.MpPreview?.currentScanPoint?.();
     if(!point || point.scanId==null)throw new Error('Open a walkthrough scanpoint first, then try again.');
@@ -3613,8 +3897,8 @@ function wfDbg(level, source, message, meta) {
         <div class="journey-heading"><span class="ms journey-heading-icon" aria-hidden="true">route</span><div><h1 id="journeyTitle">Your journey</h1><p>${journeyDraft.length ? `${journeyDraft.length} stops · in your chosen order` : 'One journey. All your campus stops.'}</p></div></div>
         <ol class="journey-stops" aria-label="Stops in travel order">${journeyDraft.map((p,i)=>`<li class="journey-stop">
           <span class="journey-stop-marker ${i===0?'origin':''}" aria-hidden="true">${i===0?'':i}</span>
-          <div class="journey-stop-name"><span>${i===0?'Starting point':i===journeyDraft.length-1?'Destination':`Stop ${i}`}</span><strong>${esc(p.name)}</strong></div>
-          <div class="journey-stop-controls"><button data-journey-up="${i}" ${i===0?'disabled':''} aria-label="Move ${esc(p.name)} up"><span class="ms" aria-hidden="true">arrow_upward</span></button><button data-journey-down="${i}" ${i===journeyDraft.length-1?'disabled':''} aria-label="Move ${esc(p.name)} down"><span class="ms" aria-hidden="true">arrow_downward</span></button><button data-journey-remove="${i}" aria-label="Remove ${esc(p.name)}"><span class="ms" aria-hidden="true">close</span></button></div></li>`).join('')}</ol>
+          <div class="journey-stop-name"><span>${i===0?'Starting point':i===journeyDraft.length-1?'Destination':`Stop ${i}`}</span><strong>${esc(placeLabel(p))}</strong></div>
+          <div class="journey-stop-controls"><button data-journey-up="${i}" ${i===0?'disabled':''} aria-label="Move ${esc(placeLabel(p))} up"><span class="ms" aria-hidden="true">arrow_upward</span></button><button data-journey-down="${i}" ${i===journeyDraft.length-1?'disabled':''} aria-label="Move ${esc(placeLabel(p))} down"><span class="ms" aria-hidden="true">arrow_downward</span></button><button data-journey-remove="${i}" aria-label="Remove ${esc(placeLabel(p))}"><span class="ms" aria-hidden="true">close</span></button></div></li>`).join('')}</ol>
         ${!journeyDraft.length?'<div class="journey-empty"><span class="ms" aria-hidden="true">trip_origin</span>Choose a starting point, then add your destinations.</div>':''}
         <div class="journey-panel">
           <label class="journey-field" for="journeyPlace">Campus locations<select id="journeyPlace">${placeOptions(places)}</select></label>
@@ -3689,6 +3973,11 @@ function wfDbg(level, source, message, meta) {
       return out;
     } catch (_) { return []; }
   }
+  function savedPlaceLabel(item) {
+    const p = byId[item.id];
+    if (p && (!item.label || item.label === item.name)) return placeLabel(p);
+    return item.label || item.name;
+  }
   function savedSearchMatches(query) {
     if (!accountSession()?.phone) return [];
     const q = String(query || "").trim().toLowerCase();
@@ -3702,7 +3991,7 @@ function wfDbg(level, source, message, meta) {
   function savePlace(p, label) {
     const id = savedPlaceId(p);
     const items = savedPlaces().filter(x => String(x.id) !== id);
-    items.unshift({ id, name: p.name, label: label || p.name, category: p.is_scan_point ? "Scan point" : cat(p).label, floor: p.floor || "", code: p.code || "", x: p.x, y: p.y, z: p.z, rotation: p.rotation || null, scanId: p.scanId || null, is_scan_point: !!p.is_scan_point, savedAt: Date.now() });
+    items.unshift({ id, name: p.name, label: label || placeLabel(p), category: p.is_scan_point ? "Scan point" : cat(p).label, floor: p.floor || "", code: p.code || "", x: p.x, y: p.y, z: p.z, rotation: p.rotation || null, scanId: p.scanId || null, is_scan_point: !!p.is_scan_point, savedAt: Date.now() });
     const value = JSON.stringify(items.slice(0, 50));
     localStorage.setItem(savedPlacesKey(), value);
     const phoneKey = savedPlacesPhoneKey();
@@ -3792,7 +4081,7 @@ function wfDbg(level, source, message, meta) {
       const c = cat(p), removeLabel = t("viewer.removeRecentSearch", {name: p.name});
       return `<li><button type="button" class="recent-open" data-recent-open="${esc(p.id)}">
         <span class="ic" style="background:${rgb(c.color)}"><span class="ms fill" aria-hidden="true">${esc(c.icon)}</span></span>
-        <span class="recent-text"><span>${esc(p.name)}</span></span></button>
+        <span class="recent-text"><span>${esc(placeLabel(p))}</span></span></button>
         <button type="button" class="ib recent-remove" data-remove-recent="${esc(p.id)}" aria-label="${esc(removeLabel)}" title="${esc(removeLabel)}"><span aria-hidden="true">×</span></button></li>`;
     }).join("");
     setSheet(title + (items.length ? `<ul class="list recent-list">${rows}</ul>`
@@ -3970,43 +4259,50 @@ function wfDbg(level, source, message, meta) {
     } catch (_) { /* ignore */ }
   }
   function hideArrivalCard() {
-    const el = $("wfArrivedCard");
-    if (el) el.remove();
+    $("wfArrivedCard")?.remove();
+    document.body.classList.remove("route-arrived");
   }
   /** opts: { name, context, fromName, toName, onDone } */
   function showArrivalCard(opts) {
     opts = opts || {};
     hideArrivalCard();
     arrivalFeedbackGiven = false;
-    const isRoutePreview = opts.context === "tour_interior";
-    const arrivalTitle = isRoutePreview
-      ? (t("viewer.routePreviewEnded") || "Route Preview Ended")
-      : (t("viewer.destinationReached") || "Destination reached");
-    const el = document.createElement("div");
+    const titleKey = "viewer.arrivalHeadline";
+    const localizedTitle = t(titleKey);
+    const arrivalTitle = localizedTitle && localizedTitle !== titleKey ? localizedTitle : "You’ve arrived";
+    const destination = isCampus() ? directory.withoutRoomSuffix(opts.name) : opts.name;
+    const el = document.createElement("dialog");
     el.id = "wfArrivedCard";
     el.className = "wf-arrived";
-    el.setAttribute("role", "alertdialog");
-    el.setAttribute("aria-modal", "false");
+    el.setAttribute("aria-labelledby", "wfArrivedTitle");
+    if (destination) el.setAttribute("aria-describedby", "wfArrivedDestination");
     el.innerHTML = `
       <div class="wf-arrived-card">
-        <div class="wf-arrived-ic" aria-hidden="true">&#x2713;</div>
-        <strong class="wf-arrived-title">${esc(arrivalTitle)}</strong>
-        <span class="wf-arrived-name">${opts.name ? esc(t("viewer.youArrived", { name: opts.name }) || ("You have arrived at " + opts.name + ".")) : ""}</span>
+        <header class="wf-arrived-header">
+          <span class="ms wf-arrived-ic" aria-hidden="true">check</span>
+          <div>
+            <h2 class="wf-arrived-title" id="wfArrivedTitle">${esc(arrivalTitle)}</h2>
+            ${destination ? `<p id="wfArrivedDestination" class="wf-arrived-destination">${esc(destination)}</p>` : ""}
+          </div>
+        </header>
+        <div class="wf-arrived-actions">
+          <button class="wf-arrived-done" type="button" autofocus>Plan another route<span class="ms" aria-hidden="true">arrow_forward</span></button>
+          <button class="wf-arrived-explore" type="button">${isCampus() ? "Explore campus" : "Explore places"}</button>
+        </div>
         <div class="wf-arrived-feedback">
-          <span class="wf-arrived-feedback-lbl">${esc(t("viewer.howWasRoute") || "How was this route?")}</span>
+          <span class="wf-arrived-feedback-lbl" aria-live="polite">${esc(t("viewer.howWasRoute") || "How was this route?")}</span>
           <div class="wf-arrived-thumbs">
-            <button type="button" class="wf-thumb" data-rating="up" aria-label="${esc(t("viewer.thumbsUp") || "Good route")}"><span class="ms">thumb_up</span></button>
-            <button type="button" class="wf-thumb" data-rating="down" aria-label="${esc(t("viewer.thumbsDown") || "Bad route")}"><span class="ms">thumb_down</span></button>
+            <button type="button" class="wf-thumb" data-rating="up" aria-label="${esc(t("viewer.thumbsUp") || "Good route")}"><span class="ms" aria-hidden="true">thumb_up</span></button>
+            <button type="button" class="wf-thumb" data-rating="down" aria-label="${esc(t("viewer.thumbsDown") || "Bad route")}"><span class="ms" aria-hidden="true">thumb_down</span></button>
           </div>
         </div>
-        <button class="wf-arrived-done" type="button">${esc(t("viewer.done") || "Done")}</button>
       </div>`;
     document.body.appendChild(el);
     if (journey && S.to?.id === journey.stops[journey.index+1]?.id && journey.index+2<journey.stops.length) {
       const next=document.createElement('button');
-      next.className='pill primary'; next.textContent='Continue to '+journey.stops[journey.index+2].name;
+      next.type='button'; next.className='wf-arrived-next'; next.textContent='Continue to '+nameOf(journey.stops[journey.index+2]);
       next.onclick=()=>{ hideArrivalCard(); window.MpPreview?.close?.(); if(S.mode==='nav')exitNav(); journey.index++; runJourneyLeg(); };
-      el.querySelector('.wf-arrived-card').appendChild(next);
+      el.querySelector('.wf-arrived-actions').prepend(next);
     }
     el.querySelectorAll(".wf-thumb").forEach(btn => {
       btn.onclick = () => {
@@ -4019,11 +4315,28 @@ function wfDbg(level, source, message, meta) {
         if (lbl) lbl.textContent = t("viewer.thanksForFeedback") || "Thanks for the feedback!";
       };
     });
-    const doneBtn = el.querySelector(".wf-arrived-done");
-    if (doneBtn) doneBtn.onclick = () => {
+    function leaveArrival(planRoute) {
       hideArrivalCard();
-      if (typeof opts.onDone === "function") opts.onDone();
-    };
+      opts.onDone?.();
+      journey = null;
+      S.from = S.to = null;
+      S.locMeta = null;
+      if (S.mode === "dir") closeDirections();
+      if (planRoute) {
+        S.from = wf.lastLoc ? "me" : null;
+        openDirections();
+      } else if (isCampus()) {
+        toggleChip(ALL_CAT);
+        $("chips").querySelector(`.chip[data-cat="${ALL_CAT}"]`)?.focus();
+      } else {
+        showHome();
+      }
+    }
+    el.querySelector(".wf-arrived-done").onclick = () => leaveArrival(true);
+    el.querySelector(".wf-arrived-explore").onclick = () => leaveArrival(false);
+    el.oncancel = event => { event.preventDefault(); leaveArrival(false); };
+    document.body.classList.add("route-arrived");
+    el.showModal();
   }
   window.wfShowArrivalCard = showArrivalCard;
   window.wfHideArrivalCard = hideArrivalCard;

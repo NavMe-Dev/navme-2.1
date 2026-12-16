@@ -508,6 +508,7 @@ function wfDbg(level, source, message, meta) {
   }
 
   function renderRouteGuidance(index,isLast=false,progress=null,pose=null,targetIndex=null) {
+    if (previewFinished) return;
     const info=navmeTourUrl?cameraGuidanceAt(index,isLast,pose,targetIndex):routeGuidanceAt(index,isLast,progress);
     if(!info)return;
     let banner=$('mpRouteGuidance');
@@ -3938,15 +3939,12 @@ function wfDbg(level, source, message, meta) {
       if (!(await waitForPlayback(run))) return;
       setStatus("");
       updateDistHud(stepI);
-      let completed = 0, failed = 0;
       // Both renderers visit the same ordered stops selected from the route.
       for (let i=stepI; i<sweepIds.length; i++) {
         if (!(await waitForPlayback(run))) return;
         const ok = await moveTo(i, run);
         if (!playbackCurrent(run)) return;
-        if (ok) completed++;
-        else {
-          failed++;
+        if (!ok) {
           stepI=i;
           pause();
           setStatus("This stop could not load. Press Play to retry this stop; the preview has not skipped ahead.",true);
@@ -3962,10 +3960,11 @@ function wfDbg(level, source, message, meta) {
       playing = false;
       clearPlaybackPose();
       hideDirArrow();
-      // Keep the existing dock available at 00:00 until Exit is chosen.
-      if (failed && !completed) setStatus("We couldn't find the information needed to guide you through this building. Please try again later.", true);
-      else if (failed) setStatus(`Your tour is complete, but ${failed} ${failed === 1 ? "stop" : "stops"} couldn't be shown. You can explore the available stops again.`);
-      else setStatus("");
+      hideDistHud();
+      hideRouteGuidance();
+      $("mpDock").hidden = true;
+      $("mpInstr").hidden = true;
+      setStatus("");
       const destinationPoiId=routeDestinationPoiId;
       setTimeout(()=>{if(playbackCurrent(run)&&previewFinished)window.dispatchEvent(new CustomEvent('wf-preview-complete',{detail:{destinationPoiId,fromName,toName:destName}}));},0);
     })().catch(error => {
@@ -5501,7 +5500,8 @@ function wfDbg(level, source, message, meta) {
       if(!relevant())return null;
       let saved=capturedViewpoint(poi.camera_viewpoint);
       const cfg=window.WF?.cfg||{},slug=window.WF?.building?.slug||cfg.slug;
-      if(slug){try{
+      if(options.publishedOnly && saved?.model_id!==model)return null;
+      if(slug && !options.publishedOnly){try{
         const base=(cfg.apiBase||window.WF_CONFIG?.apiBase||'/api/v1/public/').replace(/\/?$/,'/');
         const response=await fetch(base+'buildings/'+encodeURIComponent(slug)+'/camera-viewpoints/'+encodeURIComponent(poi.id),{signal:AbortSignal.timeout(1500)});
         if(response.ok){const data=await response.json();if(data.status==='saved'&&data.model_id===model&&String(data.location_id)===String(poi.id))saved=capturedViewpoint(data.viewpoint);}

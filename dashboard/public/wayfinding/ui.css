@@ -736,25 +736,62 @@ body.dir .wf-chat-root{bottom:calc(min(var(--sheetH, 28vh), 40vh) + 14px);right:
   .wf-chat-panel{background:#fff}
 }
 
-/* "Destination reached" card — shared across Walkthrough Wayfinding, Tour interior,
-   and Start Preview (window.wfShowArrivalCard). Visual design matches threed_nav.js's
-   original Walkthrough-only arrival card; fixed/top-level so it always sits above
-   whichever feature's own overlay is on screen. */
-.wf-arrived{position:fixed;inset:0;z-index:9999;display:flex;align-items:center;justify-content:center;background:rgba(15,23,42,.45);padding:20px}
-.wf-arrived-card{display:flex;flex-direction:column;align-items:center;gap:10px;width:min(320px,100%);padding:24px 20px 20px;border-radius:18px;background:#fff;box-shadow:0 18px 44px rgba(0,0,0,.3);text-align:center;font-family:-apple-system,system-ui,sans-serif}
-.wf-arrived-ic{width:52px;height:52px;border-radius:999px;display:grid;place-items:center;background:#ecfdf5;color:#15803d;font-size:28px}
-.wf-arrived-title{font-size:17px;font-weight:700;color:#111}
-.wf-arrived-name{font-size:14px;color:rgba(0,0,0,.6)}
-.wf-arrived-feedback{display:flex;flex-direction:column;align-items:center;gap:8px;margin-top:6px;padding-top:14px;border-top:1px solid rgba(0,0,0,.08);width:100%}
-.wf-arrived-feedback-lbl{font-size:13px;color:rgba(0,0,0,.55);font-weight:500}
-.wf-arrived-thumbs{display:flex;gap:14px}
-.wf-thumb{width:46px;height:46px;border-radius:999px;border:1.5px solid rgba(0,0,0,.12);background:#fff;display:grid;place-items:center;cursor:pointer;color:rgba(0,0,0,.55)}
-.wf-thumb .ms{font-size:22px}
-.wf-thumb:active{transform:scale(.94)}
+/* Shared arrival panel for Walkthrough and route previews. */
+.route-arrived :is(#navBanner,#navBar,#n3dDock,#mpDock,#mpDistHud,#mpRouteGuidance,#mpInstr,#sheet.route-summary){display:none!important}
+.wf-arrived {
+  --arrival-inset:16px;
+  position:fixed;
+  inset:calc(var(--arrival-inset) + env(safe-area-inset-top)) auto auto;
+  inset-inline-start:calc(var(--arrival-inset) + max(env(safe-area-inset-left),env(safe-area-inset-right)));
+  margin:0;width:min(394px,calc(100% - 2 * var(--arrival-inset) - env(safe-area-inset-left) - env(safe-area-inset-right)));
+  max-height:calc(100dvh - 2 * var(--arrival-inset) - env(safe-area-inset-top) - env(safe-area-inset-bottom));
+  box-sizing:border-box;padding:4px;border:0;border-radius:18px;overscroll-behavior:contain;
+  background:var(--bg2);color:var(--txt);box-shadow:0 8px 28px rgb(23 44 71 / .22);
+  font-family:system-ui,sans-serif;
+}
+.wf-arrived::backdrop{background:rgb(15 24 36 / .19)}
+.wf-arrived-card{overflow:hidden;border-radius:14px;background:var(--bg)}
+.wf-arrived-header {
+  display:grid;grid-template-columns:38px minmax(0,1fr);align-items:start;gap:12px;
+  padding:20px 18px 16px;
+}
+.wf-arrived-ic{width:38px;height:38px;display:grid;place-items:center;border-radius:10px;background:#e8f4ec;color:#17623a;font-size:22px}
+.wf-arrived-destination{margin:5px 0 0;color:var(--txt2);font-size:15px;line-height:1.4;font-weight:500;overflow-wrap:anywhere}
+.wf-arrived-title{margin:0;color:var(--txt);font-size:clamp(20px,4vw,25px);font-weight:620;line-height:1.14;letter-spacing:-.025em;overflow-wrap:anywhere}
+.wf-arrived-actions{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:6px;padding:0 14px 12px}
+.wf-arrived-actions button {
+  display:flex;align-items:center;justify-content:center;gap:8px;min-height:44px;padding:8px 12px;
+  border:0;border-radius:9px;background:none;color:var(--txt);font:550 14px/1.25 system-ui;cursor:pointer;
+}
+.wf-arrived-actions .wf-arrived-done{justify-content:space-between;background:var(--blue-d);color:#fff;text-align:start}
+.wf-arrived-done .ms{font-size:18px}
+.wf-arrived-done:dir(rtl) .ms{transform:scaleX(-1)}
+.wf-arrived-actions .wf-arrived-next{grid-column:1 / -1;background:var(--bg2);overflow-wrap:anywhere}
+.wf-arrived-feedback {
+  display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:0 8px;
+  border-top:1px solid var(--line);padding:1px 10px 1px 16px;
+}
+.wf-arrived-feedback-lbl{font-size:12px;color:var(--txt2)}
+.wf-arrived-thumbs{display:flex;gap:0}
+.wf-thumb{display:grid;place-items:center;width:44px;height:44px;border:0;border-radius:9px;background:none;color:var(--txt2);cursor:pointer}
+.wf-thumb .ms{font-size:18px}
 .wf-thumb:disabled{opacity:.5;cursor:default}
-.wf-thumb.picked{background:#e8f0fe;border-color:#1a73e8;color:#1967d2}
-.wf-arrived-done{width:100%;height:50px;margin-top:4px;border:0;border-radius:14px;background:#182858;color:#fff;font-size:16px;font-weight:700;font-family:inherit;cursor:pointer}
-.wf-arrived-done:active{transform:scale(.98)}
+.wf-thumb.picked{opacity:1;background:var(--bg2);color:var(--blue-d)}
+.wf-arrived button:focus-visible{outline:2px solid var(--blue-d);outline-offset:2px}
+@media (hover:hover){
+  .wf-arrived-explore:hover,.wf-thumb:not(:disabled):hover{background:var(--bg2)}
+  .wf-arrived-actions .wf-arrived-done:hover{background:#1456b1}
+}
+@media (prefers-reduced-motion:no-preference){
+  .wf-arrived[open]{animation:arrival-in 180ms cubic-bezier(.22,.72,.32,1) both}
+  @keyframes arrival-in{from{opacity:0;transform:translateY(6px)}to{opacity:1;transform:translateY(0)}}
+}
+@media(max-width:767px){
+  .wf-arrived{inset-block: auto calc(var(--arrival-inset) + env(safe-area-inset-bottom));inset-inline:0;margin-inline:auto}
+}
+@media(max-width:350px){
+  .wf-arrived-actions{grid-template-columns:minmax(0,1fr)}
+}
 
 /* Optional world-anchored category labels over the existing Matterport iframe. */
 .mp-category-markers{position:absolute;inset:0;z-index:3;overflow:hidden;pointer-events:none}
@@ -1398,3 +1435,123 @@ body.route-map-open #mpDock,body.route-map-open #navBar,body.route-map-open #she
 /* Stay hidden across map/panorama transitions until preview is closed. */
 body.preview-session-active #sheet.route-summary{display:none!important}
 .dimension-toggle .ms{font-family:system-ui,sans-serif!important;font-size:15px!important;font-weight:750;letter-spacing:0;line-height:1}
+
+/* Campus directory */
+#overviewDirectory .overview-header {padding:5px 12px;gap:8px}
+#overviewDirectory .overview-header strong {font:650 18px/1.25 system-ui}
+.overview-title {flex:1;margin:0;font:500 16px/1.3 system-ui}
+#overviewDirectory.campus-directory .overview-header {padding:8px 14px}
+#overviewDirectory.campus-directory .overview-collapse {min-width:40px}
+#overviewDirectory.campus-directory .overview-content {padding:6px 10px 10px}
+#overviewDirectory.campus-directory-home .overview-categories {
+  display:flex;flex-direction:column;gap:2px;min-height:0;
+}
+:is(#overviewDirectory,.campus-picker-results) .campus-building-row {
+  display:grid;grid-template-columns:56px minmax(0,1fr) auto 16px;gap:9px;
+  min-height:48px;padding:5px 8px;text-align:start;
+}
+:is(#overviewDirectory,.campus-picker-results) .campus-building-row:hover {background:var(--bg2)}
+.campus-building-icon {
+  position:relative;display:grid;place-items:center;width:56px;height:36px;border-radius:7px;overflow:hidden;
+  color:var(--txt2);background:var(--bg2);
+}
+.campus-building-icon img {position:absolute;inset:0;width:100%;height:100%;object-fit:cover}
+.campus-building-icon .ms {font-size:18px}
+.campus-building-name {font:400 14px/1.3 system-ui}
+.campus-building-count {font:400 12px/1.3 system-ui;white-space:nowrap;color:var(--txt2)}
+.campus-photo-credits {align-self:flex-start;margin:2px 8px 0;color:var(--txt2);font-size:11px}
+:is(#overviewDirectory,.campus-picker-results) .campus-building-next {font-size:16px;color:var(--txt2)}
+.campus-picker-heading{display:flex;align-items:center;gap:6px;min-height:40px;margin-inline-end:38px;margin-bottom:6px}
+.campus-picker-heading h2{margin:0;font:500 16px/1.3 system-ui}
+.campus-picker-heading button{display:grid;place-items:center;flex:none;width:40px;height:40px;padding:0;border:0;border-radius:50%;background:transparent;color:var(--txt2);cursor:pointer}
+.campus-picker-results{display:grid;gap:2px}
+.campus-picker-results button{width:100%;align-items:center;border:0;border-radius:10px;background:transparent;color:var(--txt);cursor:pointer}
+.campus-picker-results .directory-result{display:grid;grid-template-columns:minmax(0,1fr) 44px;gap:12px;min-height:60px;padding:8px;text-align:start}
+.campus-picker-results button:hover,.campus-picker-results button:focus-visible,.campus-picker-heading button:hover{background:var(--bg2)}
+.campus-picker-results .directory-photo{width:44px;height:44px;border-radius:10px}
+#overviewDirectory.campus-directory .directory-result {min-height:68px;padding-block:8px}
+#overviewDirectory.campus-directory .directory-photo {width:44px;height:44px;border-radius:10px}
+#overviewDirectory.campus-directory .overview-places h3 {font-size:14px;font-weight:500}
+@media(min-width:768px){
+  #overviewDirectory.campus-directory-home {
+    bottom:auto;max-height:calc(100dvh - var(--overview-desktop-top,116px) - var(--overview-desktop-bottom,80px));
+  }
+}
+#overviewDirectory .overview-back {width:40px;height:40px;justify-content:center;border-radius:50%;background:var(--bg2)}
+#overviewDirectory .overview-content {padding:10px 12px;gap:10px}
+.directory-search,.directory-filters {display:flex;align-items:center;gap:8px;flex:none}
+.directory-search {border-radius:24px;background:var(--bg2);padding:0 13px;color:var(--txt2)}
+.directory-search:focus-within {outline:2px solid var(--blue)}
+.directory-search input {height:44px;min-width:0;flex:1;background:transparent;color:var(--txt);font:16px system-ui;outline:none;border:0}
+.directory-search input::placeholder {color:var(--txt2)}
+.directory-filters {flex-wrap:wrap;gap:6px;padding:2px 0}
+#overviewDirectory .directory-filter-chip {
+  display:inline-flex;align-items:center;gap:5px;min-height:40px;max-width:100%;padding:0 9px;
+  border:1px solid var(--line);border-radius:12px;background:var(--bg);font:500 13px/1.2 system-ui;
+  text-align:start;
+}
+#overviewDirectory .directory-filter-chip:hover {background:var(--bg2)}
+#overviewDirectory .directory-filter-chip.filtered,
+#overviewDirectory .directory-filter-chip[aria-expanded=true] {
+  border-color:var(--blue);background:var(--bg2);
+}
+.directory-filter-chip .ms {font-size:16px;color:var(--txt2)}
+.directory-filter-value {min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.directory-filter-chip[aria-expanded=true] .directory-filter-arrow {transform:rotate(180deg)}
+.directory-filter-popover {
+  position:fixed;inset:auto;margin:0;width:264px;box-sizing:border-box;padding:5px;
+  overflow:auto;overscroll-behavior:contain;scrollbar-width:thin;
+  border:1px solid var(--line);border-radius:15px;background:var(--bg);color:var(--txt);
+  box-shadow:0 8px 24px rgb(20 31 45 / .18);
+}
+.directory-filter-heading {padding:8px 10px 6px;color:var(--txt2);font:500 12px/1.4 system-ui}
+#overviewDirectory .directory-filter-choices button {
+  width:100%;display:flex;align-items:center;justify-content:space-between;gap:8px;
+  min-height:40px;padding:6px 10px;border:0;border-radius:9px;text-align:start;
+  background:transparent;font:400 14px/1.3 system-ui;
+}
+#overviewDirectory .directory-filter-choices button:hover,
+#overviewDirectory .directory-filter-choices button[aria-pressed=true] {background:var(--bg2)}
+.directory-filter-choices button .ms {visibility:hidden;font-size:17px;color:var(--blue)}
+.directory-filter-choices button[aria-pressed=true] .ms {visibility:visible}
+#overviewDirectory .overview-places:not([hidden]) {display:block;flex:1;min-height:80px;overscroll-behavior:contain;scrollbar-width:thin;padding:0}
+#overviewDirectory .directory-result {min-height:84px;gap:12px;padding:12px 8px;text-align:start}
+#overviewDirectory .directory-result:hover,#overviewDirectory .directory-result:focus-visible {background:var(--bg2)}
+.directory-copy {display:grid;gap:4px}
+.directory-result-name {font:500 14px/1.35 system-ui}
+.directory-copy small {font:13px/1.4 system-ui;color:var(--txt2)}
+.directory-photo {position:relative;display:grid;place-items:center;width:56px;height:56px;background:var(--bg2);color:var(--txt2);border-radius:14px;overflow:hidden}
+.directory-photo img {position:absolute;inset:0;width:100%;height:100%;object-fit:cover}
+.directory-location {margin:0;color:var(--txt2);font-size:13px;line-height:1.4}
+.sheet.campus-place-details .sheetbody.has-pinned-actions {display:flex;flex-direction:column;gap:0}
+.sheet.campus-place-details .sheet-pinned {padding:14px 16px 8px}
+.sheet.campus-place-details .sheet-pinned>.pname {
+  margin:0 0 4px;padding-inline:0 38px;font-size:clamp(18px,2vw,23px);font-weight:650;line-height:1.2;
+}
+.sheet.campus-place-details .sheet-close {display:grid;inset-inline-end:10px;top:10px;border-radius:50%;background:var(--bg2)}
+.sheet.campus-place-details[data-state="collapsed"] .sheet-close {visibility:hidden}
+.sheet.campus-place-details .actions-row1 {margin:12px 0 0}
+.sheet.campus-place-details .sheet-scroll {
+  padding:10px 16px max(14px,env(safe-area-inset-bottom,0px));border-top:1px solid var(--line);
+  scrollbar-width:thin;
+}
+.sheet.campus-place-details .sheet-scroll .poi-description {margin:0 0 10px}
+.sheet.campus-place-details .sheetbody [data-poi-camera-photo] .poi-main-photo {
+  height:clamp(124px,25dvh,210px);aspect-ratio:auto;object-fit:cover;object-position:center;
+  margin:0 0 10px;border-radius:14px;
+}
+.sheet.campus-place-details .sheet-scroll .facts {margin:8px 0 0}
+@media(max-width:480px){
+  .sheet.campus-place-details .sheet-pinned {padding:8px 12px 6px}
+  .sheet.campus-place-details .sheet-scroll {padding-inline:12px}
+}
+.overview-places>small {display:block;margin:0 8px 6px;color:var(--txt2);font-size:12px}
+#overviewDirectory .ms {max-width:1em;overflow:hidden;flex:none}
+.overview-places h3 {margin:8px;padding-top:14px;border-top:1px solid var(--line);font:650 16px system-ui}
+#overviewDirectory .directory-reset {width:auto;background:var(--bg2);padding:10px 16px}
+#overviewDirectory .directory-cluster-back {width:auto;min-height:40px;margin:4px 0 6px;background:var(--bg2);padding:6px 12px}
+@media(max-width:767px){
+ #overviewDirectory:has(.directory-search) {left:0;right:0;bottom:0;border-radius:24px 24px 0 0;padding-bottom:env(safe-area-inset-bottom)}
+ #overviewDirectory .overview-header {padding-block:0}
+ #overviewDirectory .overview-content {padding-top:6px;gap:6px}
+}

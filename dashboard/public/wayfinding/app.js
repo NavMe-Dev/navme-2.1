@@ -83,13 +83,13 @@ require([
       if (!floorsData) floorsData = lightweightFloors(georef, nav);
       if ((!Array.isArray(navmePois) || !navmePois.length) && Array.isArray(CFG.pois) && CFG.pois.length) {
         const toNavmeShape = (p) => ({
-          id: p.id, name: p.name, category: p.category || "room",
+          id: p.id, name: p.name, display_name: p.display_name, category: p.category || "room",
           category_id: p.category_id, category_ids: p.category_ids, categories: p.categories,
           x: Number(p.pos_x ?? p.x ?? 0), y: Number(p.pos_y ?? p.y ?? 0), z: Number(p.pos_z ?? p.z ?? 0),
           expected_pos_x: Number(p.expected_pos_x ?? p.pos_x ?? 0),
           expected_pos_y: Number(p.expected_pos_y ?? p.pos_y ?? 0),
           expected_pos_z: Number(p.expected_pos_z ?? p.pos_z ?? 0),
-          floor: p.floor || "", is_facility: !!p.is_facility
+          floor: p.floor || "", floor_id: p.floor_id, is_facility: !!p.is_facility
         });
         navmePois = [...CFG.pois.map(toNavmeShape), ...(CFG.facilities || []).map(toNavmeShape)];
       }
@@ -515,9 +515,10 @@ require([
         const conv = pois._navme.map((p) => {
           const hasMarker = [p.x, p.y, p.z].every(Number.isFinite);
           const x = hasMarker ? p.x : null, y = hasMarker ? -p.z : null, z = hasMarker ? p.y : null; // SDK -> model
-          const o = { id: String(p.id), name: p.name, names: poiNamesById[String(p.id)] || null, category: p.category || "room",
+          const o = { id: String(p.id), name: p.name, display_name: p.display_name, names: poiNamesById[String(p.id)] || null, category: p.category || "room",
                       category_id: p.category_id, category_ids: p.category_ids, categories: p.categories,
                       is_facility: !!p.is_facility,
+                      authoredFloor: p.floor_id && !/^F\d+$/i.test(p.floor || "") ? p.floor : "",
                       x: x, y: y, z: z, floor: hasMarker ? floorFor(z) : (p.floor || (ordered[0] || {}).id || "F1"),
                       sdk: hasMarker ? { x: p.x, y: p.y, z: p.z } : null };
           if (p.camera_viewpoint != null) o.camera_viewpoint = p.camera_viewpoint;

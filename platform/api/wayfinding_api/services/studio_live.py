@@ -38,7 +38,7 @@ POI_COLUMNS = (
 CATEGORY_COLUMNS = "id,poi_type,name,category_names,icon_key,sort_order"
 FLOOR_COLUMNS = "id,poi_type,name"
 TEXT_FIELDS = (
-    "name", "description", "amenities_desc", "highlight_desc", "technology_desc",
+    "name", "display_name", "description", "amenities_desc", "highlight_desc", "technology_desc",
     "category", "category_id", "floor", "floor_id", "hours", "code",
 )
 LANGUAGES = {"en", "enus", "es", "fr", "de", "it", "pt", "ar", "hi", "kn", "ta", "ml", "te", "bn", "zh", "ja"}
