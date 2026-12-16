@@ -2564,23 +2564,27 @@ function wfDbg(level, source, message, meta) {
         : `<button class="pill" id="dBundle" disabled title="${esc(t("viewer.bundleUnavailable") || "Bundle not configured")}"><span class="ms">apartment</span>${esc(t("viewer.bundleScene") || "Bundle scene")}</button>`)
       : "";
     setSheet(`
-      <div class="route-mode-tabs" role="group" aria-label="Compare route options">
-        <button class="route-profile" data-step-free="false" aria-pressed="${!S.stepFree}" aria-label="Walking (stairs allowed)" title="Walking (stairs allowed)"><span class="ms" aria-hidden="true">directions_walk</span><span class="route-mode-time" data-profile-time="default">${S.stepFree?'…':fmtMin(r.time_s)}</span></button>
-        <button class="route-profile" data-step-free="true" aria-pressed="${S.stepFree}" aria-label="Without stairs" title="Without stairs"><span class="ms" aria-hidden="true">accessible</span><span class="route-mode-time" data-profile-time="step_free">${S.stepFree?fmtMin(r.time_s):'…'}</span></button>
-      </div>
-      <div class="route-head">
-        <div class="sum"><span class="big ${r.stairs_rise_m > 0 ? "st" : ""}">${fmtMin(r.time_s)}</span><span class="route-approx">approx.</span><span class="muted">(${fmtDist(r.total_m)})</span>
-          ${r.stairs_rise_m > 0 ? `<span class="badge st"><span class="ms">stairs</span>${esc(t(usesFeet() ? "viewer.stairsRiseFeet" : "viewer.stairsRise", { m: (usesFeet() ? r.stairs_rise_m / 0.3048 : r.stairs_rise_m).toFixed(1) }))}</span>` : `<span class="badge sf"><span class="ms">accessible</span>${esc(t("viewer.stepFreeBadge"))}</span>`}
+      <div class="route-summary-overview">
+        <header class="route-summary-heading">
+          <div class="route-endpoints">
+            <p>${isJourneyLeg() ? `Leg ${journey.index+1} of ${journey.stops.length-1} · ` : ""}From ${esc(nameOf(S.from))}</p>
+            <h2>${esc(nameOf(S.to))}</h2>
+          </div>
+          <div class="route-distance"><span>Distance</span><strong>${esc(fmtDist(r.total_m) || (usesFeet() ? "0 ft" : "0 m"))}</strong></div>
+          <button type="button" class="route-summary-close" id="routeSummaryClose" aria-label="${esc(t("common.close"))}"><span class="ms" aria-hidden="true">close</span></button>
+        </header>
+        <div class="route-mode-tabs" role="group" aria-label="Compare route options">
+          <button type="button" class="route-profile" data-step-free="false" aria-pressed="${!S.stepFree}"><span class="ms" aria-hidden="true">directions_walk</span><span class="route-profile-copy"><span>Stairs allowed</span><strong data-profile-time="default">${S.stepFree?'Estimating…':esc(fmtMin(r.time_s))}</strong></span></button>
+          <button type="button" class="route-profile" data-step-free="true" aria-pressed="${S.stepFree}"><span class="ms" aria-hidden="true">accessible</span><span class="route-profile-copy"><span>${esc(t("viewer.stepFreeBadge"))}</span><strong data-profile-time="step_free">${S.stepFree?esc(fmtMin(r.time_s)):'Estimating…'}</strong></span></button>
         </div>
-      </div>
-      <div class="route-speed-note">Approximate walking time. Actual time varies with walking speed.</div>
-      <div class="muted">${isJourneyLeg() ? `Leg ${journey.index+1} of ${journey.stops.length-1} · ` : ""}${esc(nameOf(S.from))} → ${esc(nameOf(S.to))}${r.warn ? " · " + esc(r.warn) : ""}</div>
-      <div class="actions actions-row1 route-actions-primary">
-        ${tm.embed_showcase ? `<button class="pill primary pill-sm" id="dTourMp"><span class="ms">play_circle</span>${esc(t("viewer.tourInterior") || "Preview")}</button>` : ""}
-        <button class="pill ${tm.embed_showcase ? "" : "primary"} pill-sm" id="dStart">${isMpMode() ? `<svg class="walkthrough-footsteps" width="24" height="24" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true" focusable="false"><g transform="rotate(-18 6 12)"><ellipse cx="6" cy="9" rx="3" ry="5"/><rect x="3.8" y="15" width="4.4" height="4" rx="2"/></g><g transform="rotate(18 17 8)"><ellipse cx="17" cy="5" rx="3" ry="5"/><rect x="14.8" y="11" width="4.4" height="4" rx="2"/></g></svg>` : `<span class="ms fill">navigation</span>`}${esc(isMpMode() ? (t("viewer.startPreview") || "Walkthrough") : t("viewer.start"))}</button>
-        ${isMpMode() ? `<button class="pill pill-sm" id="dViewAr"><span class="ms">view_in_ar</span>${esc(t("viewer.viewInAr") || "View in AR")}</button>` : ""}
-        <button class="route-share" id="dShare" aria-label="${esc(t("viewer.share"))}" title="${esc(t("viewer.share"))}"><span class="ms">share</span></button>
-        ${isMpMode() ? "" : `<button class="pill pill-sm" id="dPrev3d"><span class="ms">3d_rotation</span>${esc(t("viewer.preview3d"))}</button>`}
+        ${r.warn ? `<p class="route-summary-warning" role="status">${esc(r.warn)}</p>` : ""}
+        <div class="actions-row1 route-actions-primary">
+          ${tm.embed_showcase ? `<button type="button" class="route-action route-action-primary" id="dTourMp"><span class="ms" aria-hidden="true">play_circle</span>${esc(t("viewer.tourInterior") || "Preview")}</button>` : ""}
+          <button type="button" class="route-action${tm.embed_showcase ? "" : " route-action-primary"}" id="dStart"><span class="ms" aria-hidden="true">${isMpMode() ? "directions_walk" : "navigation"}</span>${esc(isMpMode() ? (t("viewer.startPreview") || "Walkthrough") : t("viewer.start"))}</button>
+          ${isMpMode() ? `<button type="button" class="route-action" id="dViewAr"><span class="ms" aria-hidden="true">view_in_ar</span>${esc(t("viewer.viewInAr") || "View in AR")}</button>` : ""}
+          ${isMpMode() ? "" : `<button type="button" class="route-action" id="dPrev3d"><span class="ms" aria-hidden="true">3d_rotation</span>${esc(t("viewer.preview3d"))}</button>`}
+          <button type="button" class="route-action route-action-share" id="dShare" aria-label="${esc(t("viewer.share"))}" title="${esc(t("viewer.share"))}"><span class="ms" aria-hidden="true">share</span><span class="route-share-label">${esc(t("viewer.share"))}</span></button>
+        </div>
       </div>
       <div class="actions route-actions-secondary">
         ${tm.mesh_tour ? `<button class="pill" id="dMeshTour"><span class="ms">3d_rotation</span>${esc(t("viewer.meshTour") || "Mesh tour")}</button>` : ""}
@@ -2588,7 +2592,12 @@ function wfDbg(level, source, message, meta) {
         <button class="pill" id="dStartAr" hidden><span class="ms">view_in_ar</span>${esc(t("viewer.startAr"))}</button>
         ${isMpMode() ? "" : `<button class="pill" id="dJson" title="Ordered Matterport sweep ids + XYZ"><span class="ms">data_object</span>${esc(t("viewer.export"))}</button>`}
       </div>
-      <ol class="steps" aria-label="${esc(t("viewer.steps"))}">${steps}</ol>`, !isDesk() && !document.body.classList.contains("large") ? "peek" : "half");
+      <section class="route-summary-details" aria-labelledby="routeStepsHeading">
+        <h3 id="routeStepsHeading">${esc(t("viewer.steps"))}</h3>
+        <p class="route-speed-note">Walking times are estimates.${r.stairs_rise_m > 0 ? " " + esc(t(usesFeet() ? "viewer.stairsRiseFeet" : "viewer.stairsRise", { m: (usesFeet() ? r.stairs_rise_m / 0.3048 : r.stairs_rise_m).toFixed(1) })) : ""}</p>
+        <ol class="steps">${steps}</ol>
+      </section>`, !isDesk() && !document.body.classList.contains("large") ? "peek" : "half");
+    $("routeSummaryClose").onclick = () => $("sheetClose").click();
     $("dStart").onclick = () => startNav();
     const alternative = S.stepFree ? 'default' : 'step_free';
     const timeLabel = $('sheetBody').querySelector(`[data-profile-time="${alternative}"]`);
@@ -2599,8 +2608,6 @@ function wfDbg(level, source, message, meta) {
       WFNav.estimateProfile(meetingBuilding(), fromPoint, toPoint, alternative, S.from?.id,S.to?.id).then(result=>{
         if(S.route!==r || !timeLabel?.isConnected)return;
         timeLabel.textContent=result?fmtMin(result.time_s):'No route';
-        const button=timeLabel.closest('button');
-        button.setAttribute('aria-label', `${alternative==='step_free'?'Without stairs':'Stairs allowed'}: ${result?fmtMin(result.time_s):'No route available'}`);
       }).catch(()=>{if(S.route===r && timeLabel?.isConnected)timeLabel.textContent='Unavailable';});
     } else if(timeLabel)timeLabel.textContent='—';
     $("sheetBody").querySelectorAll('.route-profile').forEach(button => {
@@ -3509,29 +3516,32 @@ function wfDbg(level, source, message, meta) {
   // ---------------- sheet (mobile bottom sheet / desktop panel) ----------------
   const SHEET = { collapsed: 32, peek: 168, half: 0.5, full: 0.88, placeMp: 0.4 };
   function sheetPx(state) {
-    if (state === "peek" && $("sheet").classList.contains("route-summary") && !document.body.classList.contains("large")) {
-      // Allow safe-area padding without clipping actions on iPhones.
-      const safe = parseFloat(getComputedStyle($("sheetBody")).paddingBottom) || 6;
-      return Math.min(drawerMaxHeight($("sheet")),Math.max(160 + Math.max(0, safe - 10), Math.round(window.innerHeight * .20)));
+    if (state === "peek" && $("sheet").classList.contains("route-summary")) {
+      const overview = $("sheetBody").querySelector(".route-summary-overview");
+      const controlsHeight = (overview?.offsetHeight || 0) + $("sheetHandle").offsetHeight;
+      return Math.min(drawerMaxHeight($("sheet")), controlsHeight + 52);
     }
     const v = SHEET[state]; return Math.min(drawerMaxHeight($("sheet")),v > 1 ? v : Math.round(window.innerHeight * v));
   }
   function setSheet(html, state) {
     $("sheet").classList.remove("category-list");
     $("sheetBody").innerHTML = html; $("sheetBody").scrollTop = 0;
-    const body = $("sheetBody"), actions = body.querySelector('.actions-row1');
+    const body = $("sheetBody"), actions = body.querySelector(':scope > .actions-row1');
+    const routeSummary = !!body.querySelector('.route-summary-overview');
+    if (routeSummary) body.tabIndex = 0;
+    else body.removeAttribute("tabindex");
     body.classList.toggle('has-pinned-actions',!!actions);
-    if (actions && actions.parentElement===body) {
+    if (actions) {
       const pinned=document.createElement('div'), content=document.createElement('div');
       pinned.className='sheet-pinned'; content.className='sheet-scroll'; content.tabIndex=0;
-      content.setAttribute('aria-label',body.querySelector('.route-mode-tabs')?'Route instructions':'Place details');
+      content.setAttribute('aria-label','Place details');
       while(body.firstChild){const child=body.firstChild;pinned.append(child);if(child===actions)break;}
       while(body.firstChild)content.append(body.firstChild);
       body.append(pinned,content);
     }
 
     $("sheet").classList.toggle("campus-place-details", isCampus() && Boolean(body.querySelector("#pDir")));
-    $("sheet").classList.toggle("route-summary", !!$("sheetBody").querySelector(".route-mode-tabs"));
+    $("sheet").classList.toggle("route-summary", routeSummary);
     $("sheet").classList.toggle("venue-info", !!$("sheetBody").querySelector(".venue-panel"));
     $("sheet").hidden = false;
     setSheetState(state || $("sheet").dataset.state || "peek");
@@ -3775,7 +3785,7 @@ function wfDbg(level, source, message, meta) {
       journey.autoPreview=false;
     }
     const destination = byId[event.detail?.destinationPoiId] || S.to;
-    showArrivalCard({context:'tour_interior',name:destination ? placeLabel(destination) : event.detail?.toName,
+    showArrivalCard({context:'tour_interior',place:destination,name:destination ? placeLabel(destination) : event.detail?.toName,
       fromName:event.detail?.fromName || nameOf(S.from),toName:event.detail?.toName || nameOf(S.to),
       onDone: () => window.MpPreview?.close?.()});
   });
@@ -4262,9 +4272,10 @@ function wfDbg(level, source, message, meta) {
     $("wfArrivedCard")?.remove();
     document.body.classList.remove("route-arrived");
   }
-  /** opts: { name, context, fromName, toName, onDone } */
+  /** opts: { place, name, context, fromName, toName, onDone } */
   function showArrivalCard(opts) {
     opts = opts || {};
+    const arrivedPlace = opts.place || S.to;
     hideArrivalCard();
     arrivalFeedbackGiven = false;
     const titleKey = "viewer.arrivalHeadline";
@@ -4323,7 +4334,7 @@ function wfDbg(level, source, message, meta) {
       S.locMeta = null;
       if (S.mode === "dir") closeDirections();
       if (planRoute) {
-        S.from = wf.lastLoc ? "me" : null;
+        S.from = arrivedPlace || (wf.lastLoc ? "me" : null);
         openDirections();
       } else if (isCampus()) {
         toggleChip(ALL_CAT);
