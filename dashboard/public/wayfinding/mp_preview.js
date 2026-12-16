@@ -710,6 +710,7 @@ function wfDbg(level, source, message, meta) {
         moveTo:async (id,opts={}) => {
           const mapped = { ...opts, transition:String(opts.transition || "fly").replace(/^transition\./, "") };
           const targetId = await navmeSweepId(id);
+          if(opts.nextPhoto!=null)mapped.nextPhoto=await navmeSweepId(opts.nextPhoto);
           if(opts.scanStops)mapped.scanStops=await Promise.all(opts.scanStops.map(async stop=>({...stop,id:await navmeSweepId(stop.id)})));
           if (Array.isArray(opts.path)) mapped.path = await Promise.all(opts.path.map(navmeSweepId));
           if (opts.rotation && Number.isFinite(opts.rotation.y)) {
@@ -3751,6 +3752,9 @@ function wfDbg(level, source, message, meta) {
     if(playing && previewBudget?.legs[i])options={...options,
       playbackRate:previewBudget.rate * previewSpeed,plannedVisits:previewBudget.legs[i].visits,nextPhoto:ids[i+1],previewFlightMs:previewBudget.legs[i].moveMs,previewTurnMs:previewBudget.legs[i].turnMs / previewSpeed};
     if (from === i) return options;
+    if(i>from && !nodes[i+1]?.liftRide)options.nextPhoto=ids[i+1];
+    else delete options.nextPhoto;
+    if(playing && previewBudget?.legs[i])options.glideMs=previewBudget.legs[i].moveMs*previewBudget.rate;
     const ride = i===from+1 ? nodes[i]?.liftRide : from===i+1 ? nodes[from]?.liftRide : null;
     if(ride)options.liftRide=i>from?ride:{from:ride.to,to:ride.from};
     const path = from < i ? ids.slice(from,i+1) : ids.slice(i,from+1).reverse();
@@ -3824,7 +3828,7 @@ function wfDbg(level, source, message, meta) {
     if (!mpSdk || i < 0 || i >= sweepIds.length || (run != null && !(await waitForPlayback(run)))) return false;
     const id = sweepIds[i];
     const tr = mpSdk.Sweep.Transition;
-    if (navmeTourUrl && !tourGroundPath.length && !(await faceNavmeNextStop(Math.min(stepI+1,i), run))) return false;
+    if (navmeTourUrl && !tourGroundPath.length && matchMedia('(prefers-reduced-motion: reduce)').matches && !(await faceNavmeNextStop(Math.min(stepI+1,i), run))) return false;
     const elevator = navmeLegOptions(i, {});
     if(elevator.elevatorRide && run!=null){
       if(!(await playbackPhase(1450*(previewBudget?.scale??1),()=>faceElevatorEntry(elevator,()=>playbackCurrent(run),run),run)))return false;
@@ -3901,7 +3905,7 @@ function wfDbg(level, source, message, meta) {
   }
 
   async function finishArrivalFacing(i,elevator,run){
-    if(navmeTourUrl && i<sweepIds.length-1){
+    if(navmeTourUrl && i<sweepIds.length-1 && (elevator.elevatorRide || elevator.liftRide || matchMedia('(prefers-reduced-motion: reduce)').matches)){
       if(run!=null){const turnMs=previewBudget?.legs[i]?.arrivalTurnMs??650;if(!(await playbackPhase(turnMs,()=>faceNavmeNextStop(i+1,run,turnMs / previewSpeed),run)))return false;}
       else await faceNavmeNextStop(i+1);
     }
@@ -4033,6 +4037,11 @@ function wfDbg(level, source, message, meta) {
       }
       if(planningGeneration!==openGen || planningSdk!==mpSdk)return;
       previewBudget=planPreview(rawLegs,leadMs+entryMs+tailMs+450,isCoarseClient()?1:LIVE_PREVIEW_RATE,!isCoarseClient());
+      for(const leg of previewBudget.legs.slice(1)){
+        if(leg.liftRide || leg.elevator)continue;
+        leg.moveMs+=leg.overheadMs;
+        leg.turnMs=leg.arrivalTurnMs=leg.overheadMs=0;
+      }
       previewBudget.createCountdown=previewCountdown;
     }
     previewPreparing=false;
@@ -5841,7 +5850,7 @@ function wfDbg(level, source, message, meta) {
     const isLastStop = targetIdx === sweepIds.length - 1;
     let tFly = flyTransitionMs(hopM);
     if (!navmeTourUrl && isLastStop && targetIdx > 0) tFly = Math.min(Math.round(tFly * 1.5), 4500);
-    if (navmeTourUrl && !tourGroundPath.length && !(await faceNavmeNextStop(targetIdx))) return false;
+    if (navmeTourUrl && !tourGroundPath.length && matchMedia('(prefers-reduced-motion: reduce)').matches && !(await faceNavmeNextStop(targetIdx))) return false;
     const opts = { transition: (tr && tr.FLY) || "transition.fly", transitionTime: tFly };
     const h = headingToward(targetIdx);
     if (!navmeTourUrl && h != null && Number.isFinite(h)) opts.rotation = { x: 0, y: h };
@@ -5885,7 +5894,7 @@ function wfDbg(level, source, message, meta) {
     if (gen !== walkGen) return false;
     if (!navmeTourUrl) try { await faceAlongRoute(targetIdx); } catch (_) { /* ignore */ }
     if (gen !== walkGen) return false;
-    if(navmeTourUrl && targetIdx<sweepIds.length-1){
+    if(navmeTourUrl && targetIdx<sweepIds.length-1 && (targetIdx<fromIdx || legOptions.elevatorRide || legOptions.liftRide || matchMedia('(prefers-reduced-motion: reduce)').matches)){
       await faceNavmeNextStop(targetIdx+1);
       if(gen!==walkGen)return false;
     }

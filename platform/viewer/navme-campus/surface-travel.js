@@ -1,8 +1,9 @@
+import {meshResponse} from './mesh-cache.js';
 import * as THREE from './vendor/three.module.min.js';
 import {planMotion,distanceAt} from './travel-motion.js';
 
 // Render the captured surfaces at their original world positions during travel.
-export async function createSurfaceTravel({host,assetUrl,S,mobile,onPose,preferPanoramaTiles=false}){
+export async function createSurfaceTravel({host,assetUrl,S,mobile,onPose,loadScanDepth,preferPanoramaTiles=false}){
   const modelBase='/campus-model/model.local/';
   const campus=await fetch(modelBase+'model.json').then(async response=>{
     if(!response.ok||!response.headers.get('content-type')?.includes('json'))return null;
@@ -10,13 +11,14 @@ export async function createSurfaceTravel({host,assetUrl,S,mobile,onPose,preferP
   }).catch(()=>null);
   const cache=new Map();
   let sections=campus?.tiles;
+  let capturePoses=campus?.scans;
   let tileWorker=null;
   let sequence=0;
   const requests=new Map();
   const packBase='/campus-model/overview/';
-  if(mobile && typeof Worker==='function'){
+  if((!campus) && typeof Worker==='function'){
     try{
-      const manifest=await fetch(packBase+'manifest.json').then(r=>r.json());
+      const manifest=await fetch(packBase+'manifest.json?v=capture-poses1').then(r=>r.json());
       const first=S[0];
       if(first && Math.hypot(first.x-manifest.firstScan[0],first.y-manifest.firstScan[1])<.01){
         const tiles=manifest.packages.flatMap(pack=>{
@@ -27,7 +29,7 @@ export async function createSurfaceTravel({host,assetUrl,S,mobile,onPose,preferP
             return entry;
           });
         });
-        tileWorker=new Worker(new URL('./surface-worker.js',import.meta.url));
+        tileWorker=new Worker(new URL('./surface-worker.js',import.meta.url),{type:'module'});
         tileWorker.onmessage=({data})=>{
           const job=requests.get(data.request);
           if(!job)return;
@@ -39,6 +41,7 @@ export async function createSurfaceTravel({host,assetUrl,S,mobile,onPose,preferP
           requests.clear();
           tileWorker.terminate();tileWorker=null;
         };
+        capturePoses=manifest.capturePoses ?? capturePoses;
         sections=tiles;
       }
     }catch{/* Other maps continue using their exported surfaces. */}
@@ -52,7 +55,7 @@ export async function createSurfaceTravel({host,assetUrl,S,mobile,onPose,preferP
     })));
   }
   const renderer=new THREE.WebGLRenderer({antialias:!mobile,powerPreference:mobile?'low-power':'high-performance'});
-  renderer.setPixelRatio(Math.min(devicePixelRatio,mobile?1:1.6));
+  renderer.setPixelRatio(Math.min(devicePixelRatio,mobile?1.35:2));
   const el=renderer.domElement;el.id='surface-travel';
   el.style.cssText='position:absolute;inset:0;width:100%;height:100%;z-index:4;display:none;pointer-events:none';host.appendChild(el);
   const scene=new THREE.Scene(),world=new THREE.Group();
@@ -77,16 +80,34 @@ export async function createSurfaceTravel({host,assetUrl,S,mobile,onPose,preferP
     vec3 navCube(sampler2D atlas,float yaw,vec3 d){return texture2D(atlas,cubeUV(yaw,d)).rgb;}
   `;
   const eyeA=new THREE.Vector3(),eyeB=new THREE.Vector3();
-  const projectorUniforms={...panoUniforms,eyeA:{value:eyeA},eyeB:{value:eyeB}};
+  const depthA={value:null},depthB={value:null};
+  const projectorUniforms={...panoUniforms,depthA,depthB,eyeA:{value:eyeA},eyeB:{value:eyeB}};
   const flightMaterial=new THREE.ShaderMaterial({
     uniforms:projectorUniforms,side:THREE.DoubleSide,
     vertexShader:`varying vec3 point;void main(){
       point=position;gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.);
     }`,
     fragmentShader:`${panoGLSL} uniform vec3 eyeA,eyeB;varying vec3 point;
+
+      uniform sampler2D depthA,depthB;
+      float confidence(sampler2D depthMap, vec3 delta, vec3 normal){
+        float distanceToScan=max(length(delta),0.001);
+        vec3 ray=delta/distanceToScan;
+        vec2 uv=vec2(fract(0.5+atan(-ray.y,ray.x)/6.2831853),acos(clamp(ray.z,-1.,1.))/3.14159265);
+        vec2 packedDepth=texture2D(depthMap,uv).rg;
+        float measured=dot(packedDepth,vec2(255.,65280.))*.01;
+        float incidence=abs(dot(normal,ray));
+        float facing=smoothstep(.015,.10,incidence);
+        if(measured<.01)return facing;
+        float tolerance=.16+.035*distanceToScan;
+        return facing*(1.-smoothstep(tolerance,2.*tolerance,abs(measured-distanceToScan)));
+      }
       void main(){
-        gl_FragColor=vec4(mix(navCube(uNavA,uYawA,point-eyeA),
-          navCube(uNavB,uYawB,point-eyeB),uBlend),1.);
+        vec3 normal=normalize(cross(dFdx(point),dFdy(point)));
+        float a=confidence(depthA,point-eyeA,normal)*(1.-uBlend);
+        float b=confidence(depthB,point-eyeB,normal)*uBlend;
+        if(a+b<.09 || distance(cameraPosition,point)<.25)discard;
+        gl_FragColor=vec4((a*navCube(uNavA,uYawA,point-eyeA)+b*navCube(uNavB,uYawB,point-eyeB))/(a+b),1.);
       }`
   });
   const bgUniforms={...projectorUniforms,
@@ -115,14 +136,37 @@ export async function createSurfaceTravel({host,assetUrl,S,mobile,onPose,preferP
       }`
   }));
   holdView.frustumCulled=false;holdView.renderOrder=1000;holdView.visible=false;scene.add(holdView);
-  async function warmPanorama(id,stats){if(panoramaBlobs.has(id))return panoramaBlobs.get(id);
+  async function drawFace(ctx, blob, x, y, size){
+    if(typeof createImageBitmap==='function'){
+      try{
+        const bitmap=await createImageBitmap(blob,{resizeWidth:size,resizeHeight:size});
+        try{ctx.drawImage(bitmap,x,y,size,size);}finally{bitmap.close();}
+        return;
+      }catch{/* Some mobile decoders require the image element path. */}
+    }
+    const url=URL.createObjectURL(blob);
+    try{
+      const image=new Image();
+      await new Promise((resolve,reject)=>{image.onload=resolve;image.onerror=reject;image.src=url;});
+      ctx.drawImage(image,x,y,size,size);
+    }finally{URL.revokeObjectURL(url);}
+  }
+  const pendingFaces=new Map();
+  async function warmPanorama(id,stats){
+    if(panoramaBlobs.has(id))return panoramaBlobs.get(id);
+    if(!pendingFaces.has(id)){
+      pendingFaces.set(id,downloadFaces(id,stats).finally(()=>pendingFaces.delete(id)));
+    }
+    return pendingFaces.get(id);
+  }
+  async function downloadFaces(id,stats){
     const faces=await Promise.all(faceNames.map(async f=>{const r=await fetch(assetUrl('tiles/'+String(id).padStart(3,'0')+'/1/'+f+'0_0.webp'),{signal:AbortSignal.timeout(30000)});if(!r.ok)throw new Error('Panorama face unavailable');return r.blob();}));
     stats.panoramaDownloadBytes=(stats.panoramaDownloadBytes||0)+faces.reduce((n,b)=>n+b.size,0);panoramaBlobs.set(id,faces);return faces;
   }
-  async function panorama(id,stats,faceSize=mobile?256:512){const existing=panoramas.get(id);
+  async function panorama(id,stats,faceSize=512){const existing=panoramas.get(id);
     if(existing && existing.faceSize>=faceSize)return existing;
     if(existing){existing.atlas.dispose();panoramas.delete(id);}
-    if(campus&&!preferPanoramaTiles){
+    if(campus&&!preferPanoramaTiles&&!S[id]?.source){
       const response=await fetch(modelBase+'photos/'+id+'.jpg',{signal:AbortSignal.timeout(30000)});
       if(response.ok){
         const blob=await response.blob();
@@ -136,12 +180,21 @@ export async function createSurfaceTravel({host,assetUrl,S,mobile,onPose,preferP
     }
     const blobs=await warmPanorama(id,stats);
     const canvas=document.createElement('canvas');canvas.width=3*faceSize;canvas.height=2*faceSize;const ctx=canvas.getContext('2d');
-    for(let i=0;i<6;i++){const bitmap=await createImageBitmap(blobs[i], {resizeWidth:faceSize,resizeHeight:faceSize});ctx.drawImage(bitmap,(i%3)*faceSize,Math.floor(i/3)*faceSize,faceSize,faceSize);bitmap.close();}
+    for(let i=0;i<6;i++){await drawFace(ctx,blobs[i],(i%3)*faceSize,Math.floor(i/3)*faceSize,faceSize);}
     return cachePanorama(id,canvas,faceSize);
   }
   function cachePanorama(id,image,faceSize){
     const atlas=new THREE.Texture(image);atlas.needsUpdate=true;atlas.flipY=false;atlas.anisotropy=Math.min(4,renderer.capabilities.getMaxAnisotropy());
-    const result={atlas,faceSize,bytes:Math.ceil(image.width*image.height*4*4/3)};panoramas.set(id,result);return result;
+    const result={atlas,faceSize,bytes:Math.ceil(image.width*image.height*4*4/3)};panoramas.set(id,result);
+    if(loadScanDepth && !S[id]?.source)loadScanDepth(id,false).then(({d,W,H})=>{
+      if(panoramas.get(id)!==result)return;
+      const bytes=new Uint8Array(d.length*2);
+      for(let i=0;i<d.length;i++){bytes[2*i]=d[i]&255;bytes[2*i+1]=d[i]>>>8;}
+      const depth=new THREE.DataTexture(bytes,W,H,THREE.RGFormat,THREE.UnsignedByteType);
+      depth.needsUpdate=true;result.depth=depth;
+      atlas.addEventListener('dispose',()=>depth.dispose());
+    }).catch(()=>{});
+    return result;
   }
   function applyPair(a,b,stats){const pa=panoramas.get(a),pb=panoramas.get(b);if(!pa||!pb)return false;
     stats.panoramaPairs=(stats.panoramaPairs||[]).concat([[a,b]]);
@@ -170,8 +223,8 @@ export async function createSurfaceTravel({host,assetUrl,S,mobile,onPose,preferP
       geometry.setAttribute('position',new THREE.BufferAttribute(new Float32Array(data.positions),3));
       geometry.setIndex(new THREE.BufferAttribute(new Uint32Array(data.indices),1));
     }else{
-      const url=campus?modelBase+tile.id+'.bin.gz':assetUrl('surface-v1/'+tile.batches[0].geometry);
-      const response=await fetch(url,{signal:AbortSignal.timeout(30000)});
+      const url=tile.supplemental?'/triple/travel/'+tile.id+'.bin.gz':campus?modelBase+tile.id+'.bin.gz':assetUrl('surface-v1/'+tile.batches[0].geometry);
+      const response=await meshResponse(url);
       if(!response.ok)throw new Error('Campus tile unavailable');
       let buffer=await response.arrayBuffer();
       stats.downloadBytes=(stats.downloadBytes||0)+buffer.byteLength;
@@ -181,8 +234,8 @@ export async function createSurfaceTravel({host,assetUrl,S,mobile,onPose,preferP
       }
       if (!current()) return;
       const positions=new Float32Array(gpu(tile)/4);
-      if(campus){
-        if(buffer.byteLength!==tile.n*9)throw new Error('Invalid campus tile '+tile.id);
+      if(campus || tile.supplemental){
+        if(buffer.byteLength!==tile.n*(tile.supplemental?6:9))throw new Error('Invalid campus tile '+tile.id);
         const packed=new Uint16Array(buffer,0,positions.length);
         for(let axis=0;axis<3;axis++){
           const scale=(tile.max[axis]-tile.min[axis])/65535;
@@ -204,14 +257,25 @@ export async function createSurfaceTravel({host,assetUrl,S,mobile,onPose,preferP
     mesh.userData.gpuBytes=gpu(tile);
     world.add(mesh);cache.set(tile.id,mesh);
   }
-  async function prewarm(points,stats,onReady=()=>{},current=()=>true){
+  let travelSections;
+  async function supplementalSections(){
+    if(!travelSections)travelSections=fetch('/triple/travel/manifest.json').then(async r=>{
+      if(!r.ok)throw Error('Combined travel geometry unavailable');
+      return (await r.json()).map(tile=>({...tile,supplemental:true}));
+    }).catch(error=>{travelSections=null;throw error;});
+    return travelSections;
+  }
+  async function prewarm(points,stats,onReady=()=>{},current=()=>true,radiusOverride=0){
+    const extended=points.some(p=>p.id!=null && S[p.id]?.source);
+    const geometryTiles=extended?await supplementalSections():sections;
+    const routeSections=extended && points.some(p=>!S[p.id]?.source)?sections.concat(geometryTiles):geometryTiles;
     const ranks=new Map();let samples=0;
     for(let i=0;i<points.length;i++){
       const a=points[i],b=points[Math.min(i+1,points.length-1)];
       const steps=Math.max(1,Math.ceil(Math.hypot(b.x-a.x,b.y-a.y,b.z-a.z)/3));
       // A tile outside the expanded segment bounds cannot reach any sample.
-      const radius=mobile?18:30;
-      const candidates=sections.filter(tile=>
+      const radius=radiusOverride || (mobile?18:30);
+      const candidates=routeSections.filter(tile=>
         tile.max[0]>=Math.min(a.x,b.x)-radius && tile.min[0]<=Math.max(a.x,b.x)+radius &&
         tile.max[1]>=Math.min(a.y,b.y)-radius && tile.min[1]<=Math.max(a.y,b.y)+radius &&
         tile.max[2]>=Math.min(a.z,b.z)-radius && tile.min[2]<=Math.max(a.z,b.z)+radius);
@@ -225,7 +289,7 @@ export async function createSurfaceTravel({host,assetUrl,S,mobile,onPose,preferP
       }
     }
     let bytes=0;
-    const budget=(mobile?48:120)*1024*1024;
+    const budget=campus ? Infinity : (mobile?48:120)*1024*1024;
     const queue=[...ranks.keys()].sort((a,b)=>ranks.get(a)-ranks.get(b)).filter(tile=>{
       if(bytes+gpu(tile)>budget)return false;
       bytes+=gpu(tile);return true;
@@ -241,7 +305,7 @@ export async function createSurfaceTravel({host,assetUrl,S,mobile,onPose,preferP
     for(const [id,mesh] of cache)if(!keep.has(id))residentBytes+=mesh.userData.gpuBytes;
     for(const [id,mesh] of cache){
       mesh.visible=keep.has(id);
-      if(!keep.has(id)&&residentBytes>budget){
+      if(!keep.has(id)&&residentBytes>Math.max(bytes,(mobile?48:120)*1024*1024)){
         residentBytes-=mesh.userData.gpuBytes;
         world.remove(mesh);mesh.geometry.dispose();cache.delete(id);
       }
@@ -253,7 +317,13 @@ export async function createSurfaceTravel({host,assetUrl,S,mobile,onPose,preferP
       while(current() && next<queue.length){
         const tile=queue[next++];
         if(!cache.has(tile.id)){
-          await loadGeometry(tile,stats,current);
+          try {
+            await loadGeometry(tile,stats,current);
+          } catch (error) {
+            stats.failedTileCount=(stats.failedTileCount||0)+1;
+            stats.tileError=String(error.message||error);
+            continue;
+          }
           if (!current()) return;
           if (tile===queue[0]) onReady(true);
           await new Promise(resolve=>setTimeout(resolve,0));
@@ -262,16 +332,26 @@ export async function createSurfaceTravel({host,assetUrl,S,mobile,onPose,preferP
     }
     const results=await Promise.allSettled(Array.from({length:Math.min(mobile?2:4,queue.length)},worker));
     const failure=results.find(result=>result.status==='rejected');if(failure)throw failure.reason;
-    stats.loadedTiles=[...keep];stats.cachedTiles=cache.size;stats.routeMeshReady=true;stats.peakGpuBytes=residentBytes;
+    const loaded=queue.filter(tile=>cache.has(tile.id));
+    if (!loaded.length) throw Error('No travel tiles loaded for this leg');
+    stats.loadedTiles=loaded.map(tile=>tile.id);stats.cachedTiles=cache.size;stats.routeMeshReady=true;stats.peakGpuBytes=residentBytes;
     stats.geometrySource=queue[0].file?'campus-package':campus?'standalone-campus':'exported-campus';
   }
-  let viewportKey="";
+  let sizeDirty=true, lastWidth=0, lastHeight=0, lastFov=0;
+  const observer=typeof ResizeObserver==='function' && new ResizeObserver(()=>{sizeDirty=true;});
+  if(observer)observer.observe(host);
+  window.addEventListener('pagehide',()=>observer && observer.disconnect(),{once:true});
+  window.addEventListener('pageshow',()=>{sizeDirty=true;if(observer)observer.observe(host);});
   function resize(hfov){
-    const key=[host.clientWidth,host.clientHeight,hfov].join();
-    if(key===viewportKey)return;
-    viewportKey=key;
-    renderer.setSize(host.clientWidth,host.clientHeight,false);
-    camera.aspect=host.clientWidth/Math.max(1,host.clientHeight);
+    if(!sizeDirty && observer && hfov===lastFov)return;
+    const width=host.clientWidth,height=host.clientHeight;
+    sizeDirty=false;
+    if(width!==lastWidth || height!==lastHeight){
+      renderer.setSize(width,height,false);
+      lastWidth=width;lastHeight=height;
+    }else if(hfov===lastFov)return;
+    lastFov=hfov;
+    camera.aspect=width/Math.max(1,height);
     camera.fov=2*Math.atan(Math.tan(hfov*Math.PI/360)/camera.aspect)*180/Math.PI;
     camera.updateProjectionMatrix();
   }
@@ -279,11 +359,11 @@ export async function createSurfaceTravel({host,assetUrl,S,mobile,onPose,preferP
   // for the translated camera and the photos projected onto that surface.
   const TRAVEL_EYE_OFFSET = 1.6;
   function capturePose(scan){
-    const capture=campus?.scans[scan.id];
+    const capture=capturePoses?.[scan.id];
     return {...scan,x:capture?.[0]??scan.x,y:capture?.[1]??scan.y,
       z:capture?.[2]??(S[scan.id]?.hasCapturePose?scan.z:(scan.z??scan.floor??0)+TRAVEL_EYE_OFFSET)};
   }
-  const captureYaw=id=>campus?.scans[id]?.[3]??((S[id].panoYaw||0)*Math.PI/180);
+  const captureYaw=id=>capturePoses?.[id]?.[3]??((S[id].panoYaw||0)*Math.PI/180);
   // Shared across flights so a late prefetch cannot dispose a new flight's photo.
   let meshGeneration=0;
   let wantedPhotos=new Set();
@@ -300,16 +380,42 @@ export async function createSurfaceTravel({host,assetUrl,S,mobile,onPose,preferP
     }
     return pendingPhotos.get(id);
   }
-  function measureRoute(points){
+  function measureRoute(points,warm=false){
+    // Begin downloading the first route photos during timing preparation.
+    // No GPU allocation or camera changes until playback starts.
+    for(const point of (warm?points.slice(0,2):[]))if(point.id!=null)void warmPanorama(point.id,{}).catch(()=>{});
     const plan=planMotion(points);
     return {metres:plan.metres,durationMs:plan.durationMs};
   }
-  async function flyRoute(ids,pose,T,stats,onStart){if(lost)throw new Error('Surface renderer context lost');
+  let startupWarm=null,downloadWorker=null;
+  async function downloadCampus(){
+    if(typeof Worker!=='function')return;
+    const extra=await supplementalSections().catch(()=>[]);
+    const urls=[...new Set(sections.concat(extra).map(tile=>tile.file?packBase+tile.file:
+      tile.supplemental?'/triple/travel/'+tile.id+'.bin.gz':campus?modelBase+tile.id+'.bin.gz':assetUrl('surface-v1/'+tile.batches[0].geometry)))];
+    downloadWorker=new Worker(new URL('./mesh-preload-worker.js',import.meta.url),{type:'module'});
+    downloadWorker.onmessage=({data})=>{window.navmeMeshDownload=data;if(data.done){downloadWorker.terminate();downloadWorker=null;}};
+    downloadWorker.onerror=()=>{downloadWorker?.terminate();downloadWorker=null;};
+    downloadWorker.postMessage({urls:urls.map(url=>new URL(url,location.href).href)});
+  }
+  window.addEventListener('pagehide',()=>downloadWorker?.terminate(),{once:true});
+  function warmStart(id){
+    if(!startupWarm && S[id]){
+      const stats={};
+      startupWarm=prewarm([capturePose(S[id])],stats,undefined,()=>true,8)
+        .then(()=>{window.navmeGeometryWarmup={ready:true,tiles:stats.cachedTiles};void downloadCampus().catch(()=>{});})
+        .catch(error=>{window.navmeGeometryWarmup={ready:false,error:String(error.message||error)};});
+    }
+    return startupWarm;
+  }
+  async function flyRoute(ids,pose,T,stats,onStart){await startupWarm;if(lost)throw new Error('Surface renderer context lost');
     const centers=pose.cameraPath||ids.map(id=>capturePose(S[id]));
     const points=centers;
     const plan=planMotion(points),{legs,lengths}=plan;
     const total=plan.metres,duration=plan.durationMs;
     const playbackRate=pose.playbackRate||1;
+    const visibleDuration=Math.max(650,duration,pose.glideMs||0);
+    const motionRate=playbackRate*duration/visibleDuration;
     if(!legs.length)return ()=>{};
     // Never rescale individual legs: that changes acceleration from stop to stop.
     stats.onPathPauses=legs.length-1;
@@ -317,8 +423,8 @@ export async function createSurfaceTravel({host,assetUrl,S,mobile,onPose,preferP
     const direction=new THREE.Vector3(Math.cos(y)*Math.cos(p),-Math.sin(y)*Math.cos(p),Math.sin(p)),target=new THREE.Vector3();
     let k=0; // Distance only advances within this flight.
     const at=d=>{while(k<points.length-2&&d>=lengths[k+1])k++;const u=Math.min(1,(d-lengths[k])/(lengths[k+1]-lengths[k]||1)),a=points[k],b=points[k+1];return{x:a.x+(b.x-a.x)*u,y:a.y+(b.y-a.y)*u,z:a.z+(b.z-a.z)*u,metres:d,progress:total>0?d/total:1,segmentProgress:u,nextIndex:k+1,segment:k};};
-    stats.eyeHeightOffset=S[ids[0]].hasCapturePose ? 0 : TRAVEL_EYE_OFFSET;stats.targetFlightMs=duration/playbackRate;stats.routeMetres=total;stats.path=ids.slice();stats.travelYaw=pose.yaw;stats.travelPitch=pose.pitch;stats.bufferingMs=0;
-    const begin=performance.now();panoramaBlobs.clear();
+    stats.eyeHeightOffset=S[ids[0]].hasCapturePose ? 0 : TRAVEL_EYE_OFFSET;stats.targetFlightMs=visibleDuration/playbackRate;stats.routeMetres=total;stats.path=ids.slice();stats.travelYaw=pose.yaw;stats.travelPitch=pose.pitch;stats.bufferingMs=0;
+    const begin=performance.now();
 
     const startId=centers[0].id;
     const photos=centers.map((scan,i)=>({id:scan.id,d:lengths[i]})).filter(photo=>photo.id!=null);
@@ -353,17 +459,85 @@ export async function createSurfaceTravel({host,assetUrl,S,mobile,onPose,preferP
     stats.peakTotalGpuBytes= (stats.peakGpuBytes||0)+[...panoramas.values()].reduce((sum,p)=>sum+p.bytes,0);
     resize(pose.hfov);
     const flightPose={...pose};stats.headingMode='next-scan';stats.segmentHeadings=[];
-    let blendStart=0;
-    const draw=(point,reportPose=true)=>{
+    let blendStart=0, track;
+    function cameraTrack(points, plan, start, next, locked, level, scheduledMs) {
+  const {legs, lengths, durationMs} = plan;
+  const delta = angle => Math.atan2(Math.sin(angle), Math.cos(angle));
+  function bearing(a, b, fallback) {
+    if (!b || locked) return fallback;
+    const dx = b.x - a.x, dy = b.y - a.y, dz = b.z - a.z;
+    const flat = Math.hypot(dx, dy);
+    if (flat < .12 || Math.abs(dz) > flat * 1.5) return fallback;
+    // Small tripod height variations should not tilt the horizon at every scan.
+    const slope = Math.sign(dz) * Math.max(0, Math.abs(dz) - .09) / flat;
+    return {
+      yaw: Math.atan2(-dy, dx),
+      pitch: level ? 0 : Math.max(-.32, Math.min(.32, Math.atan(slope)))
+    };
+  }
+  const headings = [];
+  for (let i = 1; i < points.length; i++) {
+    headings.push(bearing(points[i-1], points[i], headings.at(-1) || start));
+  }
+  const last = headings.at(-1);
+  const onward = bearing(points.at(-1), next, last);
+  // Finish facing the following scan before arrival. Its first frame inherits
+  // this exact view, including when the path crosses the +/-180 degree seam.
+  const end = {
+    yaw: last.yaw + delta(onward.yaw - last.yaw),
+    pitch: onward.pitch
+  };
+  // Translation sets the turn duration, so distant scans pan more slowly.
+  // A small floor keeps very short hops readable without a fixed turn delay.
+  const duration = Math.max(durationMs, scheduledMs || 0, locked ? 1 : 550);
+  const turns = [];
+  function add(a, b, begin, finish) {
+    const yaw = delta(b.yaw - a.yaw), pitch = b.pitch - a.pitch;
+    if (Math.abs(yaw) + Math.abs(pitch) > 1e-8)
+      turns.push({yaw, pitch, begin, span: finish - begin});
+  }
+  // Each scan-to-scan leg turns for its entire movement and arrives
+  // facing the next leg. Preserve the exact rendered departure orientation.
+  let previousTime=0,previousHeading=start;
+  let legIndex = 0;
+  for (let i = 1; i < headings.length; i++) {
+    const d = lengths[i];
+    while (legIndex + 1 < legs.length && d > legs[legIndex].to) legIndex++;
+    const leg = legs[legIndex], profile = leg.profile;
+    const x = Math.max(0, d - leg.from);
+    // Invert the same acceleration/cruise/deceleration curve as distanceAt.
+    const ramp = n => profile.rampSeconds * Math.sqrt(Math.max(0, n) / (profile.rampDistance || 1));
+    const t = x <= profile.rampDistance ? ramp(x)
+      : profile.distance - x <= profile.rampDistance ? profile.durationMs / 1000 - ramp(profile.distance - x)
+      : profile.rampSeconds + (x - profile.rampDistance) / profile.peakSpeed;
+    const middle = (leg.start + 1000 * t + (d === leg.to ? leg.holdMs / 2 : 0)) * duration / durationMs;
+    if(middle>previousTime){
+      add(previousHeading,headings[i],previousTime,middle);
+      previousTime=middle;previousHeading=headings[i];
+    }
+  }
+  if(duration>previousTime)add(previousHeading,end,previousTime,duration);
+  function sample(ms) {
+    if (ms <= 0) return start;
+    if (ms >= duration) return end;
+    let {yaw, pitch} = start;
+    for (const turn of turns) {
+      const u = Math.max(0, Math.min(1, (ms - turn.begin) / turn.span));
+      const weight = u*u*u * (10 + u * (6*u - 15));
+      yaw += turn.yaw * weight;
+      pitch += turn.pitch * weight;
+    }
+    return {yaw, pitch};
+  }
+  return {duration, sample, end};
+}
+    const draw=(point,reportPose=true,ms=0)=>{
       resize(pose.hfov);
       const cameraZ=point.z;
       camera.position.set(point.x,point.y,cameraZ);
       const nextIndex=point.nextIndex||1,next=points[nextIndex],previous=points[nextIndex-1];
-      direction.set(next.x-previous.x,next.y-previous.y,next.z-previous.z);
-      if(pose.lockHeading)direction.set(Math.cos(y)*Math.cos(p),-Math.sin(y)*Math.cos(p),Math.sin(p));
-      if(direction.lengthSq()<1e-8)direction.set(Math.cos(y),-Math.sin(y),0);
-      direction.normalize();
-      const yaw=Math.atan2(-direction.y,direction.x),pitch=Math.atan2(direction.z,Math.hypot(direction.x,direction.y));
+      const {yaw,pitch}=track.sample(ms);
+      direction.set(Math.cos(yaw)*Math.cos(pitch),-Math.sin(yaw)*Math.cos(pitch),Math.sin(pitch));
       flightPose.yaw=yaw*180/Math.PI;flightPose.pitch=pitch*180/Math.PI;
       camera.lookAt(target.copy(camera.position).add(direction));
       bgUniforms.uForward.value.copy(direction);bgUniforms.uRight.value.set(-Math.sin(yaw),-Math.cos(yaw),0);bgUniforms.uUp.value.crossVectors(bgUniforms.uRight.value,direction).normalize();
@@ -386,6 +560,8 @@ export async function createSurfaceTravel({host,assetUrl,S,mobile,onPose,preferP
       }
       const key=activeFrom+':'+activeTo;
       if(key!==projectorKey){applyPair(activeFrom,activeTo,stats);projectorKey=key;}
+      depthA.value=panoramas.get(activeFrom)?.depth||null;
+      depthB.value=panoramas.get(activeTo)?.depth||null;
       panoUniforms.uBlend.value=photoProgress===1?1:(photoProgress-blendStart)/(1-blendStart);
       renderer.render(scene,camera);
       if(stats.segmentHeadings.at(-1)?.vertex!==nextIndex)stats.segmentHeadings.push({vertex:nextIndex,yaw:flightPose.yaw,pitch:flightPose.pitch});
@@ -403,13 +579,19 @@ export async function createSurfaceTravel({host,assetUrl,S,mobile,onPose,preferP
       pose.hfov=shown.hfov;flightPose.hfov=shown.hfov;
     }
     await new Promise(resolve=>requestAnimationFrame(resolve));
+    const nextScan=pose.nextPhoto!=null && S[pose.nextPhoto];
+    track=cameraTrack(points,plan,{yaw:y,pitch:p},nextScan?capturePose(nextScan):null,
+      pose.lockHeading,pose.levelLift,pose.glideMs);
+    stats.headingMode='cinematic';
+    stats.targetFlightMs=track.duration/playbackRate;
     draw(at(0),false);
     el.style.display='block';
-    if(onStart)onStart(shown||pose);
+    if(onStart)onStart({hfov:pose.hfov,
+      yaw:track.end.yaw*180/Math.PI,pitch:track.end.pitch*180/Math.PI});
     try{await new Promise((resolve,reject)=>{const animationStart=performance.now();let frames=0,elapsed=0,lastFrame=null,legIndex=0;
       const tick=now=>{try{if(lost)throw new Error('Surface renderer context lost');// A decode or GPU stall must not consume unseen camera travel on mobile.
         // Begin at rest even if loading the next panorama delayed the first frame.
-        if(lastFrame!==null)elapsed+=Math.min(50,Math.max(0,now-lastFrame))*playbackRate;
+        if(lastFrame!==null)elapsed+=Math.min(50,Math.max(0,now-lastFrame))*motionRate;
         lastFrame=now;
         const t=Math.min(1,elapsed/duration);
         while(legIndex+1<legs.length && legs[legIndex+1].start<=elapsed)legIndex++;
@@ -434,10 +616,10 @@ export async function createSurfaceTravel({host,assetUrl,S,mobile,onPose,preferP
           holdUniforms.uOpacity.value=Math.min(1,held/180,(leg.holdMs-held)/180);
           if(stats.instructionPhotos.at(-1)!==leg.photoId)stats.instructionPhotos.push(leg.photoId);
         }
-        draw(point);frames++;if(t<1)requestAnimationFrame(tick);else{stats.frames=frames;stats.flightMs=Math.round(now-animationStart);resolve();}
+        draw(point,true,t*track.duration);frames++;if(t<1)requestAnimationFrame(tick);else{stats.frames=frames;stats.flightMs=Math.round(now-animationStart);resolve();}
       }catch(error){reject(error);}};requestAnimationFrame(tick);});
       return ()=>{el.style.display='none';panoramaBlobs.clear();if(onPose)onPose(null);};
     }catch(error){el.style.display='none';if(onPose)onPose(null);throw error;}
   }
-  return{flyRoute,capturePose,measureRoute};
+  return{flyRoute,capturePose,measureRoute,warmStart};
 }
