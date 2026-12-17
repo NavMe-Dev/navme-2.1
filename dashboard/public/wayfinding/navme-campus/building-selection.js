@@ -11,11 +11,21 @@ const aliases = {
   'Atkins Library': /Atkins Library/i,
 };
 
-// Footprints are geographic data, not bounding boxes inferred from POI positions.
+// Roof outlines match the visible imagery; geographic footprints remain intact.
+// Neither dataset changes POI positions, scan points, alignment, or routing.
 export async function createBuildingSelection(scene, host, camera, project, z, onSelect) {
-  const response = await fetch(new URL('./building-footprints.json', import.meta.url));
+  const [response, roofs] = await Promise.all([
+    fetch(new URL('./building-footprints.json', import.meta.url)),
+    fetch(new URL('./building-roof-outlines.json?v=roof-alignment1', import.meta.url))
+      .then(response => response.ok ? response.json() : null).catch(() => null),
+  ]);
   if (!response.ok) throw new Error('Building outlines unavailable');
   const data = await response.json();
+  const roofNames = new Set((roofs?.buildings || []).map(b => b.name));
+  const selectionOutlines = [
+    ...data.buildings.filter(b => !roofNames.has(b.name)),
+    ...(roofs?.buildings || []),
+  ];
   const group = new THREE.Group();
   const entries = [], tags = new Map();
   let selected = null, hovered = null, dirty = true;
@@ -26,10 +36,10 @@ export async function createBuildingSelection(scene, host, camera, project, z, o
   host.appendChild(label);
   const credit = document.createElement('a');
   credit.href = data.sourceUrl; credit.target = '_blank'; credit.rel = 'noopener';
-  credit.textContent = 'Building outlines © OpenStreetMap';
+  credit.textContent = roofNames.size ? 'Roof outlines: Esri imagery · Footprints: © OpenStreetMap' : 'Building outlines © OpenStreetMap';
   credit.style.cssText = 'position:absolute;bottom:2px;left:4px;z-index:4;font:10px system-ui;color:#333;background:#fffd;padding:1px 3px';
   host.appendChild(credit);
-  for (const building of data.buildings) {
+  for (const building of selectionOutlines) {
     const points = building.ring.map(([lon, lat]) => project(lon, lat));
     const shape = new THREE.Shape(points.map(p => new THREE.Vector2(p.x, p.y)));
     const fill = new THREE.Mesh(new THREE.ShapeGeometry(shape), new THREE.MeshBasicMaterial({

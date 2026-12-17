@@ -3,7 +3,7 @@
 // decluttered room labels, clickable sweep markers and tags. Falls back to legacy dollhouse.bin if dh2.json is missing.
 import * as THREE from './vendor/three.module.min.js';
 import {createOverheadRoute} from './overhead-route.js?v=instruction-progress3';
-import {addEsriOverview} from './esri-overview.js?v=building-selection1';
+import {addEsriOverview} from './esri-overview.js?v=roof-alignment1';
 import {frameCampusOverview,frameMarkersInViewport} from './campus-geometry.js';
 import {groupMapPoints} from './marker-groups.js';
 import {loadCampusOverview} from './campus-overview.js';
