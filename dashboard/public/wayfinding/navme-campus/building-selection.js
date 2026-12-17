@@ -74,7 +74,7 @@ export async function createBuildingSelection(scene, host, camera, project, z, o
     const repeat=lastTap && lastTap.name===entry.name && now-lastTap.at<=450 &&
       Math.hypot(point.x-lastTap.x,point.y-lastTap.y)<=24;
     lastTap=repeat||keyboard ? null : {name:entry.name,at:now,...point};
-    if(repeat||keyboard)onSelect(tags.get(entry.name).id);
+    onSelect(tags.get(entry.name).id,{walkthrough:!!(repeat||keyboard)});
   }
   return {
     cancelTap() { lastTap=null; },

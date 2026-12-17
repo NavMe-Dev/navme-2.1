@@ -3,7 +3,7 @@
 // decluttered room labels, clickable sweep markers and tags. Falls back to legacy dollhouse.bin if dh2.json is missing.
 import * as THREE from './vendor/three.module.min.js';
 import {createOverheadRoute} from './overhead-route.js?v=instruction-progress3';
-import {addEsriOverview} from './esri-overview.js?v=blue-double-tap1';
+import {addEsriOverview} from './esri-overview.js?v=building-click-details1';
 import {frameCampusOverview,frameMarkersInViewport} from './campus-geometry.js';
 import {groupMapPoints} from './marker-groups.js';
 import {loadCampusOverview} from './campus-overview.js';
@@ -96,7 +96,7 @@ export async function createDollhouse(host,{assetUrl,M,S,ROOMS,PLAN,onSweep,onTa
     ctl.maxDistance=90000000;
     ctl.screenSpacePanning=true;
     Object.assign(host.style,{inset:'0',width:'100%',height:'100%'});
-    addEsriOverview(scene,overview,host,cam,id=>onTag(id,{walkthrough:true})).then(update=>{updateSatellite=update||undefined;updateSatellite?.setTags?.(buildingTags);})
+    addEsriOverview(scene,overview,host,cam,(id,options)=>onTag(id,options)).then(update=>{updateSatellite=update||undefined;updateSatellite?.setTags?.(buildingTags);})
       .catch(error=>console.warn('Campus basemap unavailable:',error.message));
   }else if(!dhFile){
     overview=await loadCampusOverview(scene,S,uni,stats).catch(error=>{console.warn(error);return null;});

@@ -1,5 +1,5 @@
 import * as THREE from './vendor/three.module.min.js';
-import {createBuildingSelection} from './building-selection.js?v=blue-double-tap1';
+import {createBuildingSelection} from './building-selection.js?v=building-click-details1';
 
 // Keep POIs, scan points and the mesh in their native coordinates. Project the
 // imagery corners back into that space using the saved admin affine transform.
