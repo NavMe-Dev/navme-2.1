@@ -64,7 +64,8 @@ function wfDbg(level, source, message, meta) {
   let routeWalkingSeconds = null;
   let playbackClock = null, playbackGeneration = 0, playbackTask = null;
   let introductionActive = false, previewFinished = false;
-  const LIVE_PREVIEW_RATE = 1.5;
+  const LIVE_PREVIEW_RATE = 1.25;
+  let previewSpeed = 1;
   let previewBudget = null;
   let previewPreparing=false;
   let lastConfirmedSweep = null, lastConfirmedRotation = null, playbackPoseSub = null;
@@ -95,6 +96,21 @@ function wfDbg(level, source, message, meta) {
   }
 
   function $(id) { return document.getElementById(id); }
+
+  function setPreviewSpeed(value) {
+    const previousSpeed = previewSpeed;
+    previewSpeed = Math.max(.5, Math.min(2, Number(value) || 1));
+    if (previousSpeed !== previewSpeed && previewBudget?.countdown && playbackClock && !previewFinished) {
+      const remaining = previewBudget.countdown.remaining(playbackClock.remainingMs() / previousSpeed);
+      previewBudget.countdown = previewBudget.createCountdown(remaining * previousSpeed / previewSpeed);
+      if (!playing || activeCameraMove?.stalled) previewBudget.countdown.freeze();
+    }
+    for (const id of ["mpSpeed", "mpSpeedDock"]) {
+      const control = $(id);
+      if (control && control.value !== String(previewSpeed)) control.value = String(previewSpeed);
+    }
+    updateTravelTime();
+  }
 
   function toast(msg) {
     try {
@@ -139,6 +155,21 @@ function wfDbg(level, source, message, meta) {
         else bar.insertBefore(d, bar.firstChild.nextSibling);
       }
     }
+    if (!$("mpSpeed")) {
+      const actions = ov.querySelector(".mp-actions");
+      if (actions) {
+        const label = document.createElement("label");
+        label.className = "mp-speed-label";
+        label.htmlFor = "mpSpeed";
+        label.textContent = "Speed";
+        const select = document.createElement("select");
+        select.className = "mp-speed";
+        select.id = "mpSpeed";
+        select.setAttribute("aria-label", "Preview speed");
+        select.innerHTML = '<option value="0.5">0.5×</option><option value="0.75">0.75×</option><option value="1" selected>1×</option><option value="1.25">1.25×</option><option value="1.5">1.5×</option><option value="2">2×</option>';
+        actions.prepend(label, select);
+      }
+    }
     if (!$("mpBgLoading")) {
       const wrap = ov.querySelector(".mp-frame-wrap");
       const frame = $("mpFrame");
@@ -162,7 +193,8 @@ function wfDbg(level, source, message, meta) {
         d.className = "mp-dock"; d.id = "mpDock"; d.hidden = true;
         d.innerHTML = '<div class="mp-dock-eta" id="mpDockEta" hidden><div class="mp-dock-lbl" id="mpDockLbl">Distance</div><div class="mp-dock-val" id="mpDockDist">—</div></div>' +
           '<div class="nav-time" id="mpDockTime" hidden><div class="nav-time-label" id="mpDockTimeLabel">Preview time</div><div class="nav-time-value" id="mpDockTimeValue">—</div></div>' +
-          '<button type="button" class="mp-exit" id="mpExit" aria-label="Exit tour">Exit</button>';
+          '<button type="button" class="mp-replay" id="mpReplay" aria-label="Play preview again" title="Play again"><span class="ms">replay</span></button>' +
+          '<button type="button" class="mp-exit mp-exit-icon" id="mpExit" aria-label="Exit tour" title="Exit"><span class="ms">close</span></button>';
         wrap.appendChild(d);
       }
     }
@@ -172,9 +204,32 @@ function wfDbg(level, source, message, meta) {
       time.innerHTML = '<div class="nav-time-label" id="mpDockTimeLabel">Preview time</div><div class="nav-time-value" id="mpDockTimeValue">—</div>';
       $("mpDock").insertBefore(time, $("mpExit"));
     }
+    if ($("mpDock") && !$("mpSpeedDock")) {
+      const select = document.createElement("select");
+      select.className = "mp-speed mp-speed-dock";
+      select.id = "mpSpeedDock";
+      select.setAttribute("aria-label", "Preview speed");
+      select.innerHTML = '<option value="0.5">0.5×</option><option value="0.75">0.75×</option><option value="1" selected>1×</option><option value="1.25">1.25×</option><option value="1.5">1.5×</option><option value="2">2×</option>';
+      $("mpDock").insertBefore(select, $("mpExit"));
+    }
+    if ($("mpDock") && !$("mpReplay")) {
+      const replay = document.createElement("button");
+      replay.type = "button";
+      replay.className = "mp-replay";
+      replay.id = "mpReplay";
+      replay.setAttribute("aria-label", "Play preview again");
+      replay.title = "Play again";
+      replay.innerHTML = '<span class="ms">replay</span>';
+      $("mpDock").insertBefore(replay, $("mpExit"));
+    }
   }
 
   function ensureOverlay() {
+    const existingExit = $("mpExit");
+    if (existingExit) {
+      existingExit.removeAttribute("data-i18n");
+      existingExit.innerHTML = '<span class="ms" aria-hidden="true">close</span>';
+    }
     let ov = $("mpOverlay");
     if (!ov) {
       ov = document.createElement("div");
@@ -192,6 +247,8 @@ function wfDbg(level, source, message, meta) {
           <div class="mp-dest-label mp-instr" id="mpInstr" hidden></div>
           <div class="mp-step" id="mpStep">—</div>
           <div class="mp-actions">
+            <label class="mp-speed-label" for="mpSpeed">Speed</label>
+            <select class="mp-speed" id="mpSpeed" aria-label="Preview speed"><option value="0.5">0.5×</option><option value="0.75">0.75×</option><option value="1" selected>1×</option><option value="1.25">1.25×</option><option value="1.5">1.5×</option><option value="2">2×</option></select>
             <button type="button" class="mp-btn" id="mpPlay" aria-label="Play"><span class="ms">play_arrow</span></button>
             <button type="button" class="mp-btn" id="mpPause" aria-label="Pause"><span class="ms">pause</span></button>
             <button type="button" class="mp-btn" id="mpStop" aria-label="Stop"><span class="ms">stop</span></button>
@@ -213,7 +270,9 @@ function wfDbg(level, source, message, meta) {
               <div class="nav-time-label" id="mpDockTimeLabel">Preview time</div>
               <div class="nav-time-value" id="mpDockTimeValue">—</div>
             </div>
-            <button type="button" class="mp-exit" id="mpExit" aria-label="Exit tour">Exit</button>
+            <select class="mp-speed mp-speed-dock" id="mpSpeedDock" aria-label="Preview speed"><option value="0.5">0.5×</option><option value="0.75">0.75×</option><option value="1" selected>1×</option><option value="1.25">1.25×</option><option value="1.5">1.5×</option><option value="2">2×</option></select>
+            <button type="button" class="mp-replay" id="mpReplay" aria-label="Play preview again" title="Play again"><span class="ms">replay</span></button>
+            <button type="button" class="mp-exit mp-exit-icon" id="mpExit" aria-label="Exit tour" title="Exit"><span class="ms">close</span></button>
           </div>
         </div>
       </div>`;
@@ -226,7 +285,7 @@ function wfDbg(level, source, message, meta) {
     ensureDistHudMount();
     ensureGlassHud();
     if (!overlayBound) {
-      const exitBtn = $("mpExit"), playBtn = $("mpPlay"), pauseBtn = $("mpPause"), stopBtn = $("mpStop");
+      const exitBtn = $("mpExit"), replayBtn = $("mpReplay"), playBtn = $("mpPlay"), pauseBtn = $("mpPause"), stopBtn = $("mpStop");
       // Go through window.MpPreview.close (not the bare local close()) so tour.html's
       // override — which navigates back to returnUrl after closing — actually fires;
       // a direct call to the closed-over local function would bypass that monkey-patch.
@@ -234,6 +293,11 @@ function wfDbg(level, source, message, meta) {
       if (playBtn) playBtn.onclick = () => play();
       if (pauseBtn) pauseBtn.onclick = () => pause();
       if (stopBtn) stopBtn.onclick = () => stopWalk();
+      if (replayBtn) replayBtn.onclick = () => { void replayWalk(); };
+      for (const id of ["mpSpeed", "mpSpeedDock"]) {
+        const speed = $(id);
+        if (speed) speed.onchange = () => setPreviewSpeed(speed.value);
+      }
       ov.addEventListener("keydown", (e) => { if (e.key === "Escape") window.MpPreview.close(); });
       overlayBound = true;
     }
@@ -265,7 +329,19 @@ function wfDbg(level, source, message, meta) {
     }
   }
 
+  let mapProgressActive=false;
+  function clearMapProgress(){
+    mapProgressActive=false;mapPausedPreview=null;mapWasNav=false;
+    try{$("mpFrame")?.contentWindow?.navmeOverheadProgress?.(null);}catch{}
+  }
+  let walkthroughBreadcrumbsEnabled=false;
   function updateStep() {
+    try{
+      const leg=walkthroughBreadcrumbsEnabled && document.body.classList.contains('nav') && stepI<sweepIds.length-1
+        ? {from:sweepIds[stepI],to:sweepIds[stepI+1]} : null;
+      document.getElementById('mpFrame')?.contentWindow?.navmeWalkthroughBreadcrumbs?.(leg);
+    }catch{}
+
     const el = $("mpStep");
     if (!el) return;
     if (!sweepIds.length) { el.textContent = ""; return; }
@@ -634,13 +710,20 @@ function wfDbg(level, source, message, meta) {
         moveTo:async (id,opts={}) => {
           const mapped = { ...opts, transition:String(opts.transition || "fly").replace(/^transition\./, "") };
           const targetId = await navmeSweepId(id);
+          if(opts.nextPhoto!=null)mapped.nextPhoto=await navmeSweepId(opts.nextPhoto);
           if(opts.scanStops)mapped.scanStops=await Promise.all(opts.scanStops.map(async stop=>({...stop,id:await navmeSweepId(stop.id)})));
           if (Array.isArray(opts.path)) mapped.path = await Promise.all(opts.path.map(navmeSweepId));
           if (opts.rotation && Number.isFinite(opts.rotation.y)) {
             mapped.worldRotation = { ...opts.rotation, y:-90-opts.rotation.y };
             delete mapped.rotation;
           }
-          return raw.Sweep.moveTo(targetId, mapped);
+          if(opts.liftRide){
+            const generation=playbackGeneration,walk=walkGen,epoch=openGen,auto=playing;
+            const current=()=>generation===playbackGeneration && walk===walkGen && epoch===openGen;
+            const lift=await import('/lift-route.js?v=cabin-ride3');
+            return lift.flyLift({...raw,Sweep:{...raw.Sweep,moveTo:(id,options)=>trackedRawMove(raw,id,options)}},opts.liftRide,targetId,current,()=>auto&&!playing,opts.playbackRate||1);
+          }
+          return trackedRawMove(raw,targetId,mapped);
         },
         measureRoute:async (legs,excluded=[]) => raw.Sweep.measureRoute(await Promise.all(legs.map(async leg=>({
           path:await Promise.all(leg.path.map(navmeSweepId)),ground:leg.ground,
@@ -711,7 +794,7 @@ function wfDbg(level, source, message, meta) {
     const buildingSlug = String((window.WF?.building?.slug || window.WF?.cfg?.slug || window.WF_CONFIG?.building || "")).trim();
     // Native Showcase can preload any sweep. UNCC must use the filtered NavMe player.
     if (buildingSlug === "uncc-main-campus") return {modelId, applicationKey:"", tourUrl:"https://navme-maps.onrender.com/maps/uncc-main-campus/"};
-    const requestedProvider = new URLSearchParams(location.search).get("tourProvider");
+    const requestedProvider = (window.WFQuery ? WFQuery() : new URLSearchParams(location.search)).get("tourProvider");
     // An explicit NavMe request must not wait on the optional Supabase media
     // lookup. That lookup can be slow/unavailable on a local or mobile
     // connection, leaving the page-level splash waiting forever even though
@@ -871,6 +954,11 @@ function wfDbg(level, source, message, meta) {
   // NavMe Z-up {x=east,y=north,z=up} → Matterport Y-up
   function rtToMp(p) { return { x: +p.x, y: +(p.z || 0), z: -(+p.y) }; }
 
+  function savedScan(sweeps,id){
+    if(id==null)return null;
+    return sweeps.find(s=>s.sid===String(id) || s.matterport_id===String(id) || s.aliases?.includes(String(id)));
+  }
+  function toCombinedLanding(p){return {x:p.x,y:p.z,z:-p.y};}
   function parseSweepEntries(vals) {
     const out = [];
     for (const sw of vals) {
@@ -889,7 +977,7 @@ function wfDbg(level, source, message, meta) {
         }
       }
       const floorInfo = sw.floorInfo || {};
-      out.push({ sid, position: { x, y, z }, neighbours, matterport_id: sw.matterport_id || null,
+      out.push({ sid, landing:sw.captureSource && sw.floorPosition ? toCombinedLanding(sw.floorPosition) : null, position: { x, y, z }, neighbours, matterport_id: sw.matterport_id || null,
         aliases: Array.from(new Set([sw.id, sw.sid, sw.uuid].filter(v => typeof v === "string" && v))),
         native_floor_id: typeof floorInfo.id === "string" ? floorInfo.id : null,
         native_floor_sequence: Number.isFinite(floorInfo.sequence) ? floorInfo.sequence
@@ -1531,15 +1619,33 @@ function wfDbg(level, source, message, meta) {
       const x=b.x-a.x, y=b.y-a.y, u=c.x-b.x, w=c.y-b.y;
       if (Math.hypot(x,y)<.01 || Math.hypot(u,w)<.01) continue;
       const angle=Math.atan2(x*w-y*u,x*u+y*w)*180/Math.PI;
-      if (Math.abs(angle)<.1) continue;
+      if (Math.abs(angle)<20) continue;
       // Match guidance's +20-degree classification bias at the same vertex.
       if (Math.abs(angle)+20>=20) bends.push(distances[i]);
     }
     const candidates=[];
+    // Only nearby scans can pass the eight-metre corridor test below.
+    const cells=new Map(), size=16;
+    for(const sw of sweeps){
+      const key=Math.floor(sw.position.x/size)+','+Math.floor(-sw.position.z/size);
+      if(!cells.has(key))cells.set(key,[]);
+      cells.get(key).push(sw);
+    }
+    function nearby(a,b){
+      const loX=Math.floor((Math.min(a.x,b.x)-8)/size), hiX=Math.floor((Math.max(a.x,b.x)+8)/size);
+      const loY=Math.floor((Math.min(a.y,b.y)-8)/size), hiY=Math.floor((Math.max(a.y,b.y)+8)/size);
+      if((hiX-loX+1)*(hiY-loY+1)>cells.size)return sweeps;
+      const found=[];
+      for(let x=loX;x<=hiX;x++)for(let y=loY;y<=hiY;y++){
+        const cell=cells.get(x+','+y);
+        if(cell)found.push(...cell);
+      }
+      return found;
+    }
     for (let i=1; i<path.length; i++) {
       const a=path[i-1], b=path[i], dx=b.x-a.x, dy=b.y-a.y, dz=b.z-a.z;
       const horizontal=dx*dx+dy*dy;
-      for (const sw of sweeps) {
+      for (const sw of nearby(a,b)) {
         const {x,y:eye,z}=sw.position;
         const t=horizontal ? Math.max(0,Math.min(1,((x-a.x)*dx+(-z-a.y)*dy)/horizontal)) : 0;
         const foot={x:a.x+t*dx,y:a.y+t*dy,z:a.z+t*dz};
@@ -1594,13 +1700,26 @@ function wfDbg(level, source, message, meta) {
     function landingScan(at,foot){
       const eligible=sweeps.map(sw=>({sw,foot,at,
         offset:Math.hypot(sw.position.x-foot.x,-sw.position.z-foot.y)}))
-        .filter(c=>c.offset<=6 && Math.abs(c.sw.position.y-foot.z)<=.65)
+        .filter(c=>c.offset<=6 && Math.abs((c.sw.landing||c.sw.position).y-foot.z)<=.65)
         .sort((a,b)=>a.offset-b.offset);
       return eligible.find(canReach)||null;
     }
     const length=distances.at(-1),stops=[];
+    // A short lobby approach can fit entirely inside the usual 18 m leg.
+    // Schedule a photograph before the shaft, even on a gently rounded turn.
+    const approachStops=[];
+    for(let i=1;i<path.length;i++){
+      const p=path[i];
+      if(Math.abs(p.z-path[0].z)>1.5)break;
+      if(Math.hypot(p.x-176.5,p.y-22.9)>4)continue;
+      if(distances[i]>=8 && distances[i]<=30 && (strictStepFree || Math.hypot(path.at(-1).x-176.5,path.at(-1).y-22.9)<4)){
+        const mid=distances[i]/2;
+        if(!bends.some(d=>Math.abs(d-mid)<2))approachStops.push(mid);
+      }
+      break;
+    }
     const guided=[...instructionAt.keys()];
-    const targets=[...new Set([0,...bends.filter(d=>guided.every(g=>Math.abs(g-d)>.8)),...guided,...elevatorLandings.keys(),length])].sort((a,b)=>a-b);
+    const targets=[...new Set([0,...approachStops,...bends.filter(d=>guided.every(g=>Math.abs(g-d)>.8)),...guided,...elevatorLandings.keys(),length])].sort((a,b)=>a-b);
     for(let i=0;i<targets.length;i++) {
       const t=targets[i], endpoint=i===0 || i===targets.length-1;
       const lo=i?Math.max((targets[i-1]+t)/2,t-4):0;
@@ -1675,7 +1794,7 @@ function wfDbg(level, source, message, meta) {
                Math.hypot(foot.x-end.x,foot.y-end.y)<spacing*.4)continue;
             const candidates=[];
             for(const sw of sweeps){
-              const id=String(sw.sid),p=sw.position,offset=Math.hypot(p.x-foot.x,-p.z-foot.y);
+              const id=String(sw.sid),p=sw.landing||sw.position,offset=Math.hypot(p.x-foot.x,-p.z-foot.y);
               if(offset>(stepFree?2:15) || reserved.has(id) || excluded?.has(id) || Math.abs(p.y-foot.z)>(stepFree ? .65 : 2.8))continue;
               // A nearby panorama may be behind the last stop or past the bend.
               const along=((p.x-a.x)*dx+(-p.z-a.y)*dy+(p.y-a.z)*dz)/length;
@@ -1684,7 +1803,7 @@ function wfDbg(level, source, message, meta) {
             }
             candidates.sort((u,v)=>u.offset-v.offset);
             for(const {sw,offset,along} of candidates){
-              const p=sw.position;
+              const p=sw.landing||sw.position;
               // Validate the scan against the interpolated route elevation.
               const anchor=rtToMp(foot);
               if(Math.abs(anchor.y-p.y)>(stepFree ? .65 : 1))continue;
@@ -1769,6 +1888,8 @@ function wfDbg(level, source, message, meta) {
       try { copies = await window.WFNav.refreshRouteScanCopies(slug,profile); }
       catch (error) { console.warn('[Scanpoints] Using last loaded saved stops:',error.message); }
     }
+    const {readCombinedScans}=await import('/combined-scanpoints.js?v=publish-local2');
+    const combined=await readCombinedScans(key);
     let saved = copies[key] || copies[legacyKey];
     // Minor path differences across deployments can change the geometry hash.
     // Reuse only an unambiguous edit for the same directed POIs and profile,
@@ -1806,8 +1927,8 @@ function wfDbg(level, source, message, meta) {
       const latest=copies['navme-route-scans:latest:'+JSON.stringify(pair)];
       if(typeof latest==='string' && copies[latest]?.stops?.length)saved=copies[latest];
     }
-    saved ||= {};
-    const editor = new URLSearchParams(location.search).has('editScans') && sessionStorage.getItem('navme-scan-editor') === slug;
+    saved = combined || saved || {};
+    const editor = new URLSearchParams(location.search).has('editScans');
     if (!editor && !Object.keys(saved).length) return;
     const byId = new Map(scans.map(s=>[String(s.sid),s]));
     const original = nodes.map(n=>String(n.id));
@@ -1825,6 +1946,9 @@ function wfDbg(level, source, message, meta) {
       return best;
     }
     function readStops(copy){
+      if(copy.version===2 && Array.isArray(copy.stops)){
+        copy={...copy,stops:copy.stops.filter(stop=>byId.has(String(stop.id)))};
+      }
       const defaults=nodes.map((node,i)=>({source:i,id:byId.has(String(copy[i]))?String(copy[i]):original[i],at:node.routeIndex}));
       if(copy.version===2 && Array.isArray(copy.stops) && copy.stops.length>=2 &&
         copy.stops.every(entry=>byId.has(String(entry.id)))){
@@ -2002,7 +2126,7 @@ function wfDbg(level, source, message, meta) {
         if(draft.some(stop=>stop.id===null))throw Error('Choose a scan for the new point first.');
         const copy=serialize(), value=JSON.stringify(copy);
         if(value===persisted)return;
-        const {saveRouteScans}=await import('/scanpoint-save.js');
+        const {saveRouteScans}=await import('/combined-scanpoints.js');
         copy.savedAt=Date.now();
         await saveRouteScans(slug,key,copy,route.routing_profile==='step_free'||route._stepFree?'step_free':'default');
         saved=copy;persisted=value;
@@ -2097,6 +2221,7 @@ function wfDbg(level, source, message, meta) {
     if(Object.keys(saved).length){
       const chosen=readStops(saved);
       const excluded=excludedScans(chosen);
+      excluded.authored = saved.version === 2;
       const {ordered,ground}=buildPreview(chosen);
       nodes.splice(0,nodes.length,...ordered);
       tourGroundPath=ground;
@@ -2114,7 +2239,13 @@ function wfDbg(level, source, message, meta) {
       .filter(p => isFinite(p.x) && isFinite(p.y));
     if (pts.length < 2) return;
 
-    const rtSweeps = await rtReadSweeps(sdk);
+    const allSweeps=await rtReadSweeps(sdk);
+    // These captures are on the library entrance spur. Their distance from
+    // the through sidewalk is within the normal intermediate-scan radius.
+    const library='triple-atkins-library-entrance';
+    const visitsLibrary=[route._fromPoi,route._toPoi].some(p=>String(p?.id)===library);
+    const entranceIds=new Set(['83','111','333','345','804','883','1011','1036','1474','1624','1655','1859','1976','2389','2636','3251','3277','3339','3410']);
+    const rtSweeps=visitsLibrary?allSweeps:allSweeps.filter(s=>!entranceIds.has(String(s.sid)));
     if (!rtSweeps.length) {
       console.warn("[MpPreview] Sweep data unavailable — cannot compute tour route from navPath");
       return;
@@ -2134,7 +2265,7 @@ function wfDbg(level, source, message, meta) {
         const authored=capturedViewpoint(poi.camera_viewpoint);
         if(authored?.model_id===modelId){
           const p=authored.camera_position;
-          return rtNearestSweep(rtSweeps,{x:p.x,y:target.y,z:p.z});
+          return savedScan(rtSweeps,authored.sweep_id) || rtNearestSweep(rtSweeps,{x:p.x,y:target.y,z:p.z});
         }
         const look=[poi.expected_x,poi.expected_y,poi.expected_z].every(Number.isFinite)
           ? modelToSdk({x:poi.expected_x,y:poi.expected_y,z:poi.expected_z}) : target;
@@ -2150,7 +2281,22 @@ function wfDbg(level, source, message, meta) {
       let cameraPoints=pts;
       let instructions=tourNavSteps.length?tourNavSteps:(route.instructions || route.steps || []);
       const origin=endpointScan(startId);
-      if(origin){
+      const liftArea=p=>Math.hypot(p.x-176.5,p.y-22.9)<4;
+      const boarding=pts.findIndex((p,i)=>i>0 && liftArea(p) &&
+        Math.abs(p.z-pts[0].z)<1.5 && Math.hypot(p.x-pts[0].x,p.y-pts[0].y)<=25);
+      const liftApproach=boarding>0 && (stepFree || liftArea(pts.at(-1)));
+      if(origin && liftApproach){
+        const start=origin.landing||origin.position;
+        const link=window.WFNavmeshRoute.route(start,rtToMp(pts[0]),{shape:true});
+        if(link.ok && !link.partial && link.start_gap_m<=1 && link.end_gap_m<=.5){
+          const prefix=link.path.slice(0,-1).map(p=>({x:p.x,y:-p.z,z:p.y}));
+          cameraPoints=prefix.concat(pts);
+          instructions=instructions.map(step=>{
+            const i=step.image_context?.path_index ?? step.i;
+            return Number.isInteger(i)?{...step,i:i+prefix.length,image_context:{...step.image_context,path_index:i+prefix.length}}:step;
+          });
+        }
+      } else if(origin){
         // Join the outgoing corridor from the photographed start. Routing via
         // the POI pin first can send the camera behind the selected viewpoint.
         const start=origin.position;
@@ -2177,7 +2323,7 @@ function wfDbg(level, source, message, meta) {
         }
       }
       const plan=navmeRouteStops(cameraPoints,rtSweeps,c=>{
-        const foot=rtToMp(c.foot), scan=c.sw.position;
+        const foot=rtToMp(c.foot), scan=c.sw.landing||c.sw.position;
         // Check the actual scan landing on the selected mesh. Flattening
         // the height lets a scan on an overlapping stair flight pass.
         if(Math.abs(scan.y-foot.y)>(stepFree ? .65 : 1))return false;
@@ -2225,15 +2371,25 @@ function wfDbg(level, source, message, meta) {
     }
     }
     applyEndpointViews();
-    const excluded=await editPreviewScans(nodes,rtSweeps,route,sdk);
+    const seen=new Set([String(nodes[0].id),String(nodes.at(-1).id)]);
+    nodes=nodes.filter((node,i,all)=>{
+      if(i===0 || i===all.length-1)return true;
+      const id=String(node.id);
+      if(seen.has(id))return false;
+      seen.add(id);return true;
+    });
+    const excluded=await editPreviewScans(nodes,allSweeps,route,sdk);
     excludedPreviewScans=Array.from(excluded||[]);
-    // Saved route edits must not replace the POI's selected starting view.
-    applyEndpointViews();
-    if(navmeTourUrl && route.source==='navmesh'){
+    // Automatic endpoint framing and spacing must not rewrite an authored route.
+    if (!excluded?.authored) applyEndpointViews();
+    if(!excluded?.authored && navmeTourUrl && route.source==='navmesh'){
       addDistanceStops(nodes,tourGroundPath,rtSweeps,excluded,route.routing_profile==='step_free'||route._stepFree===true);
     }
-    if(navmeTourUrl && endpointScan(startId)){
+    if(!excluded?.authored && navmeTourUrl && endpointScan(startId)){
       removeOpeningBacktrack(nodes,tourGroundPath,window.WFNavmeshRoute);
+    }
+    if(route._stepFree || route.routing_profile==='step_free'){
+      const lift=await import('/lift-route.js?v=cabin-ride3');lift.markLiftRides(nodes,route,{preserveStops:!!excluded?.authored});
     }
     const ids = nodes.map(n => n.id);
     sweepIds = ids;
@@ -2545,7 +2701,7 @@ function wfDbg(level, source, message, meta) {
       return;
     }
     const loader=$("mpPreviewLoader");
-    if(loader)loader.hidden=true;
+    if(loader && !introductionActive)loader.hidden=true;
     const idx = i != null ? i : stepI;
     const rem = remainingDistM(idx);
     const leg = nextLegDistM(idx);
@@ -2576,7 +2732,8 @@ function wfDbg(level, source, message, meta) {
     const group = $("mpDockTime"), value = $("mpDockTimeValue"), label = $("mpDockTimeLabel");
     if (!group || !value) return;
     if (!playbackClock || !window.WFPreviewTiming) { group.hidden = true; return; }
-    const remaining = playbackClock.remainingMs();
+    const phaseRemaining=playbackClock.remainingMs() / previewSpeed;
+    const remaining=previewBudget?.countdown?.remaining(phaseRemaining) ?? phaseRemaining;
     if (label) label.textContent = "Preview time remaining";
     const text = WFPreviewTiming.formatMMSS(previewFinished ? 0 : Math.max(1, remaining));
     if (value.textContent !== text) value.textContent = text;
@@ -2585,6 +2742,9 @@ function wfDbg(level, source, message, meta) {
   function ensurePlaybackClock() {
     if (!playbackClock && window.WFPreviewTiming) {
       playbackClock = WFPreviewTiming.create({onUpdate: () => updateTravelTime()});
+      const {freeze,resume}=playbackClock;
+      playbackClock.freeze=()=>{previewBudget?.countdown?.freeze();freeze();};
+      playbackClock.resume=()=>{previewBudget?.countdown?.resume();resume();};
     }
     return playbackClock;
   }
@@ -2693,6 +2853,8 @@ function wfDbg(level, source, message, meta) {
   function beginPlayback(from, prefixMs = 0) {
     cancelPlayback();
     const run = playbackGeneration;
+    mapProgressActive=true;
+    document.body.classList.add("preview-session-active");
     playing = true; stopped = false; previewFinished = false;
     lastConfirmedSweep = null; lastConfirmedRotation = null; latestPlaybackPose = null;
     const sdk = mpSdk;
@@ -2705,11 +2867,13 @@ function wfDbg(level, source, message, meta) {
       }).catch(() => {});
     } catch (_) {}
     const clock = ensurePlaybackClock();
-    if (clock) clock.reset(prefixMs + remainingPlaybackSchedule(from));
+    const duration=prefixMs+remainingPlaybackSchedule(from);
+    if(previewBudget)previewBudget.countdown=previewBudget.createCountdown(duration / previewSpeed);
+    if(clock)clock.reset(duration);
     return run;
   }
   async function playbackDelay(ms, run) {
-    let left = ms;
+    let left = ms / previewSpeed;
     while (left > 0 && await waitForPlayback(run)) {
       const result = await new Promise(resolve => {
         const started = performance.now();
@@ -3351,6 +3515,12 @@ function wfDbg(level, source, message, meta) {
   // Inside view instead of requesting the same Dollhouse view again. From Inside,
   // remember the scan and viewing direction so the overview button can bring both back.
   let homeTogglePose = null, homeToggleTask = null;
+  let mapPausedPreview=null, mapWasNav=false, pendingRawMove=null;
+  async function trackedRawMove(raw,id,options){
+    const task=Promise.resolve().then(()=>raw.Sweep.moveTo(id,options));
+    pendingRawMove=task;
+    try{return await task;}finally{if(pendingRawMove===task)pendingRawMove=null;}
+  }
   let routeMarkerLayer = null, routeMarkerPoseSub = null, routeMarkerRaf = 0;
 
   function clearRouteMarkers() {
@@ -3399,11 +3569,15 @@ function wfDbg(level, source, message, meta) {
     if (homeToggleTask && homeToggleTask.sdk === sdk && homeToggleTask.epoch === epoch && homeToggleTask.session === session) {
       return homeToggleTask.promise;
     }
+    if(playing){mapPausedPreview=playbackGeneration;mapWasNav=document.body.classList.contains('nav');pause();}
     const entry = { sdk, epoch, session };
     const stale = () => ({ active: false, ok: false, stale: true });
     const run = async () => {
       let inOverview = !!homeTogglePose;
       try {
+        // Finish the current camera hop before changing mode; the paused loop
+        // cannot launch another hop or spend the remaining preview countdown.
+        if(pendingRawMove)await pendingRawMove.catch(()=>{});
         const pose = sdk.Camera && typeof sdk.Camera.getPose === "function" ? await sdk.Camera.getPose() : null;
         if (!current()) return stale();
         if (!pose) return { active: !!homeTogglePose, ok: false };
@@ -3428,6 +3602,10 @@ function wfDbg(level, source, message, meta) {
           }
           if (!current()) return stale();
           homeTogglePose = null;
+          document.body.classList.remove('route-map-open');
+          if(mapWasNav)document.body.classList.add('nav');
+          const resume=mapPausedPreview;mapPausedPreview=null;mapWasNav=false;
+          if(resume!==null && playbackCurrent(resume))void play(resume);
           return { active: false, ok: true };
         }
         if (typeof sid !== "string" || !sid) return { active: false, ok: false };
@@ -3438,11 +3616,16 @@ function wfDbg(level, source, message, meta) {
         if (!(await ensureDollhouse(sdk, current))) return current() ? { active: false, ok: false } : stale();
         if (!current()) return stale();
         homeTogglePose = saved;
+        document.body.classList.add("route-map-open");
         if (typeof document !== "undefined" && document.body) document.body.classList.remove("nav");
         try { if (categoryMarkers && typeof categoryMarkers.refresh === "function") categoryMarkers.refresh(); } catch (_) { /* Labels cannot fail a completed camera move. */ }
         return { active: true, ok: true };
       } catch (e) {
         if (!current()) return stale();
+        if(!inOverview && mapPausedPreview!==null){
+          const resume=mapPausedPreview;mapPausedPreview=null;mapWasNav=false;
+          if(playbackCurrent(resume))void play(resume);
+        }
         console.warn("[MpPreview] toggleHomeView failed", e);
         return { active: inOverview && !!homeTogglePose, ok: false };
       }
@@ -3520,6 +3703,13 @@ function wfDbg(level, source, message, meta) {
     }
     const pose = await sdk.Camera.getPose().catch(() => null);
     if (run != null && !playbackCurrent(run)) return false;
+    const changesLevel=i>0 && Math.abs(sweepNodes[i]?.z-sweepNodes[i-1]?.z)>1;
+    const leg=changesLevel ? navmeLegOptions(i,{fromIndex:i-1}) : {};
+    if(pose?.position && (leg.liftRide || leg.elevatorEntry)){
+      // Aim at the boarding door at eye level, even when the next sweep is upstairs.
+      const landing=leg.liftRide ? {x:176.55,z:-22.86} : leg.elevatorEntry;
+      to={x:landing.x,y:pose.position.y,z:landing.z};
+    }
     const rotation = pose?.position && to && facingRotationNavme(pose.position,to);
     if (!rotation || sdk!==mpSdk) return true;
     try { await sdk.Camera.setRotation(rotation,{speed:turnMs}); }
@@ -3537,8 +3727,10 @@ function wfDbg(level, source, message, meta) {
     // move to a second cached scan at arrival; only restore matching framing.
     const destinationView = routeDestinationPoiId == null ? null : savedPoiViews.get(String(routeDestinationPoiId));
     const position=destinationView?.position, rotation=destinationView?.rotation;
+    const arrivedScan=destinationView && savedScan(await rtReadSweeps(sdk),destinationView.sweepId);
+    if(sdk!==mpSdk || !current())return;
     if(destinationView?.modelId===modelId && position && rotation &&
-      Math.hypot(pose.position.x-position.x,pose.position.y-position.y,pose.position.z-position.z)<.75 &&
+      (arrivedScan?String(pose.sweep)===arrivedScan.sid:Math.hypot(pose.position.x-position.x,pose.position.y-position.y,pose.position.z-position.z)<.75) &&
       Number.isFinite(rotation.pitch) && Number.isFinite(rotation.yaw)){
       await sdk.Camera.setRotation({x:rotation.pitch,y:rotation.yaw},{speed:450});
       return;
@@ -3558,8 +3750,13 @@ function wfDbg(level, source, message, meta) {
     // During the preview introduction stepI already names the next stop.
     const from = options.fromIndex ?? (i === stepI && i > 0 && lastConfirmedSweep === sweepIds[i-1] ? i-1 : stepI);
     if(playing && previewBudget?.legs[i])options={...options,
-      playbackRate:LIVE_PREVIEW_RATE,plannedVisits:previewBudget.legs[i].visits,nextPhoto:ids[i+1],previewFlightMs:previewBudget.legs[i].moveMs,previewTurnMs:previewBudget.legs[i].turnMs};
+      playbackRate:previewBudget.rate * previewSpeed,plannedVisits:previewBudget.legs[i].visits,nextPhoto:ids[i+1],previewFlightMs:previewBudget.legs[i].moveMs,previewTurnMs:previewBudget.legs[i].turnMs / previewSpeed};
     if (from === i) return options;
+    if(i>from && !nodes[i+1]?.liftRide)options.nextPhoto=ids[i+1];
+    else delete options.nextPhoto;
+    if(playing && previewBudget?.legs[i])options.glideMs=previewBudget.legs[i].moveMs*previewBudget.rate;
+    const ride = i===from+1 ? nodes[i]?.liftRide : from===i+1 ? nodes[from]?.liftRide : null;
+    if(ride)options.liftRide=i>from?ride:{from:ride.to,to:ride.from};
     const path = from < i ? ids.slice(from,i+1) : ids.slice(i,from+1).reverse();
     const a = nodes[from]?.routeIndex, b = nodes[i]?.routeIndex;
     if (!ground.length || a == null || b == null) return {...options, path};
@@ -3584,9 +3781,10 @@ function wfDbg(level, source, message, meta) {
       options = {...options, elevatorRide:true, elevatorEntry};
     }
     const scanStops=[];
+    const planned=new Set(path.map(String));
     for(const visit of visits){
       const id=visit.scanId ?? visit.photoId;
-      if(id==null)continue;
+      if(id==null || !planned.has(String(id)))continue;
       const previous=scanStops.at(-1);
       if(previous && previous.id===id){
         previous.holdMs=Math.max(previous.holdMs,visit.pause?visit.holdMs:0);
@@ -3600,11 +3798,11 @@ function wfDbg(level, source, message, meta) {
       const id=visit.scanId??visit.photoId;
       if(id!=null && scanStops[stopIndex]?.id===id)scanStops[stopIndex++].vertex=index;
     });
-    return {...options,path:scanStops.map(stop=>stop.id),scanStops,ground:geometry};
+    return {...options,path,scanStops:path.map(id=>scanStops.find(s=>String(s.id)===String(id))||{id}),ground:geometry};
   }
 
   async function faceElevatorEntry(options, current, run) {
-    const tempo=run!=null?(previewBudget?.scale??1):1;
+    const tempo=run!=null?(previewBudget?.scale??1)/previewSpeed:1;
     if(!options.elevatorRide || !options.elevatorEntry)return true;
     const sdk=mpSdk;
     const pose=await sdk.Camera.getPose().catch(()=>null);
@@ -3630,7 +3828,7 @@ function wfDbg(level, source, message, meta) {
     if (!mpSdk || i < 0 || i >= sweepIds.length || (run != null && !(await waitForPlayback(run)))) return false;
     const id = sweepIds[i];
     const tr = mpSdk.Sweep.Transition;
-    if (navmeTourUrl && !tourGroundPath.length && !(await faceNavmeNextStop(Math.min(stepI+1,i), run))) return false;
+    if (navmeTourUrl && !tourGroundPath.length && matchMedia('(prefers-reduced-motion: reduce)').matches && !(await faceNavmeNextStop(Math.min(stepI+1,i), run))) return false;
     const elevator = navmeLegOptions(i, {});
     if(elevator.elevatorRide && run!=null){
       if(!(await playbackPhase(1450*(previewBudget?.scale??1),()=>faceElevatorEntry(elevator,()=>playbackCurrent(run),run),run)))return false;
@@ -3707,8 +3905,8 @@ function wfDbg(level, source, message, meta) {
   }
 
   async function finishArrivalFacing(i,elevator,run){
-    if(navmeTourUrl && i<sweepIds.length-1){
-      if(run!=null){const turnMs=previewBudget?.legs[i]?.turnMs??650;if(!(await playbackPhase(turnMs,()=>faceNavmeNextStop(i+1,run,turnMs),run)))return false;}
+    if(navmeTourUrl && i<sweepIds.length-1 && (elevator.elevatorRide || elevator.liftRide || matchMedia('(prefers-reduced-motion: reduce)').matches)){
+      if(run!=null){const turnMs=previewBudget?.legs[i]?.arrivalTurnMs??650;if(!(await playbackPhase(turnMs,()=>faceNavmeNextStop(i+1,run,turnMs / previewSpeed),run)))return false;}
       else await faceNavmeNextStop(i+1);
     }
     if(navmeTourUrl && i===sweepIds.length-1){
@@ -3756,6 +3954,7 @@ function wfDbg(level, source, message, meta) {
         }
         const dwell = scheduledDwellMs(i);
         if (!(await playbackPhase(dwell, () => playbackDelay(dwell, run), run))) return;
+        if(previewBudget?.countdown && playbackClock)previewBudget.countdown.checkpoint(playbackClock.remainingMs() / previewSpeed);
       }
       if (!playbackCurrent(run)) return;
       previewFinished = true;
@@ -3768,7 +3967,7 @@ function wfDbg(level, source, message, meta) {
       else if (failed) setStatus(`Your tour is complete, but ${failed} ${failed === 1 ? "stop" : "stops"} couldn't be shown. You can explore the available stops again.`);
       else setStatus("");
       const destinationPoiId=routeDestinationPoiId;
-      setTimeout(()=>{if(playbackCurrent(run)&&previewFinished)window.dispatchEvent(new CustomEvent('wf-preview-complete',{detail:{destinationPoiId}}));},0);
+      setTimeout(()=>{if(playbackCurrent(run)&&previewFinished)window.dispatchEvent(new CustomEvent('wf-preview-complete',{detail:{destinationPoiId,fromName,toName:destName}}));},0);
     })().catch(error => {
       if (!playbackCurrent(run)) return;
       pause();
@@ -3799,14 +3998,24 @@ function wfDbg(level, source, message, meta) {
     setStatus("");
   }
 
+  async function replayWalk() {
+    if (!mpSdk || !sweepIds.length || previewPreparing) return;
+    window.wfHideArrivalCard?.();
+    stopWalk();
+    previewFinished = false;
+    setStatus("Preparing preview…");
+    try { await startRoutePlayback(0, 0, 0); }
+    catch (error) { setStatus("The preview couldn't restart. Please try again.", true); console.warn("[Tour] replay failed", error); }
+  }
+
   async function startRoutePlayback(entryMs, leadMs = 0, tailMs = 0) {
+    walkthroughBreadcrumbsEnabled=false;updateStep();
     const planningGeneration=openGen,planningSdk=mpSdk;
     previewBudget=null;previewPreparing=true;
     setStatus('Preparing preview…');
     if(navmeTourUrl)entryMs=0;
     if(sweepNodes[0]?.instruction)tailMs=Math.max(tailMs,scheduledDwellMs(0));
     if(navmeTourUrl){
-      const legs={};
       let measured=[];
       if(mpSdk.Sweep.measureRoute){
         try{measured=await mpSdk.Sweep.measureRoute(sweepIds.slice(1).map((_,j)=>{
@@ -3814,27 +4023,32 @@ function wfDbg(level, source, message, meta) {
           return {path:options.path||sweepIds.slice(j,j+2),scanStops:options.scanStops,ground:options.ground};
         }),excludedPreviewScans);}catch(error){console.warn('Preview timing unavailable',error);previewPreparing=false;setStatus('Preview timing could not load. Please retry.',true);return;}
       }
+      const {planPreview,previewCountdown}=await import('/preview-schedule.mjs');
+      const rawLegs=[];
       for(let i=1;i<sweepIds.length;i++){
-        const elevator=navmeLegOptions(i,{fromIndex:i-1}).elevatorRide;
-        const moveMs=Number.isFinite(measured[i-1]?.durationMs)?measured[i-1].durationMs:scheduledMoveMs(i),dwellMs=scheduledDwellMs(i);
-        legs[i]={moveMs:moveMs/LIVE_PREVIEW_RATE,dwellMs:dwellMs/LIVE_PREVIEW_RATE,turnMs:350/LIVE_PREVIEW_RATE,elevator,visits:measured[i-1]?.visits};
+        const options=navmeLegOptions(i,{fromIndex:i-1});
+        let moveMs=measured[i-1]?.durationMs ?? scheduledMoveMs(i);
+        if(options.liftRide){
+          const {measureLift}=await import('/lift-route.js?v=cabin-ride3');
+          moveMs=await measureLift(planningSdk,options.liftRide,sweepIds[i-1],sweepIds[i]);
+        }
+        rawLegs.push({moveMs,dwellMs:scheduledDwellMs(i),final:i===sweepIds.length-1,
+          elevator:!!options.elevatorRide,liftRide:!!options.liftRide,visits:measured[i-1]?.visits});
       }
-      // Measured times use the same acceleration/braking profile as the renderer.
-      // 90 seconds is a target; never squeeze stops or alter acceleration to force it.
-      const startView=savedPoiViews.get(String(routeStartPoiId));
-      const reservedMs=leadMs+entryMs+tailMs+350+(startView?0:180)+450;
-      for(const [index,leg] of Object.entries(legs)){
-        leg.overheadMs=leg.turnMs+(leg.elevator?1450/LIVE_PREVIEW_RATE:0);
-        if(leg.elevator && Number(index)<sweepIds.length-1)leg.overheadMs+=leg.turnMs;
+      if(planningGeneration!==openGen || planningSdk!==mpSdk)return;
+      previewBudget=planPreview(rawLegs,leadMs+entryMs+tailMs+450,isCoarseClient()?1:LIVE_PREVIEW_RATE,!isCoarseClient());
+      for(const leg of previewBudget.legs.slice(1)){
+        if(leg.liftRide || leg.elevator)continue;
+        leg.moveMs+=leg.overheadMs;
+        leg.turnMs=leg.arrivalTurnMs=leg.overheadMs=0;
       }
-      previewBudget={legs,scale:1/LIVE_PREVIEW_RATE,targetMs:90000,totalMs:reservedMs+Object.values(legs)
-        .reduce((sum,leg)=>sum+leg.moveMs+leg.dwellMs+leg.overheadMs,0)};
+      previewBudget.createCountdown=previewCountdown;
     }
     previewPreparing=false;
     if(planningGeneration!==openGen || planningSdk!==mpSdk)return;
     const startView = savedPoiViews.get(String(routeStartPoiId));
-    const entryTurnMs=navmeTourUrl?350:0;
-    const run = beginPlayback(1, leadMs + entryMs + tailMs + entryTurnMs + (startView && navmeTourUrl?0:180));
+    const entryTurnMs=0;
+    const run = beginPlayback(1, leadMs + entryMs + tailMs + entryTurnMs + (!navmeTourUrl && !startView?180:0));
     introductionActive = true;
     updateDistHud(0);
     try {
@@ -3866,6 +4080,8 @@ function wfDbg(level, source, message, meta) {
       if (!playbackCurrent(run)) return;
       renderRouteGuidance(0,false);
       stepI = 1;
+      const loader = $("mpPreviewLoader");
+      if (loader) loader.hidden = true;
       updateStep();
     } catch (error) {
       if (playbackCurrent(run)) {
@@ -4456,8 +4672,10 @@ function wfDbg(level, source, message, meta) {
 
   let previewRequest=0;
   async function open(route) {
+    clearMapProgress();
     const request=++previewRequest;
     const overlay=ensureOverlay(),dock=$("mpDock");
+    setPreviewSpeed(1);
     let loader=$("mpPreviewLoader");
     if(!loader){
       loader=document.createElement("div");
@@ -4638,6 +4856,9 @@ function wfDbg(level, source, message, meta) {
   }
 
   function close() {
+    document.body.classList.remove("preview-session-active");
+    clearMapProgress();
+    window.wfHideArrivalCard?.();
     previewRequest++;
     const loader=$("mpPreviewLoader");
     if(loader)loader.hidden=true;
@@ -5024,12 +5245,20 @@ function wfDbg(level, source, message, meta) {
       if (!button || !current() || !mode) return;
       const inside = mode === "mode.inside" || mode === "inside";
       const key = inside ? "viewer.overview" : "viewer.startPreview";
-      const label = previewLabel(key, inside ? "Overview" : "Walkthrough");
-      button.querySelector(".ms").textContent = inside ? "view_in_ar" : "directions_walk";
+      const label = inside ? "Show 2D map" : "Show 3D panorama";
+      button.querySelector(".ms").textContent = inside ? "2D" : "3D";
+      button.classList.add("dimension-toggle");
       button.classList.toggle("on", inside);
-      button.setAttribute("data-i18n-aria-label", key);
+      button.removeAttribute("data-i18n-aria-label");
       button.setAttribute("aria-label", label);
       button.title = label;
+      const toggle = $("btnDollhouse");
+      if (toggle) {
+        toggle.querySelector(".ms").textContent = inside ? "2D" : "3D";
+        toggle.classList.add("dimension-toggle");
+        toggle.setAttribute("aria-label", label);
+        toggle.title = label;
+      }
     });
     observe(sdk.App && sdk.App.state, state => {
       if (!current() || !state || state.phase === phase) return;
@@ -5091,9 +5320,9 @@ function wfDbg(level, source, message, meta) {
     const preferredPoint = preferred && [preferred.x,preferred.z].every(Number.isFinite)
       ? {x:preferred.x,y:mpTarget.y,z:preferred.z} : null;
     const mpFace = (face && face.x != null) ? modelToSdk(face) : null;
-    const sw = preferredPoint ? rtNearestSweep(rtSweeps, preferredPoint)
+    const sw = (view.preferredId && savedScan(rtSweeps,view.preferredId)) || (preferredPoint ? rtNearestSweep(rtSweeps, preferredPoint)
       : navmeTourUrl ? rtFramedSweep(rtSweeps, mpTarget, mpFace || mpTarget)
-        : rtNearestSweep(rtSweeps, mpTarget);
+        : rtNearestSweep(rtSweeps, mpTarget));
     if (!sw) return false;
     if (navmeTourUrl && !document.body.classList.contains("nav")) {
       // Use the source Matterport ID, never NavMe's numeric sweep index.
@@ -5101,18 +5330,10 @@ function wfDbg(level, source, message, meta) {
       void warmMatterport(sourceId);
     }
     const tr = sdk.Sweep && sdk.Sweep.Transition;
-    // Nearby POIs use the same photographic mesh flight as route preview.
-    // Long selections and route endpoint picks jump without a campus traversal.
+    // POI selections use the same surface flight as walkthrough legs.
+    // Explicit route-origin selections still request an immediate placement.
     const opts = { transition:(tr && tr.FLY)||"transition.fly", transitionTime:1200 };
-    let jump=!!view.instant;
-    if(navmeTourUrl&&!jump){
-      const pose=await sdk.Camera.getPose().catch(()=>null);
-      if(!current())return false;
-      if(pose?.position && !String(pose.mode||'').includes('dollhouse')){
-        const a=pose.position,b=sw.position;
-        jump=Math.hypot(a.x-b.x,a.y-b.y,a.z-b.z)>10;
-      }
-    }
+    const jump=!!view.instant;
     if(jump){opts.transition="transition.instant";opts.transitionTime=0;}
     const separateTarget = face && ["x", "y", "z"].some(axis => +face[axis] !== +target[axis]);
     const savedRotation = navmeTourUrl && view.rotation;
@@ -5200,25 +5421,31 @@ function wfDbg(level, source, message, meta) {
   /** Load an authored POI viewpoint without moving the camera. */
   async function ensureSavedPoiView(poi) {
     if (!poi || poi.id == null || !navmeTourUrl || !mpSdk) return false;
-    const key = String(poi.id);
+    const key=String(poi.id);
+    if(key.startsWith('triple-')){
+      const local=capturedViewpoint(poi.camera_viewpoint);
+      if(local && local.model_id===modelId){rememberSavedPoiView(poi,local,modelId);return true;}
+    }
     if (savedPoiViews.get(key)?.modelId === modelId) return true;
     savedPoiViews.delete(key);
     const cfg = (window.WF && WF.cfg) || {};
     const slug = (window.WF && WF.building && WF.building.slug) || cfg.slug || "";
-    if (!slug || typeof fetch !== "function") return false;
+    const embedded=capturedViewpoint(poi.camera_viewpoint);
+    if(embedded?.model_id===modelId)rememberSavedPoiView(poi,embedded,modelId);
+    if (!slug || typeof fetch !== "function") return savedPoiViews.has(key);
     const apiBase = (cfg.apiBase || (window.WF_CONFIG && WF_CONFIG.apiBase) || "/api/v1/public/").replace(/\/?$/, "/");
     try {
       const response = await fetch(apiBase + "buildings/" + encodeURIComponent(slug)
         + "/camera-viewpoints/" + encodeURIComponent(key), { cache: "no-store", headers: { Accept: "application/json" } });
-      if (!response.ok) return false;
+      if (!response.ok) return savedPoiViews.has(key);
       const data = await response.json();
       if (data && data.building_slug === slug && String(data.location_id) === key
           && data.model_id === modelId && data.status === "saved") {
         const saved = capturedViewpoint(data.viewpoint);
         if (saved) { rememberSavedPoiView(poi, saved, modelId); return true; }
       }
-    } catch (_) { /* safe fallback */ }
-    return false;
+    } catch (_) { /* embedded viewpoint stays available offline */ }
+    return savedPoiViews.has(key);
   }
 
   function setRouteContext(context = {}) {
@@ -5284,7 +5511,7 @@ function wfDbg(level, source, message, meta) {
       const face=expected.every(v=>v!=null&&Number.isFinite(Number(v)))?modelToSdk({x:+expected[0],y:+expected[1],z:+expected[2]}):target;
       const sweeps=await rtReadSweeps(sdk);
       const preferred=saved?.camera_position;
-      const scan=preferred?rtNearestSweep(sweeps,{x:preferred.x,y:target.y,z:preferred.z}):rtFramedSweep(sweeps,target,face);
+      const scan=savedScan(sweeps,saved?.sweep_id) || (preferred?rtNearestSweep(sweeps,{x:preferred.x,y:target.y,z:preferred.z}):rtFramedSweep(sweeps,target,face));
       if(!scan||!relevant())return null;
       const rotation=saved?{x:saved.camera_rotation.pitch,y:saved.camera_rotation.yaw}:facingRotationNavme(scan.position,face);
       if(!rotation)return null;
@@ -5318,7 +5545,7 @@ function wfDbg(level, source, message, meta) {
       const cfg = (window.WF && WF.cfg) || {};
       const slug = (window.WF && WF.building && WF.building.slug) || cfg.slug || "";
       let saved = capturedViewpoint(poi.camera_viewpoint);
-      if (slug && typeof fetch === "function") {
+      if (slug && !String(poi.id).startsWith("triple-") && typeof fetch === "function") {
         const apiBase = (cfg.apiBase || (window.WF_CONFIG && WF_CONFIG.apiBase) || "/api/v1/public/").replace(/\/?$/, "/");
         try {
           const response = await fetch(apiBase + "buildings/" + encodeURIComponent(slug)
@@ -5338,7 +5565,7 @@ function wfDbg(level, source, message, meta) {
       }
       if (!current()) return false;
       const view = saved && saved.model_id === activeModel
-        ? {preferredPosition:saved.camera_position,rotation:saved.camera_rotation} : {};
+        ? {preferredPosition:saved.camera_position,preferredId:saved.sweep_id,rotation:saved.camera_rotation} : {};
       const focused = await focusAt(point, face, gen, {...view,instant:!!options?.instant});
       if (focused && saved) rememberSavedPoiView(poi, saved, activeModel);
       if (focused && current()) {
@@ -5360,7 +5587,7 @@ function wfDbg(level, source, message, meta) {
         const sweeps = await rtReadSweeps(sdk);
         const scan = sweeps.find(s=>String(s.sid)===String(pose?.sweep))
           || (pose?.position ? rtNearestSweep(sweeps, pose.position) : null);
-        if (current() && scan && pose.rotation) savedPoiViews.set(String(poi.id), {
+        if (current() && !saved && scan && pose.rotation) savedPoiViews.set(String(poi.id), {
           poiId:String(poi.id),modelId:activeModel,sweepId:String(scan.sid),
           position:{...scan.position},
           rotation:{pitch:pose.rotation.x,yaw:pose.rotation.y}
@@ -5546,7 +5773,10 @@ function wfDbg(level, source, message, meta) {
   /** Prepare the module's sweepIds/sweepNodes/distances for `route`, reusing mpSdk
    *  that's already connected in mp background mode (see showBackground()). */
   async function prepareWalk(route) {
+    clearMapProgress();previewFinished=false;
     if (navmeTourUrl && !(await enterMatterportRoute())) return 0;
+    if (!document.body.classList.contains("nav")) return 0;
+    const generation = ++walkGen;
     cancelPickOnMap();
     tourNavSteps = Array.isArray(route && route._navSteps) ? route._navSteps : [];
     destName = (route && route._destName) || null;
@@ -5558,10 +5788,24 @@ function wfDbg(level, source, message, meta) {
     if (mpSdk && sweepIds.length) {
       try { await alignSweepIds(mpSdk); } catch (_) { /* ignore */ }
     }
+    if (generation !== walkGen) return 0;
     stepI = 0;
     lastConfirmedSweep = null;
+    if (navmeTourUrl && sweepIds.length) {
+      const pose = await mpSdk.Camera.getPose();
+      if (generation !== walkGen) return 0;
+      if (!/inside|panorama/i.test(String(pose?.mode)) || String(pose?.sweep) !== String(sweepIds[0])) {
+        await mpSdk.Sweep.moveTo(sweepIds[0], {transition:"instant"});
+      }
+      if (generation !== walkGen) return 0;
+      if (sweepIds.length > 1) await faceNavmeNextStop(1);
+      if (generation !== walkGen) return 0;
+      lastConfirmedSweep = sweepIds[0];
+      renderRouteGuidance(0,false);
+    }
+    mapProgressActive=true;
+    walkthroughBreadcrumbsEnabled=true;
     updateStep();
-    if(navmeTourUrl && sweepIds.length)renderRouteGuidance(0);
     return sweepIds.length;
   }
 
@@ -5606,7 +5850,7 @@ function wfDbg(level, source, message, meta) {
     const isLastStop = targetIdx === sweepIds.length - 1;
     let tFly = flyTransitionMs(hopM);
     if (!navmeTourUrl && isLastStop && targetIdx > 0) tFly = Math.min(Math.round(tFly * 1.5), 4500);
-    if (navmeTourUrl && !tourGroundPath.length && !(await faceNavmeNextStop(targetIdx))) return false;
+    if (navmeTourUrl && !tourGroundPath.length && matchMedia('(prefers-reduced-motion: reduce)').matches && !(await faceNavmeNextStop(targetIdx))) return false;
     const opts = { transition: (tr && tr.FLY) || "transition.fly", transitionTime: tFly };
     const h = headingToward(targetIdx);
     if (!navmeTourUrl && h != null && Number.isFinite(h)) opts.rotation = { x: 0, y: h };
@@ -5650,7 +5894,7 @@ function wfDbg(level, source, message, meta) {
     if (gen !== walkGen) return false;
     if (!navmeTourUrl) try { await faceAlongRoute(targetIdx); } catch (_) { /* ignore */ }
     if (gen !== walkGen) return false;
-    if(navmeTourUrl && targetIdx<sweepIds.length-1){
+    if(navmeTourUrl && targetIdx<sweepIds.length-1 && (targetIdx<fromIdx || legOptions.elevatorRide || legOptions.liftRide || matchMedia('(prefers-reduced-motion: reduce)').matches)){
       await faceNavmeNextStop(targetIdx+1);
       if(gen!==walkGen)return false;
     }
@@ -5667,7 +5911,7 @@ function wfDbg(level, source, message, meta) {
   }
 
   /** Cancel any in-flight walkToIndex loop (e.g. on exiting Start Preview). */
-  function cancelWalkTo() { walkGen++; hideRouteGuidance(); }
+  function cancelWalkTo() { clearMapProgress();walkthroughBreadcrumbsEnabled=false;updateStep();walkGen++; hideRouteGuidance(); }
 
   /** Where walkToIndex/moveTo last actually landed, and how many stops prepareWalk found —
    *  lets a caller (ui.js's Next/Prev arrows) step exactly one scan point at a time instead
@@ -5687,8 +5931,16 @@ function wfDbg(level, source, message, meta) {
   // Keep the existing connection, iframe, route and sweep catalog intact.
   function pauseForPlanNavigation() { if (playing) pause(); cancelWalkTo(); }
 
+  function mapVisitProgress(){
+    if(!mapProgressActive || !sweepNodes.length || !sweepIds.length)return null;
+    let index=Math.max(0,Math.min(stepI,sweepNodes.length-1));
+    // A paused hop can have arrived before the playback loop advances stepI.
+    if(lastConfirmedSweep!=null && String(sweepIds[index+1])===String(lastConfirmedSweep))index++;
+    return {from:routeStartPoiId,to:routeDestinationPoiId,index,
+      stops:sweepNodes.map(n=>({x:n.x,y:n.y,z:n.z})),finished:previewFinished};
+  }
   window.MpPreview = {
-    enterMatterportRoute, returnToNavme,
+    mapVisitProgress, enterMatterportRoute, returnToNavme,
     open, close, showBackground, recoverBackground, focusAt, focusPoi, restoreScanPoint, setFloor, zoomBy, resetView, toggleHomeView, currentScanPoint, setRouteMarkers, clearRouteMarkers,
     prepareWalk, nearestIndexForPoint, walkToIndex, cancelWalkTo, moveTo,
     setRouteContext, ensureSavedPoiView, restoreSavedPoiView,

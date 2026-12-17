@@ -669,6 +669,8 @@ def _dashboard_pois(b, db):
             "y": r.model_y if studio_source else r.model_z,
             "z": r.model_z if studio_source else -r.model_y if r.model_y is not None else None,
         }
+        if getattr(r, "display_name", None):
+            poi["display_name"] = r.display_name
         if not studio_source:
             # A UUID-shaped local key is still not a Studio source identity.
             # The explicit public projection strips this adapter-only flag.

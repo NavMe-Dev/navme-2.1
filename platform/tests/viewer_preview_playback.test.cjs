@@ -8,9 +8,9 @@ const read = name => fs.readFileSync(path.join(__dirname, '../viewer', name), 'u
 const plain = value => JSON.parse(JSON.stringify(value));
 const flush = async () => { for (let i = 0; i < 40; i++) await Promise.resolve(); };
 
-function environment({ holdFlights = false, holdRotations = false } = {}) {
+function environment({ holdFlights = false, holdRotations = false, dashboard = false } = {}) {
   let now = 0, nextTimer = 0;
-  const timers = new Map(), elements = new Map(), frameWrites = [];
+  const timers = new Map(), elements = new Map(), frameWrites = [], events = [];
   function element(id) {
     const classes = new Set();
     const el = { id, hidden: true, textContent: '', style: {}, attributes: {},
@@ -42,11 +42,14 @@ function environment({ holdFlights = false, holdRotations = false } = {}) {
     matchMedia: () => ({ matches: false }),
     WF: { cfg: { slug: 'uncc-main-campus', matterport_model_id: 'test-model' } }
   };
-  Object.assign(c, { Event, CustomEvent, dispatchEvent() {} });
+  Object.assign(c, { Event, CustomEvent, dispatchEvent(event) { events.push(event); } });
   c.window = c;
   vm.createContext(c);
   vm.runInContext(read('preview_timing.js'), c);
-  const source = read('mp_preview.js').replace('  window.MpPreview = {', `
+  const preview = dashboard
+    ? fs.readFileSync(path.join(__dirname, '../../dashboard/public/wayfinding/mp_preview.js'), 'utf8')
+    : read('mp_preview.js');
+  const source = preview.replace('  window.MpPreview = {', `
     window.__playback = {
       bind: function(sdk) {
         mpSdk=sdk; usingLiveConnection=true;
@@ -129,9 +132,22 @@ function environment({ holdFlights = false, holdRotations = false } = {}) {
     }
     throw Error('Playback created too many timers');
   }
-  return { c, $, sdk, route, moves, rotations, pending, pendingRotations, timers, frameWrites, advance, emitPose,
+  return { c, $, sdk, route, moves, rotations, pending, pendingRotations, timers, frameWrites, events, advance, emitPose,
     counts: () => ({ disconnects, poseSubscriptions }), state: () => c.__playback.state() };
 }
+
+test('campus preview keeps the dock during playback and hides navigation before announcing arrival', async () => {
+  const f = environment({dashboard:true});
+  for (const id of ['mpDock', 'mpRouteGuidance', 'mpInstr']) f.$(id).hidden = false;
+  const task = f.c.__playback.play(f.c.__playback.begin(0));
+  await f.advance(1000);
+  assert.equal(f.$('mpDock').hidden, false);
+  assert.equal(f.events.some(event => event.type === 'wf-preview-complete'), false);
+  await f.advance(20000);
+  await task;
+  for (const id of ['mpDock', 'mpRouteGuidance', 'mpInstr']) assert.equal(f.$(id).hidden, true, id);
+  assert.equal(f.events.filter(event => event.type === 'wf-preview-complete').length, 1);
+});
 
 test('automated preview uses actual transition, settling, and dwell schedule and displays routed feet', async () => {
   const f = environment();

@@ -122,7 +122,7 @@ def environment(monkeypatch):
         "navme_stair_chains": [{"id": "stairs", "name": "Public stairs", "sweep_numbers": [1, 2],
                                 "internal_json": PRIVATE}],
     }, branding={"private": PRIVATE}, model_info={"private": PRIVATE})
-    db = MemorySession(building, [mirror(PUBLISHED_ID), mirror(UNPUBLISHED_ID, published=False),
+    db = MemorySession(building, [mirror(PUBLISHED_ID, display_name="Visitor label"), mirror(UNPUBLISHED_ID, published=False),
                                   mirror(OTHER_SOURCE_ID, source="admin")])
     env = SimpleNamespace(cfg=cfg, building=building, db=db,
                           version=SimpleNamespace(path="unused", version=3))
@@ -254,6 +254,7 @@ def test_routes_read_fresh_public_studio_data_only_after_releasing_published_pro
     else:
         pois = result if route == "pois" else result["pois"]
         assert len(pois) == 1
+        assert pois[0]["display_name"] == "Visitor label"
         assert pois[0]["name"] == "Current Studio room"
         assert pois[0]["names"]["en"] == "Current Studio room"
         assert pois[0]["description"] == "Current Studio details"
@@ -283,6 +284,7 @@ def test_disabled_and_nonallowlisted_buildings_keep_public_snapshot_without_priv
     result = invoke(route, env)
     pois = result if route == "pois" else result["pois"]
     assert [poi["id"] for poi in pois] == [PUBLISHED_ID]
+    assert pois[0]["display_name"] == "Visitor label"
     assert pois[0]["name"] == "Published snapshot"
     assert pois[0]["description"] == "Published description"
     assert pois[0]["descriptions"]["es"] == "Descripcion publicada"
