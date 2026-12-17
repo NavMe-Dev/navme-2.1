@@ -40,6 +40,7 @@
   // Never substitute an old publication mesh when its active upload is missing.
   async function meshRecord(slug,requested,headers={}){
     const record=await campusRecord(slug,requested,headers);
+    if(record.combinedPublished)return record;
     const profiles=await (await fetch('/triple/profiles.json',{cache:'no-store'})).json();
     const selected=profiles.find(row=>row.id===(requested==='step_free'?'step_free':'default'));
     if(!selected?.media_url)throw new Error('The combined '+requested+' mesh has not been published.');
@@ -53,7 +54,7 @@
       if(!response.ok)throw new Error('The saved '+requested+' mesh could not be checked ('+response.status+'). Retry when connected.');
       const rows=await response.json(),row=rows[0];
       if(!row?.media_url)throw new Error('No active '+requested+' mesh. Save or activate that mesh in Access.');
-      return {url:row.media_url,label:row.label,profile:requested,poi_type:source.navmeshProject,editorPublished:!!row.metadata?.editor_published,route_scan_copies:row.metadata?.route_scan_copies||{}};
+      return {url:row.media_url,label:row.label,profile:requested,poi_type:source.navmeshProject,combinedPublished:row.metadata?.mapset==='uncc-abc' && !!row.metadata?.editor_published,editorPublished:!!row.metadata?.editor_published,route_scan_copies:row.metadata?.route_scan_copies||{}};
     }
     const base=(window.WF_CONFIG?.apiBase||'/api/v1/public/').replace(/\/?$/,'/');
     const response=await fetch(base+'dashboard/buildings/'+encodeURIComponent(slug)+'/navmesh-url?profile='+encodeURIComponent(requested),{cache:'no-store',headers});

@@ -441,7 +441,14 @@
     "photoCredits": "Photo credits",
     "allTypes": "All types",
     "unccPostalAddress": "UNCC Main Campus, 9201 University City Blvd, Charlotte, NC 28223, United States",
-    "loadingUniversity": "University of North Carolina at Charlotte"
+    "loadingUniversity": "University of North Carolina at Charlotte",
+    "journeyLeg": "Leg {{current}} of {{total}}",
+    "journeyPreviewRemaining": "All legs remaining · approx.",
+    "journeyCalculating": "Calculating…",
+    "journeyAllLegs": "All legs",
+    "journeyCompleted": "Completed",
+    "journeyCurrent": "Current",
+    "journeyUpcoming": "Upcoming"
   },
   "admin": {
     "brand": "NavMe Spatial Studio",

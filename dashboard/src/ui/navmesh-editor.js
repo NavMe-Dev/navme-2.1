@@ -55,7 +55,7 @@ export function mountNavmeshEditor(mapReady = Promise.resolve()) {
   document.body.append(panel);
   const [action,shape]=panel.querySelectorAll('select[aria-label]'), status=panel.querySelector('[role=status]');
   const undo=panel.querySelector('[data-undo]'),save=panel.querySelector('[data-save]'),generate=panel.querySelector('[data-generate]'),wireframe=panel.querySelector('[data-wireframe]');
-  let savedBytes;
+  let savedBytes, loadedMeshUrl;
   let row, overlay, outline, canvas, triangles, generatedSurfaceTriangles, links=[], clearance=1.6, climb=.25, start, last, snapshot, busy=false;
   const drawMode=panel.querySelector('[data-draw-mode]'),heightInput=panel.querySelector('[data-height]'),quality=panel.querySelector('[data-quality]');
   let profileSelect, dirty=false;
@@ -542,11 +542,14 @@ export function mountNavmeshEditor(mapReady = Promise.resolve()) {
     const meshes=(await fetchAllMedia({poiType:selected.project})).filter(isNavmeshMediaRow);
     row=meshes.find(item=>String(item.id)===String(selected.id));
     if(!row&&!selected.id)row=meshes.find(item=>navmeshProfile(item)===(selected.profile||'default')&&item.is_active!==false);
-    const generatedOnly=!row && !selected.id && selected.surface==='uncc';
+    const combined=selected.surface==='uncc' && selected.project==='Uncc_Navme';
+    const requestedProfile=selected.profile || (row?navmeshProfile(row):'default');
+    if(combined)row=meshes.find(item=>navmeshProfile(item)===requestedProfile && item.is_active!==false) || null;
+    const generatedOnly=!combined && !row && !selected.id && selected.surface==='uncc';
     elevators=Array.isArray(row?.metadata?.elevators)?structuredClone(row.metadata.elevators):[];
-    if(!row && !generatedOnly)throw Error('Selected upload could not be found.');
+    if(!row && !generatedOnly && !combined)throw Error('Selected upload could not be found.');
     const selector=profileSelect=panel.querySelector('[data-profile]');
-    selector.value=generatedOnly?(selected.profile||'default'):navmeshProfile(row);
+    selector.value=combined?requestedProfile:generatedOnly?(selected.profile||'default'):navmeshProfile(row);
     for(const option of selector.options){
       option.disabled=false;
       if(option.disabled)option.textContent+=' · not uploaded';
@@ -574,8 +577,20 @@ export function mountNavmeshEditor(mapReady = Promise.resolve()) {
     };
     selector.disabled=false;
     if(!generatedOnly){
-      const response=await fetch(resolveMediaDisplayUrl(row)||row.media_url);
-      if(!response.ok)throw Error('Could not download the selected mesh.');
+      loadedMeshUrl=resolveMediaDisplayUrl(row)||row?.media_url;
+      if(combined){
+        if(row?.metadata?.mapset==='uncc-abc' && row.metadata.editor_published)loadedMeshUrl=row.media_url;
+        else {
+          const published=await fetch('/triple/profiles.json',{cache:'no-store'});
+          if(!published.ok)throw Error('Combined mesh profiles could not load ('+published.status+').');
+          const profile=(await published.json()).find(item=>item.id===requestedProfile);
+          if(!profile?.media_url)throw Error('No published combined mesh for '+requestedProfile+'.');
+          loadedMeshUrl=profile.media_url;elevators=profile.metadata?.elevators||[];
+        }
+      }
+      const response=await fetch(loadedMeshUrl,{cache:'no-store'});
+      if(!response.ok)throw Error('Could not download the '+(combined?'combined ':'')+'selected mesh (HTTP '+response.status+').');
+      if(response.headers.get('content-type')?.includes('text/html'))throw Error('The mesh URL returned a web page instead of navigation data.');
       let bytes=new Uint8Array(await response.arrayBuffer());
       if(bytes[0]===31 && bytes[1]===139)bytes=new Uint8Array(await new Response(new Blob([bytes]).stream().pipeThrough(new DecompressionStream('gzip'))).arrayBuffer());
       await init();
@@ -634,16 +649,17 @@ export function mountNavmeshEditor(mapReady = Promise.resolve()) {
       const {bytes}=await runMeshJob('save');
       const file=new File([bytes],'edited-'+Date.now()+'.navmesh');
       const profile=profileSelect.value;
-      const uploaded=await saveEditedMesh(bytes,savedBytes,row?.media_url,selected.project,profile,file);
+      const uploaded=await saveEditedMesh(bytes,savedBytes,loadedMeshUrl,selected.project,profile,file);
       const current=row&&(await fetchAllMedia({poiType:selected.project})).find(r=>String(r.id)===String(row.id));
       if(row && (!current || current.media_url!==row.media_url))throw Error('This mesh was replaced. Reopen it from Access.');
       const replacement={poi_type:selected.project,media_url:uploaded.publicUrl,media_type:profile==='step_free'?'navmesh_stepfree':'navmesh',mime_type:'application/octet-stream',label:profile==='step_free'?'Generated no-stairs mesh':'Generated normal mesh',is_active:true,metadata:{...current?.metadata,routing_profile:profile,compression:uploaded.compressed?'gzip':'none',original_file_name:file.name,elevators}};
       replacement.metadata.editor_published = true;
+      if(selected.surface==='uncc' && selected.project==='Uncc_Navme')replacement.metadata.mapset='uncc-abc';
       const updated=row?await updateMediaRow(row.id,replacement,row.media_url,current.metadata?.route_scan_revision ?? null):await insertNavmeshRow(replacement);
       if(!updated?.length)throw Error('The mesh was not saved. Check project access and retry.');
       row=updated[0];dirty=false;
       sessionStorage.setItem('navme-edit-mesh',JSON.stringify({...selected,id:row.id,profile}));
-      savedBytes=bytes;history.length=0;status.textContent=(profile==='step_free'?'Without stairs':'Stairs allowed')+' mesh saved for this project.';
+      savedBytes=bytes;loadedMeshUrl=row.media_url;history.length=0;status.textContent=(profile==='step_free'?'Without stairs':'Stairs allowed')+' mesh saved for this project.';
       showToast(status.textContent,'success');return true;
     }catch(e){status.textContent='Mesh save failed. '+e.message;showToast(status.textContent,'error');return false;}finally{if(!events.signal.aborted)setBusy(false);}
   };

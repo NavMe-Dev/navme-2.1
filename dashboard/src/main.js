@@ -3313,7 +3313,8 @@ function bootEditor(container) {
       if (new URLSearchParams(location.search).get('editor') === 'navmesh') {
         const host = document.createElement('main');
         const selection = JSON.parse(sessionStorage.getItem('navme-edit-mesh') || 'null');
-        const uncc = selection?.surface === 'uncc' && selection.project === creds.poiType;
+        const uncc = creds.poiType === 'Uncc_Navme' || (selection?.surface === 'uncc' && selection.project === creds.poiType);
+        if(uncc)sessionStorage.setItem('navme-edit-mesh',JSON.stringify({...((selection?.project===creds.poiType)?selection:{}),project:creds.poiType,surface:'uncc',mapset:'uncc-abc'}));
         host.setAttribute('aria-label',uncc ? 'UNCC Matterport mesh' : 'MultiSet map');
         host.style.cssText='position:fixed;inset:0;z-index:999;background:#18202b;overflow:hidden';
         document.body.append(host);
@@ -3321,9 +3322,8 @@ function bootEditor(container) {
         applySceneTheme(getTheme());
         const { mountNavmeshEditor } = await import('./ui/navmesh-editor.js');
         if (uncc) {
-          const moduleUrl = '/wayfinding/navme-campus/campus-overview.js';
-          mountNavmeshEditor(import(/* @vite-ignore */ moduleUrl)
-            .then(module => module.loadUnccEditorSurface(getMultisetAnchor()))
+          mountNavmeshEditor(import('./ui/combined-editor-surface.js')
+            .then(module => module.loadCombinedEditorSurface(getMultisetAnchor()))
             .then(() => scheduleFrameCameraToMap()));
           return;
         }

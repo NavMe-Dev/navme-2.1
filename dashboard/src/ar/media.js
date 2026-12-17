@@ -108,6 +108,8 @@ export function normalizeMediaUrl(raw) {
   const src = String(raw || '').trim();
   if (!src) return '';
   if (src.startsWith('blob:') || src.startsWith('data:')) return src;
+  // Same-origin published assets are not Supabase object paths.
+  if (src.startsWith('/') && !src.startsWith('//')) return src;
 
   const marker = '/storage/v1/object/public/project-media/';
   try {
