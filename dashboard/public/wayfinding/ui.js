@@ -467,10 +467,10 @@ function wfDbg(level, source, message, meta) {
           color:rgb((activeKey ? CAT[activeKey] : cat(p)).color),anchorPosition:{x:p.x,y:p.y,z:p.z}};
       }).reverse());
     }
-    function openPlace(id) {
+    function openPlace(id, walkthrough = false) {
       const poi = byId[id];
       if (!poi) return;
-      selectPlace(poi, {fly:false, sheet:"half"});
+      selectPlace(poi, {fly:walkthrough, enterWalkthrough:walkthrough, sheet:"half"});
     }
     function render() {
       if (drawerDragging) { lastItems = null; return; }
@@ -552,6 +552,9 @@ function wfDbg(level, source, message, meta) {
     });
     window.addEventListener("navme-overview-poi", event => {
       if (canPickMapPlace() && S.mode !== "dir" && S.mode !== "nav") openPlace(event.detail);
+    });
+    window.addEventListener("navme-overview-walkthrough", event => {
+      if (canPickMapPlace() && S.mode !== "dir" && S.mode !== "nav") openPlace(event.detail, true);
     });
     let lastRoute,lastRouteViewer;
     function fitOverview(frame, target) {
@@ -1773,11 +1776,12 @@ function wfDbg(level, source, message, meta) {
   function selectPlace(p, o = {}) {
     if (S.mode !== "place") overviewDetails = document.body.classList.contains("overview-directory-visible");
     if (overviewDetails) {
-      o = {...o,fly:false};
+      o = {...o,fly:o.enterWalkthrough === true};
       $("overviewDirectory").querySelector('.directory-filter-popover:popover-open')?.hidePopover();
       $("overviewDirectory").hidden = true;
       document.body.classList.remove("overview-directory-visible","overview-raised");
     }
+    if (o.enterWalkthrough) overviewDetails = false;
     if (window.WFViewerLifecycle) window.WFViewerLifecycle.record("navigation", {action:o.fly === false ? "poi-details" : "poi-select"});
     if (typeof window !== "undefined" && window.WFPlanViewer) window.dispatchEvent(new CustomEvent("wf-place-selected", {detail: {id: String(p.id)}}));
     S.place = p; S.mode = "place"; document.body.classList.remove("dir");

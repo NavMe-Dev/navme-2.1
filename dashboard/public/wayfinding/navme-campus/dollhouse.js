@@ -96,7 +96,7 @@ export async function createDollhouse(host,{assetUrl,M,S,ROOMS,PLAN,onSweep,onTa
     ctl.maxDistance=90000000;
     ctl.screenSpacePanning=true;
     Object.assign(host.style,{inset:'0',width:'100%',height:'100%'});
-    addEsriOverview(scene,overview,host,cam,onTag).then(update=>{updateSatellite=update||undefined;updateSatellite?.setTags?.(buildingTags);})
+    addEsriOverview(scene,overview,host,cam,id=>onTag(id,{walkthrough:true})).then(update=>{updateSatellite=update||undefined;updateSatellite?.setTags?.(buildingTags);})
       .catch(error=>console.warn('Campus basemap unavailable:',error.message));
   }else if(!dhFile){
     overview=await loadCampusOverview(scene,S,uni,stats).catch(error=>{console.warn(error);return null;});
