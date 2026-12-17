@@ -3,7 +3,7 @@
 // decluttered room labels, clickable sweep markers and tags. Falls back to legacy dollhouse.bin if dh2.json is missing.
 import * as THREE from './vendor/three.module.min.js';
 import {createOverheadRoute} from './overhead-route.js?v=instruction-progress3';
-import {addEsriOverview} from './esri-overview.js?v=roof-alignment1';
+import {addEsriOverview} from './esri-overview.js?v=blue-double-tap1';
 import {frameCampusOverview,frameMarkersInViewport} from './campus-geometry.js';
 import {groupMapPoints} from './marker-groups.js';
 import {loadCampusOverview} from './campus-overview.js';
@@ -321,12 +321,14 @@ export async function createDollhouse(host,{assetUrl,M,S,ROOMS,PLAN,onSweep,onTa
   const endTap=e=>{if(trimMode||flying){down=null;return;}
     const d=down;down=null;if(!d)return;
     const p=evXY(e);const ms=(e.pointerType==='mouse')?TAP_MS_MOUSE:TAP_MS;
-    if(Math.hypot(p.x-d.x,p.y-d.y)>TAP_PX||performance.now()-d.t>ms)return;
-    if(Math.hypot(cam.position.x-d.cx,cam.position.y-d.cy,cam.position.z-d.cz)>0.12)return;
+    if(Math.hypot(p.x-d.x,p.y-d.y)>TAP_PX||performance.now()-d.t>ms){updateSatellite?.cancelBuildingTap?.();return;}
+    if(Math.hypot(cam.position.x-d.cx,cam.position.y-d.cy,cam.position.z-d.cz)>0.12){updateSatellite?.cancelBuildingTap?.();return;}
+    const hit=pick({clientX:d.x,clientY:d.y});
+    if(hit?.type==='building'){updateSatellite?.selectBuilding?.(hit.building,p);return;}
+    updateSatellite?.cancelBuildingTap?.();
     if(performance.now()-lastPick<120)return;lastPick=performance.now();
-    const hit=pick({clientX:d.x,clientY:d.y});if(!hit)return;
-    if(hit.type==='building')updateSatellite?.selectBuilding?.(hit.building);
-    else if(hit.type==='sweep')onSweep(hit.id,hit);else onTag(hit.id);};
+    if(!hit)return;
+    if(hit.type==='sweep')onSweep(hit.id,hit);else onTag(hit.id);};
   renderer.domElement.addEventListener('pointerdown',startTap);
   renderer.domElement.addEventListener('pointermove',e=>{if(trimMode||trimDrag||flying)return;const p=pick(e,true);const id=p&&p.type==='sweep'?p.id:-1;
     renderer.domElement.style.cursor=p?'pointer':'grab';showHover(id);});
@@ -714,7 +716,8 @@ export async function createDollhouse(host,{assetUrl,M,S,ROOMS,PLAN,onSweep,onTa
         el.style.cssText='display:flex;align-items:center;gap:5px;pointer-events:auto;border-radius:10px;box-shadow:0 1px 4px #13282040;padding:6px 8px;font:550 12px system-ui;white-space:nowrap;cursor:pointer;';
         icon.style.cssText+=';width:16px;height:16px;flex:0 0 16px';
         name.style.cssText='max-width:155px;overflow:hidden;text-overflow:ellipsis';
-        el.onclick=e=>{e.stopPropagation();activeTooltip=null;tooltip.hidden=true;updateSatellite?.selectBuildingTag?.(t.id);onTag(t.id);};lh.appendChild(el);
+        if(t.campusLandmark){el.title='Double-click or double-tap to open '+t.label;el.style.touchAction='manipulation';}
+        el.onclick=e=>{e.stopPropagation();activeTooltip=null;tooltip.hidden=true;if(updateSatellite?.tapBuildingTag?.(t.id,e))return;updateSatellite?.selectBuildingTag?.(t.id);onTag(t.id);};lh.appendChild(el);
         labels.unshift({el,r:{scanned:true},category:true,id:t.id,name,directoryPlace:!!t.directoryPlace,campusLandmark:!!t.campusLandmark,preferName:!!t.preferName,p:new THREE.Vector3(a.x,a.y,a.z),w:0,h:0});
       }
       if(visible&&!flying&&!overhead?.active)home(true);

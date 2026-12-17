@@ -1,5 +1,5 @@
 import * as THREE from './vendor/three.module.min.js';
-import {createBuildingSelection} from './building-selection.js?v=roof-alignment1';
+import {createBuildingSelection} from './building-selection.js?v=blue-double-tap1';
 
 // Keep POIs, scan points and the mesh in their native coordinates. Project the
 // imagery corners back into that space using the saved admin affine transform.
@@ -203,7 +203,9 @@ export async function addEsriOverview(scene,overview,host,cam,onBuildingSelect){
   tick.setTags=tags=>{buildingTags=tags;buildings?.setTags(tags);};
   tick.pickBuilding=ray=>buildings?.pick(ray);
   tick.hoverBuilding=entry=>buildings?.hover(entry);
-  tick.selectBuilding=entry=>buildings?.select(entry);
+  tick.selectBuilding=(entry,point)=>buildings?.select(entry,point);
+  tick.tapBuildingTag=(id,event)=>buildings?.tapTag(id,event);
+  tick.cancelBuildingTap=()=>buildings?.cancelTap();
   tick.selectBuildingTag=id=>buildings?.selectTag(id);
   tick.hide=()=>{if(globeHost)globeHost.style.visibility='hidden';};
   tick.ready=false;
