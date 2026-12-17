@@ -3,7 +3,7 @@
 // decluttered room labels, clickable sweep markers and tags. Falls back to legacy dollhouse.bin if dh2.json is missing.
 import * as THREE from './vendor/three.module.min.js';
 import {createOverheadRoute} from './overhead-route.js?v=instruction-progress3';
-import {addEsriOverview} from './esri-overview.js?v=satellite-markers1';
+import {addEsriOverview} from './esri-overview.js?v=building-click-details1';
 import {frameCampusOverview,frameMarkersInViewport} from './campus-geometry.js';
 import {groupMapPoints} from './marker-groups.js';
 import {loadCampusOverview} from './campus-overview.js';
@@ -85,7 +85,7 @@ export async function createDollhouse(host,{assetUrl,M,S,ROOMS,PLAN,onSweep,onTa
   // dh5 spans the whole campus and distributes each progressive chunk across it.
   const satellite=new URLSearchParams(location.search).get('basemap')==='esri' &&
     window.parent.WF?.building?.slug==='uncc-main-campus';
-  let overview,updateSatellite,finishFirstFrame;
+  let overview,updateSatellite,finishFirstFrame,buildingTags=[];
   window.navmeOverviewFirstFrame=new Promise(resolve=>{finishFirstFrame=resolve;});
   if(satellite){
     // The public scan catalog already contains the extent needed for framing.
@@ -96,7 +96,7 @@ export async function createDollhouse(host,{assetUrl,M,S,ROOMS,PLAN,onSweep,onTa
     ctl.maxDistance=90000000;
     ctl.screenSpacePanning=true;
     Object.assign(host.style,{inset:'0',width:'100%',height:'100%'});
-    addEsriOverview(scene,overview,host,cam).then(update=>{updateSatellite=update||undefined;})
+    addEsriOverview(scene,overview,host,cam,(id,options)=>onTag(id,options)).then(update=>{updateSatellite=update||undefined;updateSatellite?.setTags?.(buildingTags);})
       .catch(error=>console.warn('Campus basemap unavailable:',error.message));
   }else if(!dhFile){
     overview=await loadCampusOverview(scene,S,uni,stats).catch(error=>{console.warn(error);return null;});
@@ -258,6 +258,11 @@ export async function createDollhouse(host,{assetUrl,M,S,ROOMS,PLAN,onSweep,onTa
     return best>=0?{id:best,dist:Math.sqrt(bd)}:null;}
   function eventRect(e){const r=renderer.domElement.getBoundingClientRect();return{r,nx:(e.clientX-r.left)/Math.max(1,r.width),ny:(e.clientY-r.top)/Math.max(1,r.height)};}
   function pick(e,hover=false){const {r,nx,ny}=eventRect(e);v2.set(nx*2-1,-(ny*2-1));ray.setFromCamera(v2,cam);
+    if(satellite&&!overhead?.active){
+      const building=updateSatellite?.pickBuilding?.(ray);
+      if(hover)updateSatellite?.hoverBuilding?.(building||null);
+      if(building)return{type:'building',building};
+    }
     const screen={x:e.clientX,y:e.clientY,nx,ny};
     const mh=null;
     if(mh&&mh.instanceId!=null){const s=activeScans[mh.instanceId];return{type:'sweep',hitType:'marker',id:s.id,point:{x:s.x,y:s.y,z:s.floor},screen};}
@@ -316,17 +321,20 @@ export async function createDollhouse(host,{assetUrl,M,S,ROOMS,PLAN,onSweep,onTa
   const endTap=e=>{if(trimMode||flying){down=null;return;}
     const d=down;down=null;if(!d)return;
     const p=evXY(e);const ms=(e.pointerType==='mouse')?TAP_MS_MOUSE:TAP_MS;
-    if(Math.hypot(p.x-d.x,p.y-d.y)>TAP_PX||performance.now()-d.t>ms)return;
-    if(Math.hypot(cam.position.x-d.cx,cam.position.y-d.cy,cam.position.z-d.cz)>0.12)return;
+    if(Math.hypot(p.x-d.x,p.y-d.y)>TAP_PX||performance.now()-d.t>ms){updateSatellite?.cancelBuildingTap?.();return;}
+    if(Math.hypot(cam.position.x-d.cx,cam.position.y-d.cy,cam.position.z-d.cz)>0.12){updateSatellite?.cancelBuildingTap?.();return;}
+    const hit=pick({clientX:d.x,clientY:d.y});
+    if(hit?.type==='building'){updateSatellite?.selectBuilding?.(hit.building,p);return;}
+    updateSatellite?.cancelBuildingTap?.();
     if(performance.now()-lastPick<120)return;lastPick=performance.now();
-    const hit=pick({clientX:d.x,clientY:d.y});if(!hit)return;
+    if(!hit)return;
     if(hit.type==='sweep')onSweep(hit.id,hit);else onTag(hit.id);};
   renderer.domElement.addEventListener('pointerdown',startTap);
   renderer.domElement.addEventListener('pointermove',e=>{if(trimMode||trimDrag||flying)return;const p=pick(e,true);const id=p&&p.type==='sweep'?p.id:-1;
     renderer.domElement.style.cursor=p?'pointer':'grab';showHover(id);});
   renderer.domElement.addEventListener('pointerup',endTap);
   renderer.domElement.addEventListener('pointercancel',()=>{down=null;});
-  renderer.domElement.addEventListener('pointerleave',()=>{if(!flying&&!trimMode)showHover(-1);renderer.domElement.style.cursor=trimMode?'crosshair':'grab';});
+  renderer.domElement.addEventListener('pointerleave',()=>{updateSatellite?.hoverBuilding?.(null);if(!flying&&!trimMode)showHover(-1);renderer.domElement.style.cursor=trimMode?'crosshair':'grab';});
   renderer.domElement.addEventListener('touchstart',startTap,{passive:true});
   renderer.domElement.addEventListener('touchend',endTap,{passive:true});
   renderer.domElement.addEventListener('touchcancel',()=>{down=null;},{passive:true});
@@ -676,6 +684,8 @@ export async function createDollhouse(host,{assetUrl,M,S,ROOMS,PLAN,onSweep,onTa
       const nearest=floorLevels.reduce((best,z)=>Math.abs(z-s.floor)<Math.abs(best-s.floor)?z:best,floorLevels[0]);
       if(!allFloors&&nearest!==floorZ)setFloor(nearest);}curMark.visible=id>=0&&(allFloors||Math.abs(S[id].floor-floorZ)<0.75);marks.instanceColor.needsUpdate=true;},
     setTags(tags){
+      buildingTags=tags;
+      updateSatellite?.setTags?.(tags);
       activeTooltip=null;
       tooltip.hidden=true;
       for(let i=labels.length-1;i>=0;i--)if(labels[i].category){labels[i].el.remove();labels.splice(i,1);}
@@ -706,7 +716,8 @@ export async function createDollhouse(host,{assetUrl,M,S,ROOMS,PLAN,onSweep,onTa
         el.style.cssText='display:flex;align-items:center;gap:5px;pointer-events:auto;border-radius:10px;box-shadow:0 1px 4px #13282040;padding:6px 8px;font:550 12px system-ui;white-space:nowrap;cursor:pointer;';
         icon.style.cssText+=';width:16px;height:16px;flex:0 0 16px';
         name.style.cssText='max-width:155px;overflow:hidden;text-overflow:ellipsis';
-        el.onclick=e=>{e.stopPropagation();activeTooltip=null;tooltip.hidden=true;onTag(t.id);};lh.appendChild(el);
+        if(t.campusLandmark){el.title='Double-click or double-tap to open '+t.label;el.style.touchAction='manipulation';}
+        el.onclick=e=>{e.stopPropagation();activeTooltip=null;tooltip.hidden=true;if(updateSatellite?.tapBuildingTag?.(t.id,e))return;updateSatellite?.selectBuildingTag?.(t.id);onTag(t.id);};lh.appendChild(el);
         labels.unshift({el,r:{scanned:true},category:true,id:t.id,name,directoryPlace:!!t.directoryPlace,campusLandmark:!!t.campusLandmark,preferName:!!t.preferName,p:new THREE.Vector3(a.x,a.y,a.z),w:0,h:0});
       }
       if(visible&&!flying&&!overhead?.active)home(true);

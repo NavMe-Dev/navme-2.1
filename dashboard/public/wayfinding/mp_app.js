@@ -70,7 +70,10 @@
       J("/api/v1/public/buildings/" + encodeURIComponent(slug()) + "/ar-experience-ref").catch(() => ({})),
       J("/api/v1/public/buildings/" + encodeURIComponent(slug()) + "/translations").catch(() => ({ poi_names: {}, category_names: {} }))
     ]);
-    const viewerData = await (WF.viewerData || J("/api/v1/public/dashboard/buildings/" + encodeURIComponent(slug()) + "/viewer-data"));
+    const [viewerData, contentTranslations] = await Promise.all([
+      WF.viewerData || J("/api/v1/public/dashboard/buildings/" + encodeURIComponent(slug()) + "/viewer-data"),
+      window.WFContentTranslations?.load(slug()) || Promise.resolve({})
+    ]);
     if (viewerData.building_slug !== slug() || !Array.isArray(viewerData.pois)) throw new Error("Invalid viewer publication");
     const { pois: rawPois, facilities: navmeFacilities, categories, stair_chains: stairs, georef } = viewerData;
     const navmePois = [...(rawPois || []), ...(Array.isArray(navmeFacilities) ? navmeFacilities : [])];
@@ -122,7 +125,7 @@
     };
     const pois = (navmePois || []).map(p => {
       const hasMarker = [p.x, p.y, p.z].every(Number.isFinite);
-      const o = { id:String(p.id), name:p.name, base_name:p.name, names:p.names || null,
+      const o = { id:String(p.id), name:p.name, base_name:p.name, names:window.WFContentTranslations?.merge(contentTranslations.poi_names?.[p.id], p.names, p.name) || p.names || null,
         base_description:p.description || "", category:p.category || "room",
         x:hasMarker?p.x:null, y:hasMarker?-p.z:null, z:hasMarker?p.y:null,
         authoredFloor:p.floor_id && !/^F\d+$/i.test(p.floor || "") ? p.floor : "",
@@ -315,7 +318,7 @@
     window.WF.arExperienceRef=null;
     if(window.ThreeDNav&&ThreeDNav.setStairChainRows)ThreeDNav.setStairChainRows(stairs);
     currentFloor=CFG.default_floor || (ordered[0]&&ordered[0].id) || "F1";
-    window.wf={ready:true,indoorReady:true,pois,categories:(categories||[]).map(c=>({...c,names:c.names || c.category_names || null})),nav,
+    window.wf={ready:true,indoorReady:true,pois,categories:(categories||[]).map(c=>({...c,names:window.WFContentTranslations?.merge(contentTranslations.category_names?.[c.id], c.names || c.category_names, c.name) || c.names || c.category_names || null})),nav,
       georef,modelToLL,llToModel,lastLoc:null,lastRoute:null,style:"satellite",showLabels:false,map2d:noopMap,map3d:noopMap,view2d:noopView,
       esri:{GraphicsLayer:Layer,Graphic:Value,Point:Value,Polyline:Value,Extent:Value},dotLayer:new Layer(),
       view:()=>noopView,is3D:()=>false,getView3d:()=>null,currentFloor:()=>currentFloor,
@@ -343,8 +346,16 @@
     window.WF.metadataReady = metadata.then(([shops, arRef, translations]) => {
       (shops||[]).forEach(s=>{if(s&&s.poi_id)WF.shopsByPoiId[String(s.poi_id)]=s;});
       WF.arExperienceRef=arRef.experience_ref||null;
-      pois.forEach(p=>{p.names=mergeTranslations((translations.poi_names||{})[p.id],p.names,p.base_name);});
-      window.wf.categories.forEach(c=>{c.names=mergeTranslations((translations.category_names||{})[String(c.id)],c.names,c.name);});
+      const authoredPois = new Map(navmePois.map(row => [String(row.id), row.names]));
+      const authoredCategories = new Map(categories.map(row => [String(row.id), row.names || row.category_names]));
+      pois.forEach(p => {
+        const live = mergeTranslations(translations.poi_names?.[p.id], authoredPois.get(p.id), p.base_name);
+        p.names = window.WFContentTranslations?.merge(p.names, live, p.base_name) || p.names;
+      });
+      window.wf.categories.forEach(c => {
+        const live = mergeTranslations(translations.category_names?.[c.id], authoredCategories.get(String(c.id)), c.name);
+        c.names = window.WFContentTranslations?.merge(c.names, live, c.name) || c.names;
+      });
       dispatchEvent(new Event("wf-metadata-updated"));
     });
   }).catch(e => { console.error("[wf-mp] startup failed",e); if(window.WFStartup)WFStartup.fail(); });

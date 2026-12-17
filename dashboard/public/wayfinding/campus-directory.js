@@ -125,7 +125,7 @@ window.CampusDirectory = (() => {
     if (building(p) === 'student union') {
       // The reviewed Student Union label plans place these destinations by level.
       const name = normalize(p.base_name || p.name);
-      const publishedName = normalize(fullPlaceName(p));
+      const publishedName = normalize(fullPlaceName({...p,name:p.base_name || p.name}));
       if (/\bfirst floor elevator lobby\b/.test(name) ||
           /\b(starbucks|barnes and noble|barnes noble|shake smart|wendys|niner tech|ninertech|union theat(?:er|re)|norms|market|half moon empanadas)\b/.test(publishedName))
         return 'Ground floor';

@@ -8,8 +8,13 @@ function wfDbg(level, source, message, meta) {
   "use strict";
   const $ = (id) => document.getElementById(id);
   const esc = (s) => String(s == null ? "" : s).replace(/[&<>"]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
+  const uiText = value => window.WFi18n?.text ? WFi18n.text(value) : value;
   const plain = value => window.WFDisplayText ? WFDisplayText(value) : String(value ?? "");
   const t = (key, vars) => plain((window.WFi18n && WFi18n.t) ? WFi18n.t(key, vars) : key);
+  function campusAddress(name, address) {
+    const full = [name, address].filter(Boolean).join(', ');
+    return /9201 University City Blvd/i.test(full) ? t('viewer.unccPostalAddress') : full;
+  }
   // Resolves a navme_pois.poi_names / navme_categories.category_names jsonb blob (one key
   // per language, e.g. {en:"...", hi:"...", kn:"..."}) to the current UI language, falling
   // back to English, then to whatever plain-string name was passed in (the POI/category's
@@ -67,7 +72,11 @@ function wfDbg(level, source, message, meta) {
     return directory.placeName(p);
   }
   const visitorFloor = p => isCampus() ? directory.placeFloor(p) : wf.floorLabel(p.floor);
-  const CHIPS = () => isCampus() ? directory.buildings : CHIP_KEYS.map(([c, k]) => [c, catNamesByKey[c] ? localized(catNamesByKey[c], k) : t(k)]).filter(([key]) => key === ALL_CAT || POIS.some(p => matchesCategory(p,key)));
+  const campusLabel = (key, fallback) => {
+    const locale = window.WFi18n?.getLocale?.() || 'en';
+    return locale === 'en' ? fallback : (catNamesByKey[key]?.[locale] || fallback);
+  };
+  const CHIPS = () => isCampus() ? directory.buildings.map(([key,label]) => [key,campusLabel(key,label)]) : CHIP_KEYS.map(([c, k]) => [c, catNamesByKey[c] ? localized(catNamesByKey[c], k) : t(k)]).filter(([key]) => key === ALL_CAT || POIS.some(p => matchesCategory(p,key)));
   // Category chips come from the NavMe Dashboard's own navme_categories (name + Lucide
   // icon_key) when the building has any, instead of the viewer's fixed built-in set —
   // see wf.categories (app.js) / navme-gmap/sync (admin.py). Applies in every mode, not
@@ -104,7 +113,7 @@ function wfDbg(level, source, message, meta) {
     CHIP_KEYS.length = 0;
     catNamesByKey = {};
     sorted.forEach((c, i) => {
-      const key = String(c.name || "").trim().toLowerCase();
+      const key = String(c.name || "").trim().replace(/\s+/g," ").toLowerCase();
       if (!key) return;
       CAT_BASE[key] = { icon: LUCIDE_TO_MS[c.icon_key] || "place", color: CHIP_PALETTE[i % CHIP_PALETTE.length], labelKey: c.name, names: c.names || null };
       catNamesByKey[key] = c.names || null;
@@ -116,7 +125,7 @@ function wfDbg(level, source, message, meta) {
     if (!CAT_BASE.room) CAT_BASE.room = { icon: "place", color: [95, 99, 104], labelKey: "viewer.catRoom" };
     if (isCampus()) {
       directory.buildings.forEach(([key,label],i) => {
-        CAT_BASE[key] = {icon:'apartment',color:CHIP_PALETTE[i],labelKey:label};
+        CAT_BASE[key] = {icon:'apartment',color:CHIP_PALETTE[i],labelKey:label,names:catNamesByKey[key]};
       });
       return;
     }
@@ -188,10 +197,10 @@ function wfDbg(level, source, message, meta) {
   function directoryResult(p, distance, preview = true) {
     const [kind,icon] = isCampus() ? directory.kind(p) : [cat(p).label,cat(p).icon];
     const photo = poiGalleryUrls(p, WF.shopsByPoiId?.[p.id], 1, false)[0];
-    const meta = distance != null ? distance+' m from building' : visitorFloor(p);
+    const meta = distance != null ? t('viewer.metresFromBuilding',{n:distance}) : visitorFloor(p);
     return `<button type="button" data-poi="${esc(p.id)}" ${preview && !photo && (!isCampus() || p.camera_viewpoint) ? `data-preview-poi="${esc(p.id)}"` : ""} class="directory-result">
       <span class="directory-copy"><span class="directory-result-name">${esc(placeLabel(p))}</span>
-        <small>${esc(kind)}${meta ? " · "+esc(meta) : ""}</small>
+        <small>${esc(uiText(kind))}${meta ? " · "+esc(uiText(meta)) : ""}</small>
         ${p.hours ? `<small>${esc(p.hours)}</small>` : ''}
       </span>
       <span class="directory-photo"><span class="ms" aria-hidden="true">${icon}</span>
@@ -312,17 +321,17 @@ function wfDbg(level, source, message, meta) {
       });
     });
     const directoryFilters = (items) => ({
-      floor: {label:'All floors', icon:'layers', value:floor,
+      floor: {label:t('viewer.allFloors'), icon:'layers', value:floor,
         choices:[...new Set(items.map(visitorFloor).filter(Boolean))].sort((a,b)=>a.localeCompare(b,undefined,{numeric:true}))},
-      type: {label:'Place type', icon:'category', value:type,
+      type: {label:t('viewer.placeType'), icon:'category', value:type,
         choices:[...new Set(items.map(p=>directory.kind(p)[0]))].sort()},
-      range: {label:'All places', icon:'near_me', value:range,
+      range: {label:t('viewer.allPlacesShort'), icon:'near_me', value:range,
         choices:['Inside only','Nearby only','Within 50 m']},
     });
     function directoryControls(items) {
       const title = CHIPS().find(([key])=>key===activeKey)?.[1];
       return `<label class="directory-search"><span class="ms" aria-hidden="true">search</span>
-          <input type="search" maxlength="100" aria-label="Search inside ${esc(title)}" placeholder="Search inside ${esc(title)}" value="${esc(query)}"></label>
+          <input type="search" maxlength="100" aria-label="${esc(t('viewer.searchInside', {name:title}))}" placeholder="${esc(t('viewer.searchInside', {name:title}))}" value="${esc(query)}"></label>
         <div class="directory-filters" role="group" aria-label="Place filters">
           ${Object.entries(directoryFilters(items)).map(([key,filter])=>`
             <button type="button" class="directory-filter-chip" data-filter="${key}" aria-controls="directoryFilterOptions" aria-expanded="false">
@@ -460,17 +469,17 @@ function wfDbg(level, source, message, meta) {
       frameWindow?.navmeOverviewMarkers?.(markers.map(p=>{
         const building = !activeKey && directory.buildings.find(([key])=>anchor(key)===p);
         const landmark = !activeKey && directory.landmarks.find(([,pattern])=>findPlace(pattern)===p);
-        return {id:'category:overviewpoi:'+p.id,label:building?.[1] || landmark?.[0] || placeLabel(p),name:placeLabel(p),
+        return {id:'category:overviewpoi:'+p.id,label:building ? campusLabel(building[0],building[1]) : placeLabel(p),name:placeLabel(p),sourceLabel:building?.[1] || landmark?.[0] || p.base_name || p.name,
           directoryPlace:!!activeKey, campusLandmark:!!(building || landmark),
           preferName:landmark?.[0] === "Hostel - Lynch Hall",
           icon:activeKey ? directory.kind(p)[2] : (landmark?.[2] || 'building2'),
           color:rgb((activeKey ? CAT[activeKey] : cat(p)).color),anchorPosition:{x:p.x,y:p.y,z:p.z}};
       }).reverse());
     }
-    function openPlace(id) {
+    function openPlace(id, walkthrough = false) {
       const poi = byId[id];
       if (!poi) return;
-      selectPlace(poi, {fly:false, sheet:"half"});
+      selectPlace(poi, {fly:walkthrough, enterWalkthrough:walkthrough, sheet:"half"});
     }
     function render() {
       if (drawerDragging) { lastItems = null; return; }
@@ -491,7 +500,6 @@ function wfDbg(level, source, message, meta) {
         <div class="overview-content">
           ${activeKey && isCampus() ? directoryControls(items) : ""}
           <div class="overview-categories" ${activeKey ? "hidden" : ""} aria-label="Explore campus">${activeKey ? "" : CHIPS().map(([key,label]) => categoryCard(key,label)).join("")}</div>
-          ${campus && !activeKey ? '<a class="campus-photo-credits" href="img/campus-buildings/credits.html" target="_blank" rel="noopener">Photo credits</a>' : ""}
           <div class="overview-places" ${!activeKey ? "hidden" : ""} aria-label="Mapped places"></div>
         </div>`;
       panel.classList.toggle("collapsed", collapsed);
@@ -552,6 +560,9 @@ function wfDbg(level, source, message, meta) {
     });
     window.addEventListener("navme-overview-poi", event => {
       if (canPickMapPlace() && S.mode !== "dir" && S.mode !== "nav") openPlace(event.detail);
+    });
+    window.addEventListener("navme-overview-walkthrough", event => {
+      if (canPickMapPlace() && S.mode !== "dir" && S.mode !== "nav") openPlace(event.detail, true);
     });
     let lastRoute,lastRouteViewer;
     function fitOverview(frame, target) {
@@ -632,6 +643,15 @@ function wfDbg(level, source, message, meta) {
     wf.catColor = (c) => (CAT[c] || CAT.room).color;
     loadCampus();
     if (window.WFi18n) WFi18n.onChange(() => refreshI18nChrome());
+    const languageSelect = $('appLanguage');
+    if (languageSelect && window.WFi18n) {
+      languageSelect.value = WFi18n.getLocale();
+      languageSelect.onchange = async () => {
+        languageSelect.disabled = true;
+        try { await WFi18n.setLocale(languageSelect.value); }
+        finally { languageSelect.value = WFi18n.getLocale(); languageSelect.disabled = false; }
+      };
+    }
     window.addEventListener("wf-metadata-updated", () => { applyDynamicCategories(); refreshI18nChrome(); });
     window.addEventListener("wf-floors-updated", refreshI18nChrome);
     fetch(WF.D(WF.cfg.files.thumbs)).then(r => r.json()).then(a => {
@@ -746,6 +766,7 @@ function wfDbg(level, source, message, meta) {
 
   function refreshI18nChrome() {
     if (window.WFi18n) WFi18n.applyDom();
+    if ($('appLanguage')) $('appLanguage').value = WFi18n.getLocale();
     // Keep the source text as fallback when a description or name lacks a translation.
     POIS.forEach(localizePoiDetails);
     buildSearchIndex();
@@ -1121,12 +1142,16 @@ function wfDbg(level, source, message, meta) {
     let res = search(txt, localOnly, directionSearch ? p => matchesCategory(p, selectedCategory) : undefined);
     if (directionSearch) {
       res = (res || POIS.slice()).filter(p => matchesCategory(p, selectedCategory));
+      const opposite = input === $("fromQ") ? S.to : S.from;
+      if (opposite && opposite !== "me") res = res.filter(p => String(p.id) !== String(opposite.id));
       syncCategoryButtons(selectedCategory);
     }
     const list = $("acList"); let html = ""; acItems = [];
     if (extra) extra.forEach(x => { acItems.push(x); html += `<li role="option" id="ac${acItems.length - 1}"><span class="ic" style="background:${x.color}"><span class="ms fill">${x.icon}</span></span><span class="t"><b>${esc(x.label)}</b><div class="s">${esc(x.sub || "")}</div></span></li>`; });
     if (directionSearch && !txt.trim()) {
-      const remembered = recent().filter(id => byId[id] && matchesCategory(byId[id], selectedCategory));
+      const opposite = input === $("fromQ") ? S.to : S.from;
+      const remembered = recent().filter(id => byId[id] && matchesCategory(byId[id], selectedCategory) &&
+        (!opposite || opposite === "me" || String(id) !== String(opposite.id)));
       if (remembered.length) {
         html += `<li class="hdr" role="presentation">${esc(t("viewer.recent"))}</li>`;
         remembered.forEach(id => { acItems.push({ poi: byId[id] }); html += itemHtml(byId[id], true, acItems.length - 1); });
@@ -1200,7 +1225,16 @@ function wfDbg(level, source, message, meta) {
       const activeJourney=isJourneyLeg();
       const which = target === $("fromQ") ? "from" : "to";
       if (it.me) { S[which] = "me"; if (which === "from" && !wf.lastLoc) startLocalize(true); }
-      else if (it.poi) { S[which] = it.poi; pushRecent(it.poi.id); if (which === "from") S.locMeta = null; }
+      else if (it.poi) {
+        S[which] = it.poi;
+        const opposite = which === "from" ? "to" : "from";
+        if (S[opposite] && S[opposite] !== "me" && String(S[opposite].id) === String(it.poi.id)) {
+          S[opposite] = null;
+          if (opposite === "from") S.locMeta = null;
+        }
+        pushRecent(it.poi.id);
+        if (which === "from") S.locMeta = null;
+      }
       if(activeJourney && S[which]!=="me")journey.stops[journey.index+(which==="from"?0:1)]=S[which];
       target.blur(); syncDirFields();
       if (!S.from || !S.to) openDirections();
@@ -1760,11 +1794,12 @@ function wfDbg(level, source, message, meta) {
   function selectPlace(p, o = {}) {
     if (S.mode !== "place") overviewDetails = document.body.classList.contains("overview-directory-visible");
     if (overviewDetails) {
-      o = {...o,fly:false};
+      o = {...o,fly:o.enterWalkthrough === true};
       $("overviewDirectory").querySelector('.directory-filter-popover:popover-open')?.hidePopover();
       $("overviewDirectory").hidden = true;
       document.body.classList.remove("overview-directory-visible","overview-raised");
     }
+    if (o.enterWalkthrough) overviewDetails = false;
     if (window.WFViewerLifecycle) window.WFViewerLifecycle.record("navigation", {action:o.fly === false ? "poi-details" : "poi-select"});
     if (typeof window !== "undefined" && window.WFPlanViewer) window.dispatchEvent(new CustomEvent("wf-place-selected", {detail: {id: String(p.id)}}));
     S.place = p; S.mode = "place"; document.body.classList.remove("dir");
@@ -1778,7 +1813,7 @@ function wfDbg(level, source, message, meta) {
     const detailFloor = isCampus() ? directory.locationDetail(p) : visitorFloor(p);
     setSheet(`
       <h1 class="pname">${esc(isCampus() || p.display_name ? placeLabel(p) : shop ? shop.name : p.name)}</h1>
-      ${building ? `<div class="directory-location">${esc(building[1])} · ${esc(detailFloor || "Floor unverified")}</div>` : ""}
+      ${building ? `<div class="directory-location">${esc(building[1])} · ${esc(uiText(detailFloor || "Floor unverified"))}</div>` : ""}
       ${p.step_free_from_parking == null ? "" : sfBadge(p)}
       <div class="actions actions-row1">
         <button class="pill primary pill-sm" id="pDir"><span class="ms fill">directions</span>${esc(t("viewer.directions"))}</button>
@@ -1791,7 +1826,7 @@ function wfDbg(level, source, message, meta) {
       <div data-poi-camera-photo="${esc(p.id)}" ${galleryUrls.length ? "" : "hidden"}>${poiGalleryHtml(p, galleryUrls)}</div>
       ${shop ? shopSectionHtml(shop) : ""}
       <ul class="facts">
-        <li><span class="ms">location_on</span><div>${p.code && p.code !== p.name ? esc(p.code) : ""}<div class="muted">${esc(WF.cfg.name || "")}${WF.cfg.address ? ", " + esc(WF.cfg.address) : ""}</div></div></li>
+        <li><span class="ms">location_on</span><div>${p.code && p.code !== p.name ? esc(p.code) : ""}<div class="muted">${esc(campusAddress(WF.cfg.name, WF.cfg.address))}</div></div></li>
         ${p.area_m2 ? `<li><span class="ms">square_foot</span><div>${Math.round(p.area_m2)} m² <span class="muted">(${Math.round(p.area_m2 * 10.764)} ft²)</span></div></li>` : ""}
         ${!shop && p.hours ? `<li><span class="ms">schedule</span><div>${esc(p.hours)}</div></li>` : ""}
       </ul>`, o.sheet || (isMpMode() ? "placeMp" : "half"));
@@ -2226,7 +2261,14 @@ function wfDbg(level, source, message, meta) {
   function directionFieldLabel(x) {
     return nameOf(x);
   }
+  function normalizeDirectionEndpoints() {
+    if (S.from && S.to && S.from !== "me" && S.to !== "me" && String(S.from.id) === String(S.to.id)) {
+      S.from = null;
+      S.locMeta = null;
+    }
+  }
   function syncDirFields() {
+    normalizeDirectionEndpoints();
     $("fromQ").value = directionFieldLabel(S.from); $("toQ").value = directionFieldLabel(S.to);
     document.querySelectorAll(".mode").forEach(b => { const on = (b.dataset.mode === "stepfree") === S.stepFree; b.classList.toggle("on", on); b.setAttribute("aria-checked", on); });
     renderFromMeta();
@@ -2270,6 +2312,7 @@ function wfDbg(level, source, message, meta) {
     const which = S.dirFocus === "from" ? "from" : "to";
     if (which === "from") {
       S.from = p;
+      if (S.to && S.to !== "me" && String(S.to.id) === String(p.id)) S.to = null;
       S.locMeta = null;
       syncDirFields();
       computeRoute();
@@ -2281,6 +2324,10 @@ function wfDbg(level, source, message, meta) {
       }
     } else {
       S.to = p;
+      if (S.from && S.from !== "me" && String(S.from.id) === String(p.id)) {
+        S.from = null;
+        S.locMeta = null;
+      }
       syncDirFields();
       computeRoute();
       mpFocusSelection("to");
@@ -2415,7 +2462,7 @@ function wfDbg(level, source, message, meta) {
   }
   const usesFeet = () => window.WF?.building?.slug === "uncc-main-campus";
   const fmtDist = (m) => m < 1 ? "" : usesFeet() ? Math.round(m / 0.3048) + " ft" : m >= 1000 ? (m / 1000).toFixed(1) + " km" : Math.round(m) + " m";
-  const fmtMin = (s) => s < 30 ? "<1 min" : Math.max(1, Math.round(s / 60)) + " min";
+  const fmtMin = (s) => t('viewer.minutesShort', {n:s < 30 ? '<1' : Math.max(1, Math.round(s / 60))});
   function floorSegments(r) {
     const segs = [];
     r.legs.forEach(l => {
@@ -2553,7 +2600,7 @@ function wfDbg(level, source, message, meta) {
         }
       }
       const travel=showTravel && s.dist>=1
-        ? `<li class="walk"><span class="si"><span class="ms">straight</span></span><div class="step-body"><div class="st1">Go straight for ${fmtDist(s.dist)}</div></div></li>` : '';
+        ? `<li class="walk"><span class="si"><span class="ms">straight</span></span><div class="step-body"><div class="st1">${esc(t('viewer.goStraightDistance', {distance:fmtDist(s.dist)}))}</div></div></li>` : '';
       return travel+`<li class="${s.type}" data-i="${i}" tabindex="0" role="button" aria-label="${esc(t("viewer.stepN", { n: i + 1, text: s.text }))}${s.dist > 0.5 ? esc(t(usesFeet() ? "viewer.afterFeet" : "viewer.afterMetres", { m: Math.round(usesFeet() ? s.dist / 0.3048 : s.dist) })) : ""}"><span class="si"><span class="ms ${s.type === "arrive" ? "fill" : ""}">${s.icon}</span></span>
         <div class="step-body"><div class="step-copy"><div class="st1">${esc(s.text)}</div>${!showTravel && s.dist > 0.5 ? `<div class="st2">${fmtDist(s.dist)}</div>` : ""}</div>${extra}</div></li>`;
     }).join("");
@@ -2567,21 +2614,21 @@ function wfDbg(level, source, message, meta) {
       <div class="route-summary-overview">
         <header class="route-summary-heading">
           <div class="route-endpoints">
-            <p>${isJourneyLeg() ? `Leg ${journey.index+1} of ${journey.stops.length-1} · ` : ""}From ${esc(nameOf(S.from))}</p>
+            <p>${isJourneyLeg() ? `Leg ${journey.index+1} of ${journey.stops.length-1} · ` : ""}${esc(t('viewer.fromPlace', {name:nameOf(S.from)}))}</p>
             <h2>${esc(nameOf(S.to))}</h2>
           </div>
-          <div class="route-distance"><span>Distance</span><strong>${esc(fmtDist(r.total_m) || (usesFeet() ? "0 ft" : "0 m"))}</strong></div>
+          <div class="route-distance"><span>${esc(t('viewer.routeDistance'))}</span><strong>${esc(fmtDist(r.total_m) || (usesFeet() ? "0 ft" : "0 m"))}</strong></div>
           <button type="button" class="route-summary-close" id="routeSummaryClose" aria-label="${esc(t("common.close"))}"><span class="ms" aria-hidden="true">close</span></button>
         </header>
-        <div class="route-mode-tabs" role="group" aria-label="Compare route options">
-          <button type="button" class="route-profile" data-step-free="false" aria-pressed="${!S.stepFree}"><span class="ms" aria-hidden="true">directions_walk</span><span class="route-profile-copy"><span>Stairs allowed</span><strong data-profile-time="default">${S.stepFree?'Estimating…':esc(fmtMin(r.time_s))}</strong></span></button>
-          <button type="button" class="route-profile" data-step-free="true" aria-pressed="${S.stepFree}"><span class="ms" aria-hidden="true">accessible</span><span class="route-profile-copy"><span>${esc(t("viewer.stepFreeBadge"))}</span><strong data-profile-time="step_free">${S.stepFree?esc(fmtMin(r.time_s)):'Estimating…'}</strong></span></button>
+        <div class="route-mode-tabs" role="group" aria-label="${esc(t('viewer.compareRoutes'))}">
+          <button type="button" class="route-profile" data-step-free="false" aria-pressed="${!S.stepFree}"><span class="ms" aria-hidden="true">directions_walk</span><span class="route-profile-copy"><span>${esc(t('viewer.stairsAllowed'))}</span><strong data-profile-time="default">${S.stepFree?t('viewer.estimating'):esc(t('viewer.approxTime', {time:fmtMin(r.time_s)}))}</strong></span></button>
+          <button type="button" class="route-profile" data-step-free="true" aria-pressed="${S.stepFree}"><span class="ms" aria-hidden="true">accessible</span><span class="route-profile-copy"><span>${esc(t("viewer.stepFreeBadge"))}</span><strong data-profile-time="step_free">${S.stepFree?esc(t('viewer.approxTime', {time:fmtMin(r.time_s)})):t('viewer.estimating')}</strong></span></button>
         </div>
         ${r.warn ? `<p class="route-summary-warning" role="status">${esc(r.warn)}</p>` : ""}
         <div class="actions-row1 route-actions-primary">
-          ${tm.embed_showcase ? `<button type="button" class="route-action route-action-primary" id="dTourMp"><span class="ms" aria-hidden="true">play_circle</span>${esc(t("viewer.tourInterior") || "Preview")}</button>` : ""}
-          <button type="button" class="route-action${tm.embed_showcase ? "" : " route-action-primary"}" id="dStart"><span class="ms" aria-hidden="true">${isMpMode() ? "directions_walk" : "navigation"}</span>${esc(isMpMode() ? (t("viewer.startPreview") || "Walkthrough") : t("viewer.start"))}</button>
-          ${isMpMode() ? `<button type="button" class="route-action" id="dViewAr"><span class="ms" aria-hidden="true">view_in_ar</span>${esc(t("viewer.viewInAr") || "View in AR")}</button>` : ""}
+          ${tm.embed_showcase ? `<button type="button" class="route-action route-action-primary" id="dTourMp"><span class="ms" aria-hidden="true">play_circle</span>${esc(t("viewer.actionPreview"))}</button>` : ""}
+          <button type="button" class="route-action${tm.embed_showcase ? "" : " route-action-primary"}" id="dStart"><span class="ms" aria-hidden="true">${isMpMode() ? "directions_walk" : "navigation"}</span>${esc(isMpMode() ? t("viewer.actionWalkthrough") : t("viewer.start"))}</button>
+          ${isMpMode() ? `<button type="button" class="route-action" id="dViewAr" title="${esc(t('viewer.viewInAr'))}"><span class="ms" aria-hidden="true">view_in_ar</span>${esc(t("viewer.actionAr"))}</button>` : ""}
           ${isMpMode() ? "" : `<button type="button" class="route-action" id="dPrev3d"><span class="ms" aria-hidden="true">3d_rotation</span>${esc(t("viewer.preview3d"))}</button>`}
           <button type="button" class="route-action route-action-share" id="dShare" aria-label="${esc(t("viewer.share"))}" title="${esc(t("viewer.share"))}"><span class="ms" aria-hidden="true">share</span><span class="route-share-label">${esc(t("viewer.share"))}</span></button>
         </div>
@@ -2594,31 +2641,37 @@ function wfDbg(level, source, message, meta) {
       </div>
       <section class="route-summary-details" aria-labelledby="routeStepsHeading">
         <h3 id="routeStepsHeading">${esc(t("viewer.steps"))}</h3>
-        <p class="route-speed-note">Walking times are estimates.${r.stairs_rise_m > 0 ? " " + esc(t(usesFeet() ? "viewer.stairsRiseFeet" : "viewer.stairsRise", { m: (usesFeet() ? r.stairs_rise_m / 0.3048 : r.stairs_rise_m).toFixed(1) })) : ""}</p>
+        <p class="route-speed-note">${esc(t('viewer.walkingEstimate'))}${r.stairs_rise_m > 0 ? " " + esc(t(usesFeet() ? "viewer.stairsRiseFeet" : "viewer.stairsRise", { m: (usesFeet() ? r.stairs_rise_m / 0.3048 : r.stairs_rise_m).toFixed(1) })) : ""}</p>
         <ol class="steps">${steps}</ol>
       </section>`, !isDesk() && !document.body.classList.contains("large") ? "peek" : "half");
     $("routeSummaryClose").onclick = () => $("sheetClose").click();
     $("dStart").onclick = () => startNav();
     const alternative = S.stepFree ? 'default' : 'step_free';
     const timeLabel = $('sheetBody').querySelector(`[data-profile-time="${alternative}"]`);
+    const alternativeButton = timeLabel?.closest('button');
+    // An unverified alternative is not selectable. Only a successful estimate
+    // enables it; stale estimates must not unlock a different route's controls.
+    if (alternativeButton) alternativeButton.disabled = true;
     const sdkPoint = p => p && p !== 'me' ? (p.sdk || {x:p.x,y:p.z,z:-p.y}) : null;
     const fromPoint = S.from === 'me' && wf.lastLoc ? {x:wf.lastLoc.x,y:wf.lastLoc.z??0,z:-wf.lastLoc.y} : sdkPoint(S.from);
     const toPoint = sdkPoint(S.to);
     if (fromPoint && toPoint && window.WFNav?.estimateProfile) {
       WFNav.estimateProfile(meetingBuilding(), fromPoint, toPoint, alternative, S.from?.id,S.to?.id).then(result=>{
         if(S.route!==r || !timeLabel?.isConnected)return;
-        timeLabel.textContent=result?fmtMin(result.time_s):'No route';
-      }).catch(()=>{if(S.route===r && timeLabel?.isConnected)timeLabel.textContent='Unavailable';});
+        timeLabel.textContent=result?t('viewer.approxTime', {time:fmtMin(result.time_s)}):t('viewer.noRouteShort');
+        if (alternativeButton) alternativeButton.disabled = !result;
+      }).catch(()=>{if(S.route===r && timeLabel?.isConnected)timeLabel.textContent=t('viewer.unavailableShort');});
     } else if(timeLabel)timeLabel.textContent='—';
     $("sheetBody").querySelectorAll('.route-profile').forEach(button => {
       button.onclick = () => {
+        if (button.disabled) return;
         const selected = button.dataset.stepFree === 'true';
         if (selected === S.stepFree) return;
         S.stepFree = selected;
         if (journey) journey.stepFree = selected;
         S.route = null;
         syncDirFields();
-        setSheet('<div role="status">Preparing your route…</div>', 'half');
+        setSheet(`<div role="status">${esc(t('viewer.preparingRoute'))}</div>`, 'half');
         computeRoute();
       };
     });
@@ -3519,7 +3572,7 @@ function wfDbg(level, source, message, meta) {
     if (state === "peek" && $("sheet").classList.contains("route-summary")) {
       const overview = $("sheetBody").querySelector(".route-summary-overview");
       const controlsHeight = (overview?.offsetHeight || 0) + $("sheetHandle").offsetHeight;
-      return Math.min(drawerMaxHeight($("sheet")), controlsHeight + 52);
+      return Math.min(drawerMaxHeight($("sheet")), controlsHeight + 100);
     }
     const v = SHEET[state]; return Math.min(drawerMaxHeight($("sheet")),v > 1 ? v : Math.round(window.innerHeight * v));
   }
@@ -3528,8 +3581,12 @@ function wfDbg(level, source, message, meta) {
     $("sheetBody").innerHTML = html; $("sheetBody").scrollTop = 0;
     const body = $("sheetBody"), actions = body.querySelector(':scope > .actions-row1');
     const routeSummary = !!body.querySelector('.route-summary-overview');
-    if (routeSummary) body.tabIndex = 0;
-    else body.removeAttribute("tabindex");
+    body.removeAttribute("tabindex");
+    if (routeSummary) {
+      const details = body.querySelector('.route-summary-details');
+      details.tabIndex = 0;
+      details.setAttribute('aria-label', t('viewer.steps'));
+    }
     body.classList.toggle('has-pinned-actions',!!actions);
     if (actions) {
       const pinned=document.createElement('div'), content=document.createElement('div');
@@ -3873,7 +3930,7 @@ function wfDbg(level, source, message, meta) {
     const active=isJourneyLeg();
     if(!active){topJourneyAdding=false;host.replaceChildren();return;}
     const first=journey.index+2;
-    const row=(p,index)=>`<div class="dir-extra-row"><span class="dir-stop-number" aria-hidden="true">${index}</span><input data-stop-index="${index}" ${p?'':'data-new-stop'} value="${esc(p?.name||'')}" placeholder="Add destination" aria-label="Destination ${index}" role="combobox" aria-autocomplete="list" aria-expanded="false" aria-controls="acList" autocomplete="off"><button type="button" class="ib" data-remove-stop="${index}" aria-label="Remove destination ${index}"><span class="ms">close</span></button></div>`;
+    const row=(p,index)=>`<div class="dir-extra-row dfield"><span class="dir-stop-number" aria-hidden="true">${index}</span><input data-stop-index="${index}" ${p?'':'data-new-stop'} value="${esc(p?.name||'')}" placeholder="Add destination" aria-label="Destination ${index}" role="combobox" aria-autocomplete="list" aria-expanded="false" aria-controls="acList" autocomplete="off"><button type="button" class="ib" data-remove-stop="${index}" aria-label="Remove destination ${index}"><span class="ms">close</span></button></div>`;
     host.innerHTML=journey.stops.slice(first).map((p,i)=>row(p,first+i)).join('')+(topJourneyAdding?row(null,journey.stops.length):'');
     host.querySelectorAll('input').forEach(input=>{
       acKeys(input,()=>[]);
