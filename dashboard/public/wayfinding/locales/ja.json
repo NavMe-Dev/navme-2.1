@@ -430,7 +430,18 @@
     "phoneCheck": "国番号と電話番号を確認してください。",
     "enterName": "名前を入力してください。",
     "signInSave": "ログインして場所を保存してください。",
-    "signInViewSave": "ログインして場所を表示・保存してください。"
+    "signInViewSave": "ログインして場所を表示・保存してください。",
+    "fourthFloor": "4階",
+    "mezzanine": "中二階",
+    "buildingOverview": "建物の概要",
+    "buildingEntrance": "建物入口",
+    "floorUnverified": "階数未確認",
+    "campusServices": "キャンパスサービス",
+    "metresFromBuilding": "建物から {{n}} m",
+    "photoCredits": "写真提供",
+    "allTypes": "すべての種類",
+    "unccPostalAddress": "ノースカロライナ大学シャーロット校メインキャンパス、9201 University City Blvd、シャーロット、ノースカロライナ州 28223、アメリカ合衆国",
+    "loadingUniversity": "ノースカロライナ大学シャーロット校"
   },
   "admin": {
     "brand": "NavMe Spatial Studio",

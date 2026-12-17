@@ -430,7 +430,18 @@
     "phoneCheck": "تحقق من رمز الدولة ورقم الهاتف.",
     "enterName": "أدخل اسمك.",
     "signInSave": "سجّل الدخول قبل حفظ المكان.",
-    "signInViewSave": "سجّل الدخول لعرض الأماكن وحفظها."
+    "signInViewSave": "سجّل الدخول لعرض الأماكن وحفظها.",
+    "fourthFloor": "الطابق الرابع",
+    "mezzanine": "الطابق النصفي",
+    "buildingOverview": "نظرة عامة على المبنى",
+    "buildingEntrance": "مدخل المبنى",
+    "floorUnverified": "الطابق غير مؤكد",
+    "campusServices": "خدمات الحرم الجامعي",
+    "metresFromBuilding": "على بُعد {{n}} م من المبنى",
+    "photoCredits": "حقوق الصور",
+    "allTypes": "جميع الأنواع",
+    "unccPostalAddress": "الحرم الرئيسي لجامعة نورث كارولينا في شارلوت، 9201 University City Blvd، شارلوت، كارولينا الشمالية 28223، الولايات المتحدة",
+    "loadingUniversity": "جامعة نورث كارولينا في شارلوت"
   },
   "admin": {
     "brand": "NavMe Spatial Studio",

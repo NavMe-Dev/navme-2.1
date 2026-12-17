@@ -430,7 +430,18 @@
     "phoneCheck": "Check the country code and phone number.",
     "enterName": "Enter your name.",
     "signInSave": "Sign in before saving a place.",
-    "signInViewSave": "Sign in to view and save places."
+    "signInViewSave": "Sign in to view and save places.",
+    "fourthFloor": "Fourth floor",
+    "mezzanine": "Mezzanine",
+    "buildingOverview": "Building overview",
+    "buildingEntrance": "Building entrance",
+    "floorUnverified": "Floor unverified",
+    "campusServices": "Campus services",
+    "metresFromBuilding": "{{n}} m from building",
+    "photoCredits": "Photo credits",
+    "allTypes": "All types",
+    "unccPostalAddress": "UNCC Main Campus, 9201 University City Blvd, Charlotte, NC 28223, United States",
+    "loadingUniversity": "University of North Carolina at Charlotte"
   },
   "admin": {
     "brand": "NavMe Spatial Studio",

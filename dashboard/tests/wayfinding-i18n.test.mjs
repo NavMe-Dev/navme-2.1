@@ -60,3 +60,16 @@ test('only the most recent language request applies when requests finish out of 
   resolveFrench(); await french;
   assert.equal(api.getLocale(),'ja');
 });
+
+test('loading titles use the saved language before app boot', async () => {
+  const html = await fs.readFile(new URL('../public/wayfinding/index.html', import.meta.url), 'utf8');
+  const startup = html.match(/<script>\s*\/\/ Translate the first frame[\s\S]*?<\/script>/)[0].replace(/^<script>|<\/script>$/g, '');
+  for (const code of codes) {
+    const title = {}, university = {}, attributes = {};
+    const brand = {querySelector:tag=>tag==='strong'?title:university,setAttribute:(k,v)=>attributes[k]=v};
+    vm.runInNewContext(startup, {localStorage:{getItem:()=>code},document:{querySelector:()=>brand}});
+    assert.equal(title.textContent, dictionaries[code].viewer.walkthroughWayfinding);
+    assert.equal(university.textContent, dictionaries[code].viewer.loadingUniversity);
+    assert.equal(attributes.dir,code==='ar'?'rtl':'ltr');
+  }
+});

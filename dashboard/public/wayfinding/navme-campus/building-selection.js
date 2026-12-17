@@ -81,7 +81,7 @@ export async function createBuildingSelection(scene, host, camera, project, z, o
     setTags(next) {
       // Keep building targets when the directory replaces markers with room POIs.
       for (const tag of next.filter(t => t.campusLandmark)) {
-        for (const [name, pattern] of Object.entries(aliases)) if (pattern.test(tag.label)) tags.set(name, tag);
+        for (const [name, pattern] of Object.entries(aliases)) if (pattern.test(tag.sourceLabel || tag.label)) tags.set(name, tag);
       }
       paint();
     },

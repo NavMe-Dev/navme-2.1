@@ -430,7 +430,18 @@
     "phoneCheck": "请检查国家代码和手机号码。",
     "enterName": "请输入姓名。",
     "signInSave": "请登录后保存地点。",
-    "signInViewSave": "登录以查看和保存地点。"
+    "signInViewSave": "登录以查看和保存地点。",
+    "fourthFloor": "四楼",
+    "mezzanine": "夹层",
+    "buildingOverview": "大楼概览",
+    "buildingEntrance": "大楼入口",
+    "floorUnverified": "楼层未核实",
+    "campusServices": "校园服务",
+    "metresFromBuilding": "距大楼 {{n}} 米",
+    "photoCredits": "图片来源",
+    "allTypes": "所有类型",
+    "unccPostalAddress": "北卡罗来纳大学夏洛特分校主校区，9201 University City Blvd，夏洛特，北卡罗来纳州 28223，美国",
+    "loadingUniversity": "北卡罗来纳大学夏洛特分校"
   },
   "admin": {
     "brand": "NavMe Spatial Studio",

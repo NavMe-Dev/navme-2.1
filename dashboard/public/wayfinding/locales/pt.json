@@ -430,7 +430,18 @@
     "phoneCheck": "Verifique o código do país e o número.",
     "enterName": "Introduza o seu nome.",
     "signInSave": "Entre para guardar um local.",
-    "signInViewSave": "Entre para ver e guardar locais."
+    "signInViewSave": "Entre para ver e guardar locais.",
+    "fourthFloor": "Quarto andar",
+    "mezzanine": "Mezanino",
+    "buildingOverview": "Visão geral do edifício",
+    "buildingEntrance": "Entrada do edifício",
+    "floorUnverified": "Andar não verificado",
+    "campusServices": "Serviços do campus",
+    "metresFromBuilding": "A {{n}} m do edifício",
+    "photoCredits": "Créditos das fotos",
+    "allTypes": "Todos os tipos",
+    "unccPostalAddress": "Campus principal da UNC Charlotte, 9201 University City Blvd, Charlotte, Carolina do Norte 28223, Estados Unidos",
+    "loadingUniversity": "Universidade da Carolina do Norte em Charlotte"
   },
   "admin": {
     "brand": "NavMe Spatial Studio",

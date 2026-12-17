@@ -8,8 +8,13 @@ function wfDbg(level, source, message, meta) {
   "use strict";
   const $ = (id) => document.getElementById(id);
   const esc = (s) => String(s == null ? "" : s).replace(/[&<>"]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
+  const uiText = value => window.WFi18n?.text ? WFi18n.text(value) : value;
   const plain = value => window.WFDisplayText ? WFDisplayText(value) : String(value ?? "");
   const t = (key, vars) => plain((window.WFi18n && WFi18n.t) ? WFi18n.t(key, vars) : key);
+  function campusAddress(name, address) {
+    const full = [name, address].filter(Boolean).join(', ');
+    return /9201 University City Blvd/i.test(full) ? t('viewer.unccPostalAddress') : full;
+  }
   // Resolves a navme_pois.poi_names / navme_categories.category_names jsonb blob (one key
   // per language, e.g. {en:"...", hi:"...", kn:"..."}) to the current UI language, falling
   // back to English, then to whatever plain-string name was passed in (the POI/category's
@@ -67,7 +72,11 @@ function wfDbg(level, source, message, meta) {
     return directory.placeName(p);
   }
   const visitorFloor = p => isCampus() ? directory.placeFloor(p) : wf.floorLabel(p.floor);
-  const CHIPS = () => isCampus() ? directory.buildings : CHIP_KEYS.map(([c, k]) => [c, catNamesByKey[c] ? localized(catNamesByKey[c], k) : t(k)]).filter(([key]) => key === ALL_CAT || POIS.some(p => matchesCategory(p,key)));
+  const campusLabel = (key, fallback) => {
+    const locale = window.WFi18n?.getLocale?.() || 'en';
+    return locale === 'en' ? fallback : (catNamesByKey[key]?.[locale] || fallback);
+  };
+  const CHIPS = () => isCampus() ? directory.buildings.map(([key,label]) => [key,campusLabel(key,label)]) : CHIP_KEYS.map(([c, k]) => [c, catNamesByKey[c] ? localized(catNamesByKey[c], k) : t(k)]).filter(([key]) => key === ALL_CAT || POIS.some(p => matchesCategory(p,key)));
   // Category chips come from the NavMe Dashboard's own navme_categories (name + Lucide
   // icon_key) when the building has any, instead of the viewer's fixed built-in set —
   // see wf.categories (app.js) / navme-gmap/sync (admin.py). Applies in every mode, not
@@ -104,7 +113,7 @@ function wfDbg(level, source, message, meta) {
     CHIP_KEYS.length = 0;
     catNamesByKey = {};
     sorted.forEach((c, i) => {
-      const key = String(c.name || "").trim().toLowerCase();
+      const key = String(c.name || "").trim().replace(/\s+/g," ").toLowerCase();
       if (!key) return;
       CAT_BASE[key] = { icon: LUCIDE_TO_MS[c.icon_key] || "place", color: CHIP_PALETTE[i % CHIP_PALETTE.length], labelKey: c.name, names: c.names || null };
       catNamesByKey[key] = c.names || null;
@@ -116,7 +125,7 @@ function wfDbg(level, source, message, meta) {
     if (!CAT_BASE.room) CAT_BASE.room = { icon: "place", color: [95, 99, 104], labelKey: "viewer.catRoom" };
     if (isCampus()) {
       directory.buildings.forEach(([key,label],i) => {
-        CAT_BASE[key] = {icon:'apartment',color:CHIP_PALETTE[i],labelKey:label};
+        CAT_BASE[key] = {icon:'apartment',color:CHIP_PALETTE[i],labelKey:label,names:catNamesByKey[key]};
       });
       return;
     }
@@ -188,10 +197,10 @@ function wfDbg(level, source, message, meta) {
   function directoryResult(p, distance, preview = true) {
     const [kind,icon] = isCampus() ? directory.kind(p) : [cat(p).label,cat(p).icon];
     const photo = poiGalleryUrls(p, WF.shopsByPoiId?.[p.id], 1, false)[0];
-    const meta = distance != null ? distance+' m from building' : visitorFloor(p);
+    const meta = distance != null ? t('viewer.metresFromBuilding',{n:distance}) : visitorFloor(p);
     return `<button type="button" data-poi="${esc(p.id)}" ${preview && !photo && (!isCampus() || p.camera_viewpoint) ? `data-preview-poi="${esc(p.id)}"` : ""} class="directory-result">
       <span class="directory-copy"><span class="directory-result-name">${esc(placeLabel(p))}</span>
-        <small>${esc(kind)}${meta ? " · "+esc(meta) : ""}</small>
+        <small>${esc(uiText(kind))}${meta ? " · "+esc(uiText(meta)) : ""}</small>
         ${p.hours ? `<small>${esc(p.hours)}</small>` : ''}
       </span>
       <span class="directory-photo"><span class="ms" aria-hidden="true">${icon}</span>
@@ -460,7 +469,7 @@ function wfDbg(level, source, message, meta) {
       frameWindow?.navmeOverviewMarkers?.(markers.map(p=>{
         const building = !activeKey && directory.buildings.find(([key])=>anchor(key)===p);
         const landmark = !activeKey && directory.landmarks.find(([,pattern])=>findPlace(pattern)===p);
-        return {id:'category:overviewpoi:'+p.id,label:building?.[1] || landmark?.[0] || placeLabel(p),name:placeLabel(p),
+        return {id:'category:overviewpoi:'+p.id,label:building ? campusLabel(building[0],building[1]) : placeLabel(p),name:placeLabel(p),sourceLabel:building?.[1] || landmark?.[0] || p.base_name || p.name,
           directoryPlace:!!activeKey, campusLandmark:!!(building || landmark),
           preferName:landmark?.[0] === "Hostel - Lynch Hall",
           icon:activeKey ? directory.kind(p)[2] : (landmark?.[2] || 'building2'),
@@ -491,7 +500,6 @@ function wfDbg(level, source, message, meta) {
         <div class="overview-content">
           ${activeKey && isCampus() ? directoryControls(items) : ""}
           <div class="overview-categories" ${activeKey ? "hidden" : ""} aria-label="Explore campus">${activeKey ? "" : CHIPS().map(([key,label]) => categoryCard(key,label)).join("")}</div>
-          ${campus && !activeKey ? '<a class="campus-photo-credits" href="img/campus-buildings/credits.html" target="_blank" rel="noopener">Photo credits</a>' : ""}
           <div class="overview-places" ${!activeKey ? "hidden" : ""} aria-label="Mapped places"></div>
         </div>`;
       panel.classList.toggle("collapsed", collapsed);
@@ -1805,7 +1813,7 @@ function wfDbg(level, source, message, meta) {
     const detailFloor = isCampus() ? directory.locationDetail(p) : visitorFloor(p);
     setSheet(`
       <h1 class="pname">${esc(isCampus() || p.display_name ? placeLabel(p) : shop ? shop.name : p.name)}</h1>
-      ${building ? `<div class="directory-location">${esc(building[1])} · ${esc(detailFloor || "Floor unverified")}</div>` : ""}
+      ${building ? `<div class="directory-location">${esc(building[1])} · ${esc(uiText(detailFloor || "Floor unverified"))}</div>` : ""}
       ${p.step_free_from_parking == null ? "" : sfBadge(p)}
       <div class="actions actions-row1">
         <button class="pill primary pill-sm" id="pDir"><span class="ms fill">directions</span>${esc(t("viewer.directions"))}</button>
@@ -1818,7 +1826,7 @@ function wfDbg(level, source, message, meta) {
       <div data-poi-camera-photo="${esc(p.id)}" ${galleryUrls.length ? "" : "hidden"}>${poiGalleryHtml(p, galleryUrls)}</div>
       ${shop ? shopSectionHtml(shop) : ""}
       <ul class="facts">
-        <li><span class="ms">location_on</span><div>${p.code && p.code !== p.name ? esc(p.code) : ""}<div class="muted">${esc(WF.cfg.name || "")}${WF.cfg.address ? ", " + esc(WF.cfg.address) : ""}</div></div></li>
+        <li><span class="ms">location_on</span><div>${p.code && p.code !== p.name ? esc(p.code) : ""}<div class="muted">${esc(campusAddress(WF.cfg.name, WF.cfg.address))}</div></div></li>
         ${p.area_m2 ? `<li><span class="ms">square_foot</span><div>${Math.round(p.area_m2)} m² <span class="muted">(${Math.round(p.area_m2 * 10.764)} ft²)</span></div></li>` : ""}
         ${!shop && p.hours ? `<li><span class="ms">schedule</span><div>${esc(p.hours)}</div></li>` : ""}
       </ul>`, o.sheet || (isMpMode() ? "placeMp" : "half"));
@@ -3922,7 +3930,7 @@ function wfDbg(level, source, message, meta) {
     const active=isJourneyLeg();
     if(!active){topJourneyAdding=false;host.replaceChildren();return;}
     const first=journey.index+2;
-    const row=(p,index)=>`<div class="dir-extra-row"><span class="dir-stop-number" aria-hidden="true">${index}</span><input data-stop-index="${index}" ${p?'':'data-new-stop'} value="${esc(p?.name||'')}" placeholder="Add destination" aria-label="Destination ${index}" role="combobox" aria-autocomplete="list" aria-expanded="false" aria-controls="acList" autocomplete="off"><button type="button" class="ib" data-remove-stop="${index}" aria-label="Remove destination ${index}"><span class="ms">close</span></button></div>`;
+    const row=(p,index)=>`<div class="dir-extra-row dfield"><span class="dir-stop-number" aria-hidden="true">${index}</span><input data-stop-index="${index}" ${p?'':'data-new-stop'} value="${esc(p?.name||'')}" placeholder="Add destination" aria-label="Destination ${index}" role="combobox" aria-autocomplete="list" aria-expanded="false" aria-controls="acList" autocomplete="off"><button type="button" class="ib" data-remove-stop="${index}" aria-label="Remove destination ${index}"><span class="ms">close</span></button></div>`;
     host.innerHTML=journey.stops.slice(first).map((p,i)=>row(p,first+i)).join('')+(topJourneyAdding?row(null,journey.stops.length):'');
     host.querySelectorAll('input').forEach(input=>{
       acKeys(input,()=>[]);

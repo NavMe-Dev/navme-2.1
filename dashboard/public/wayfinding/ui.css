@@ -1557,3 +1557,9 @@ body.preview-session-active #sheet.route-summary{display:none!important}
  #overviewDirectory .overview-header {padding-block:0}
  #overviewDirectory .overview-content {padding-top:6px;gap:6px}
 }
+
+/* Reuse the origin/destination field sizing; removal stays in the action column. */
+.dir-extra-stops{overflow:visible;max-height:none}
+.dir-extra-row.dfield{position:relative}
+.dir-extra-row.dfield .dir-stop-number{width:18px}
+.dir-extra-row.dfield .ib{position:absolute;inset-inline-start:calc(100% + 4px);top:50%;transform:translateY(-50%);width:32px;height:32px}
