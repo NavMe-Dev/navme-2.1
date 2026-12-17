@@ -3313,7 +3313,13 @@ function bootEditor(container) {
       if (new URLSearchParams(location.search).get('editor') === 'navmesh') {
         const host = document.createElement('main');
         const selection = JSON.parse(sessionStorage.getItem('navme-edit-mesh') || 'null');
-        const uncc = selection?.surface === 'uncc' && selection.project === creds.poiType;
+        // UNCC's editor must use the published combined A+B+C mapset.  Older
+        // sessions only stored the project name (or no selection at all), so
+        // relying solely on `surface: uncc` silently fell back to the legacy
+        // single-model map in hosted Studio.
+        const unccProject = [creds.poiType, creds.mapCode, selection?.project]
+          .some(value => /uncc/i.test(String(value || '')));
+        const uncc = unccProject || (selection?.surface === 'uncc' && selection.project === creds.poiType);
         host.setAttribute('aria-label',uncc ? 'UNCC Matterport mesh' : 'MultiSet map');
         host.style.cssText='position:fixed;inset:0;z-index:999;background:#18202b;overflow:hidden';
         document.body.append(host);
