@@ -5,6 +5,7 @@ import * as THREE from './vendor/three.module.min.js';
 import {createOverheadRoute} from './overhead-route.js?v=instruction-progress3';
 import {addEsriOverview} from './esri-overview.js?v=satellite-markers1';
 import {frameCampusOverview,frameMarkersInViewport} from './campus-geometry.js';
+import {groupMapPoints} from './marker-groups.js';
 import {loadCampusOverview} from './campus-overview.js';
 import {OrbitControls} from './vendor/OrbitControls.js';
 async function inflate(buf){const ds=new DecompressionStream('deflate');return new Uint8Array(await new Response(new Blob([buf]).stream().pipeThrough(ds)).arrayBuffer());}
@@ -172,6 +173,36 @@ export async function createDollhouse(host,{assetUrl,M,S,ROOMS,PLAN,onSweep,onTa
   scene.add(proxy);
   // labels: scanned rooms by size; unscanned only when close; greedy collision avoidance
   const lh=host.querySelector('#dhlabels');
+  const tooltip=document.createElement('div');
+  tooltip.className='map-place-tooltip';
+  tooltip.hidden=true;
+  tooltip.setAttribute('aria-hidden','true');
+  tooltip.style.cssText='position:absolute;z-index:2;pointer-events:none;max-width:min(240px,calc(100% - 16px));width:max-content;box-sizing:border-box;padding:6px 10px;border-radius:8px;background:#202124;color:#fff;box-shadow:0 2px 8px #0004;font:600 13px/1.35 system-ui;';
+  lh.appendChild(tooltip);
+  let activeTooltip=null;
+  const clusterButtons=[];
+  function clusterButton(i){
+    if(clusterButtons[i])return clusterButtons[i];
+    const button=document.createElement('button');
+    button.type='button';
+    button.className='dhl map-place-cluster';
+    button.style.cssText='box-sizing:border-box;pointer-events:auto;transform:translate(-50%, -50%);width:32px;height:32px;border:2px solid #f1f5f2;border-radius:10px;background:#23443b;color:#fff;text-shadow:none;box-shadow:0 1px 4px #13282055;font:650 13px system-ui;cursor:pointer;';
+    lh.appendChild(button);
+    clusterButtons.push(button);
+    return button;
+  }
+  function positionTooltip(){
+    const marker=activeTooltip;
+    tooltip.hidden=!marker || marker.style.display==='none' || !marker.querySelector('span').hidden;
+    if(tooltip.hidden)return;
+    const margin=8;
+    const x=parseFloat(marker.style.left),y=parseFloat(marker.style.top);
+    if(!Number.isFinite(x) || !Number.isFinite(y)){tooltip.hidden=true;return;}
+    const width=tooltip.offsetWidth,height=tooltip.offsetHeight;
+    tooltip.style.left=Math.max(margin,Math.min(x-width/2,host.clientWidth-width-margin))+'px';
+    const above=y-marker.offsetHeight/2-height-8;
+    tooltip.style.top=(above>=margin ? above : y+marker.offsetHeight/2+8)+'px';
+  }
   const labels=ROOMS.map(r=>{const el=document.createElement('div');el.className='dhl'+(r.scanned?'':' un');el.textContent=r.name;
     if(r.number){const s=document.createElement('span');s.className='no';s.textContent=r.number;el.appendChild(s);}el.style.display='none';lh.appendChild(el);
     return{el,r,pri:(r.scanned?1e6:0)+(r.sf||0),p:new THREE.Vector3(r.label[0],r.label[1],floorZ+0.2),w:0,h:0};}).sort((a,b)=>b.pri-a.pri);
@@ -179,7 +210,7 @@ export async function createDollhouse(host,{assetUrl,M,S,ROOMS,PLAN,onSweep,onTa
   // default camera: oblique view from the south fitted to the model
   let markerViewport=null;
   function snapHome(){
-    const poiLabels=labels.filter(label=>label.numbered);
+    const poiLabels=labels.filter(label=>label.directoryPlace);
     if(poiLabels.length){
       if(markerViewport && frameMarkersInViewport(cam,ctl,poiLabels,markerViewport,host.clientWidth,host.clientHeight))return;
       const area=new THREE.Box3();
@@ -312,17 +343,148 @@ export async function createDollhouse(host,{assetUrl,M,S,ROOMS,PLAN,onSweep,onTa
     const el=host.querySelector('#loading');if(el)el.style.display='none';resize();if(host.offsetParent!==null){visible=true;lastKey='';frame();}});
   window.addEventListener('resize',resize);resize();home();
   const tmp=new THREE.Vector3();
-  function layoutLabels(){const w=host.clientWidth,h=host.clientHeight;const placed=[];const camD=cam.position.distanceTo(ctl.target);
-    for(const L of labels){const el=L.el;if(!labelsOn||overhead?.active){el.style.display='none';continue;}
-      const d=cam.position.distanceTo(L.p);if(!L.r.scanned&&d>Math.max(22,camD*0.45)){el.style.display='none';continue;}
-      tmp.copy(L.p).project(cam);if(!(tmp.z<1&&tmp.x>-1.05&&tmp.x<1.05&&tmp.y>-1.05&&tmp.y<1.05)){el.style.display='none';continue;}
-      const x=(tmp.x+1)/2*w,y=(1-tmp.y)/2*h;if(!L.w){el.style.display='block';L.w=el.offsetWidth+6;L.h=el.offsetHeight+4;}
-      const R=[x-L.w/2,y-L.h/2,x+L.w/2,y+L.h/2];if(!L.numbered && placed.some(q=>R[0]<q[2]&&R[2]>q[0]&&R[1]<q[3]&&R[3]>q[1])){el.style.display='none';continue;}
-      if(el.classList.contains('building-map-label')){
-        const dark=document.documentElement.dataset.theme==='dark'||document.body.classList.contains('dark');
-        el.style.color=dark?'#f1f3f4':'#202124';el.style.background=dark?'#202124':'#fff';el.style.border=dark?'1.5px solid #9aa0a6':'1.5px solid #5f6368';el.style.textShadow='none';el.style.transform='translate(-50%, -50%)';
+  const overlaps = (a,b) => a[0]<b[2] && a[2]>b[0] && a[1]<b[3] && a[3]>b[1];
+  const labelBounds = (x,y,w,h) => [x-w/2,y-h/2,x+w/2,y+h/2];
+  function layoutLabels(){
+    const w=host.clientWidth,h=host.clientHeight;
+    const placed=[], projected=[], pins=[];
+    for(const button of clusterButtons)button.style.display='none';
+    const map=satellite && markerViewport;
+    const left=map ? map.left : 0, top=map ? map.top : 0;
+    const right=map ? left+map.width : w, bottom=map ? top+map.height : h;
+    const pinSize=24;
+    const slots=[];
+    if(labels.some(label=>label.directoryPlace || label.campusLandmark)){
+      for(let y=top+pinSize/2;y<=bottom-pinSize/2;y+=pinSize){
+        for(let x=left+pinSize/2;x<=right-pinSize/2;x+=pinSize){
+          slots.push({x,y});
+        }
       }
-      placed.push(R);el.style.display=el.classList.contains('building-map-label')?'flex':'block';el.style.left=x+'px';el.style.top=y+'px';}}
+    }
+    const camD=cam.position.distanceTo(ctl.target);
+    const dark=document.documentElement.dataset.theme==='dark'||document.body.classList.contains('dark');
+    for(const label of labels){
+      const el=label.el;
+      if(!labelsOn || overhead?.active ||
+          (!label.r.scanned && cam.position.distanceTo(label.p)>Math.max(22,camD*0.45))){
+        el.style.display='none';
+        continue;
+      }
+      tmp.copy(label.p).project(cam);
+      if(!(tmp.z<1&&tmp.x>-1.05&&tmp.x<1.05&&tmp.y>-1.05&&tmp.y<1.05)){
+        el.style.display='none';
+        continue;
+      }
+      const x=(tmp.x+1)/2*w,y=(1-tmp.y)/2*h;
+      if(!label.w){
+        if(label.name) label.name.hidden=false;
+        el.style.display=label.category?'flex':'block';
+        label.w=el.offsetWidth+6;
+        label.h=el.offsetHeight+4;
+      }
+      const item={label,x,y};
+      projected.push(item);
+    }
+
+    const compactMap=w<640 || right-left<460 || bottom-top<220;
+    const groups=groupMapPoints(projected.filter(item=>item.label.directoryPlace),
+      compactMap ? 58 : 39, compactMap ? 5 : Infinity);
+    let clusterIndex=0;
+    for(const group of groups){
+      if(group.length<2)continue;
+      for(const item of group){
+        item.clustered=true;
+        item.label.el.style.display='none';
+      }
+      const avg=(axis)=>group.reduce((sum,item)=>sum+item[axis],0)/group.length;
+      const clamp=(value,min,max)=>max<min ? (min+max)/2 : Math.max(min,Math.min(value,max));
+      const x=clamp(avg('x'),left+17,right-17),y=clamp(avg('y'),top+17,bottom-17);
+      const box=labelBounds(x,y,36,36);
+      // Keep cluster targets apart when several groups converge at the map edge.
+      let center={x,y};
+      if(placed.some(other=>overlaps(box,other))){
+        let distance=Infinity;
+        for(const point of slots){
+          const candidate=labelBounds(point.x,point.y,36,36);
+          if(candidate[0]<left || candidate[1]<top || candidate[2]>right || candidate[3]>bottom ||
+            placed.some(other=>overlaps(candidate,other)))continue;
+          const squared=(point.x-x)**2+(point.y-y)**2;
+          if(squared<distance){center=point;distance=squared;}
+        }
+      }
+      placed.push(labelBounds(center.x,center.y,36,36));
+      const button=clusterButton(clusterIndex++);
+      button.textContent=String(group.length);
+      button.setAttribute('aria-label','Show '+group.length+' nearby places');
+      button.title=group.length+' nearby places';
+      button.style.display='grid';
+      button.style.placeItems='center';
+      button.style.left=center.x+'px';
+      button.style.top=center.y+'px';
+      button.onclick=event=>{
+        event.stopPropagation();
+        const ids=group.map(item=>item.label.id.slice('category:overviewpoi:'.length));
+        window.parent.dispatchEvent(new CustomEvent('navme-overview-cluster',{detail:ids}));
+      };
+    }
+
+    // Reserve room for the named landmark before assigning compact markers.
+    const clamp=(value,min,max)=>max<min ? (min+max)/2 : Math.max(min,Math.min(value,max));
+    const named=projected.find(item=>item.label.preferName);
+    if(named){
+      const {label,x,y}=named;
+      const cx=clamp(x,left+label.w/2,right-label.w/2);
+      const cy=clamp(y,top+label.h/2,bottom-label.h/2);
+      named.bounds=labelBounds(cx,cy,label.w,label.h);
+      placed.push(named.bounds);
+    }
+    for(const item of projected){
+      const {label,x,y}=item;
+      if(item.clustered || item.bounds || !(label.directoryPlace || label.campusLandmark)) continue;
+      let nearest=-1, distance=Infinity;
+      for(let i=0;i<slots.length;i++){
+        const slot=slots[i];
+        if(placed.some(box=>overlaps(labelBounds(slot.x,slot.y,pinSize,pinSize),box))) continue;
+        const squared=(slot.x-x)**2+(slot.y-y)**2;
+        if(squared<distance){nearest=i;distance=squared;}
+      }
+      const slot=nearest<0 ? item : slots.splice(nearest,1)[0];
+      item.pin=labelBounds(slot.x,slot.y,pinSize,pinSize);
+      pins.push(item.pin);
+    }
+    for(const item of projected){
+      if(item.clustered)continue;
+      const {label,x,y,pin}=item, el=label.el;
+      // Nearby campus landmarks can share a footprint, so try placing their names beside it.
+      const offsets=label.campusLandmark ? [[0,0],[0,-32],[0,32],[-40,0],[40,0],[0,-64],[0,64]] : pin ? [[0,0],[0,-24],[0,24],[-38,0],[38,0]] : [[0,0]];
+      const bounds=item.bounds || offsets.map(([dx,dy])=>labelBounds(x+dx,y+dy,label.w,label.h)).find(box=>{
+        const fits=!pin || (box[0]>=left && box[1]>=top && box[2]<=right && box[3]<=bottom);
+        return fits && !placed.some(other=>overlaps(box,other)) &&
+          !pins.some(other=>other!==pin && overlaps(box,other));
+      });
+      const full=Boolean(bounds);
+      if(!full && !pin){
+        el.style.display='none';
+        continue;
+      }
+      if(label.category){
+        el.style.color=dark?'#edf3ee':'#20302a';
+        el.style.background=dark?'#23332e':'#f7faf8';
+        el.style.border=dark?'1px solid #8aa498':'1px solid #91a99d';
+        el.style.textShadow='none';
+        el.style.transform='translate(-50%, -50%)';
+        label.name.hidden=!full;
+        el.style.padding=full?'6px 8px':'2px';
+        el.style.borderRadius=full?'9px':'7px';
+      }
+      if(full && !item.bounds)placed.push(bounds);
+      el.style.display=label.category?'flex':'block';
+      const box=bounds || pin;
+      el.style.left=(box[0]+box[2])/2+'px';
+      el.style.top=(box[1]+box[3])/2+'px';
+    }
+    positionTooltip();
+  }
   let frameId=0,lastSatellitePaint=0;
   function frame(){if(!visible)return;frameId=requestAnimationFrame(frame);if(!flying){
       if(viewportMotion){
@@ -489,10 +651,10 @@ export async function createDollhouse(host,{assetUrl,M,S,ROOMS,PLAN,onSweep,onTa
     overhead,
     fitViewport(rect){
       if(satellite){
-        const key=rect.mobile?[rect.left,rect.top,rect.width,rect.height,host.clientWidth,host.clientHeight].map(Math.round).join(','):'';
+        const key=[rect.left,rect.top,rect.width,rect.height,host.clientWidth,host.clientHeight].map(Math.round).join(',');
         if(viewportBounds===key)return;
-        viewportBounds=key;markerViewport=rect.mobile?rect:null;
-        if(visible&&!flying&&!overhead?.active&&labels.some(label=>label.numbered))home(true,220);
+        viewportBounds=key;markerViewport=rect;lastKey='';
+        if(visible&&!flying&&!overhead?.active&&labels.some(label=>label.directoryPlace))home(true,220);
         return;
       }
       const key=[rect.left,rect.top,rect.width,rect.height].map(Math.round).join(',');
@@ -514,28 +676,41 @@ export async function createDollhouse(host,{assetUrl,M,S,ROOMS,PLAN,onSweep,onTa
       const nearest=floorLevels.reduce((best,z)=>Math.abs(z-s.floor)<Math.abs(best-s.floor)?z:best,floorLevels[0]);
       if(!allFloors&&nearest!==floorZ)setFloor(nearest);}curMark.visible=id>=0&&(allFloors||Math.abs(S[id].floor-floorZ)<0.75);marks.instanceColor.needsUpdate=true;},
     setTags(tags){
+      activeTooltip=null;
+      tooltip.hidden=true;
       for(let i=labels.length-1;i>=0;i--)if(labels[i].category){labels[i].el.remove();labels.splice(i,1);}
       for(const t of tags.filter(t=>String(t.id).startsWith('category:'))){
         const a=t.anchorPosition,el=document.createElement('button');el.className='dhl';el.type='button';el.setAttribute('aria-label',t.label);
-        const icon=categoryIcon(t.icon);icon.style.color=t.color||'#8ab4f8';el.appendChild(icon);
+        const icon=categoryIcon(t.icon);icon.style.color=t.directoryPlace || t.campusLandmark ? '#538472' : (t.color||'#8ab4f8');el.appendChild(icon);
         const name=document.createElement('span');name.textContent=t.label;el.appendChild(name);
-        el.style.cssText='display:flex;align-items:center;gap:7px;pointer-events:auto;border:1px solid #ffffff66;border-radius:18px;background:#18222deb;color:white;padding:8px 12px;font:600 12px system-ui;cursor:pointer;';
-        if(!t.numbered){
-          el.classList.add('building-map-label');
-          el.style.cssText='display:flex;align-items:center;gap:5px;pointer-events:auto;border:1px solid #0002;border-radius:10px;background:#fff;color:#202124;box-shadow:0 2px 6px #0003;text-shadow:none;padding:6px 8px;font:700 11px system-ui;white-space:nowrap;cursor:pointer;';
-          icon.style.width='16px';icon.style.height='16px';icon.style.flex='0 0 16px';
+        el.classList.add('building-map-label');
+        if(t.directoryPlace || t.campusLandmark){
+          const show=()=>{
+            activeTooltip=el;
+            tooltip.textContent=t.label;
+            positionTooltip();
+          };
+          const hide=()=>{
+            if(activeTooltip!==el)return;
+            activeTooltip=null;
+            tooltip.hidden=true;
+          };
+          el.addEventListener('pointerenter',show);
+          el.addEventListener('pointerleave',()=>{if(!el.matches(':focus-visible'))hide();});
+          el.addEventListener('focus',show);
+          el.addEventListener('blur',()=>{if(!el.matches(':hover'))hide();});
+          el.addEventListener('keydown',event=>{if(event.key==='Escape')hide();});
+        }else{
+          el.title=t.name || t.label;
         }
-        if(t.numbered){
-          el.textContent=t.label;
-          el.title=t.name;
-          el.setAttribute('aria-label',t.label+' '+t.name);
-          el.style.cssText='pointer-events:auto;border:2px solid white;border-radius:50%;background:'+t.color+';color:white;width:32px;height:32px;padding:0;font:700 13px system-ui;cursor:pointer;box-shadow:0 2px 5px #0005';
-        }
-        el.onclick=e=>{e.stopPropagation();onTag(t.id);};lh.appendChild(el);
-        labels.unshift({el,r:{scanned:true},category:true,numbered:!!t.numbered,p:new THREE.Vector3(a.x,a.y,a.z),w:0,h:0});
+        el.style.cssText='display:flex;align-items:center;gap:5px;pointer-events:auto;border-radius:10px;box-shadow:0 1px 4px #13282040;padding:6px 8px;font:550 12px system-ui;white-space:nowrap;cursor:pointer;';
+        icon.style.cssText+=';width:16px;height:16px;flex:0 0 16px';
+        name.style.cssText='max-width:155px;overflow:hidden;text-overflow:ellipsis';
+        el.onclick=e=>{e.stopPropagation();activeTooltip=null;tooltip.hidden=true;onTag(t.id);};lh.appendChild(el);
+        labels.unshift({el,r:{scanned:true},category:true,id:t.id,name,directoryPlace:!!t.directoryPlace,campusLandmark:!!t.campusLandmark,preferName:!!t.preferName,p:new THREE.Vector3(a.x,a.y,a.z),w:0,h:0});
       }
       if(visible&&!flying&&!overhead?.active)home(true);
-      lastKey='';for(const m of tagGroup.children){m.geometry.dispose();m.material.dispose();}tagGroup.clear();for(const t of tags){const a=t.anchorPosition;const m=new THREE.Mesh(new THREE.SphereGeometry(0.18,16,12),new THREE.MeshBasicMaterial({color:t.color||'#1e88e5'}));
+      lastKey='';for(const m of tagGroup.children){m.geometry.dispose();m.material.dispose();}tagGroup.clear();for(const t of tags){if(t.directoryPlace || t.campusLandmark)continue;const a=t.anchorPosition;const m=new THREE.Mesh(new THREE.SphereGeometry(0.18,16,12),new THREE.MeshBasicMaterial({color:t.color||'#1e88e5'}));
       m.position.set(a.x,a.y,a.z);m.userData.id=t.id;tagGroup.add(m);}},
     setLabelsVisible(v){labelsOn=!!v;lastKey='';},
     setTrims(list,showBoxes){const L=(list||[]).filter(t=>t.enabled!==false).slice(0,32);uni.uTrimN.value=L.length;

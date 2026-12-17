@@ -82,6 +82,7 @@ class POI(Base):
     building_id: Mapped[int] = mapped_column(ForeignKey("buildings.id", ondelete="CASCADE"), index=True)
     key: Mapped[str] = mapped_column(String(80))                 # stable id (poi_…), used by the viewer / deep links
     name: Mapped[str] = mapped_column(String(200))
+    display_name: Mapped[str | None] = mapped_column(Text)
     code: Mapped[str | None] = mapped_column(String(40))
     category: Mapped[str] = mapped_column(String(40), default="room")
     floor: Mapped[str] = mapped_column(String(20))
