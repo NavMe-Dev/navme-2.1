@@ -1318,15 +1318,15 @@ body .sheet-pinned>.pname{padding-inline-end:36px}
 body .sheet-pinned>.actions-row1{width:100%;box-sizing:border-box}
 
 #sheet.route-summary .sheetbody{
-  min-height:0;overflow-x:hidden;overflow-y:auto;scrollbar-width:thin;
+  display:flex;flex-direction:column;min-height:0;overflow:hidden;font-size:12px;
   padding:0 max(14px,env(safe-area-inset-right)) max(14px,env(safe-area-inset-bottom)) max(14px,env(safe-area-inset-left))
 }
 .route-summary .sheetbody:focus-visible{outline:2px solid var(--blue);outline-offset:-2px}
 .route-summary .sheet-close{display:none}
-.route-summary .sheetbody>.route-summary-overview{container-type:inline-size;padding-block:12px 0;margin:0}
+.route-summary .sheetbody>.route-summary-overview{flex:0 0 auto;min-width:0;container-type:inline-size;padding-block:8px 0;margin:0}
 .route-summary-heading{
   display:grid;grid-template-columns:minmax(0,1fr) auto auto;align-items:center;gap:10px;
-  margin-bottom:12px
+  margin-bottom:8px
 }
 .route-endpoints{min-width:0;overflow-wrap:anywhere}
 .ui .route-summary-close{
@@ -1334,12 +1334,12 @@ body .sheet-pinned>.actions-row1{width:100%;box-sizing:border-box}
 }
 .route-summary-close .ms{font-size:20px}
 .route-endpoints p,.route-distance span{margin:0;color:var(--txt2);font-size:.86em;line-height:1.3}
-.route-endpoints h2{margin:3px 0 0;font-size:1.5em;font-weight:620;line-height:1.18;letter-spacing:-.025em}
+.route-endpoints h2{margin:3px 0 0;font-size:1.3em;font-weight:620;line-height:1.18;letter-spacing:-.025em}
 .route-distance{flex:none;display:grid;gap:3px;text-align:end}
 .route-distance strong{font-size:1.14em;font-weight:650;white-space:nowrap;line-height:1.2}
 .route-mode-tabs{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:7px}
 .ui .route-mode-tabs .route-profile{
-  display:flex;align-items:center;gap:8px;min-height:52px;padding:6px 9px;
+  display:flex;align-items:center;gap:6px;min-height:44px;padding:5px 7px;
   border:1px solid var(--line);border-radius:10px;text-align:start;line-height:1.2
 }
 .route-profile>.ms{flex:none;color:var(--txt2);font-size:20px}
@@ -1352,17 +1352,24 @@ body .sheet-pinned>.actions-row1{width:100%;box-sizing:border-box}
 .route-profile[aria-pressed="true"] .ms{color:var(--blue-d)}
 body.dark .route-profile[aria-pressed="true"] .ms{color:#a8c7fa}
 .route-summary-warning{margin:8px 0 0;color:var(--txt);font-size:.86em;line-height:1.4}
-.route-actions-primary{display:flex;align-items:stretch;gap:6px;margin-top:10px}
+.route-actions-primary{display:flex;flex-wrap:nowrap;align-items:stretch;gap:4px;margin-top:8px;width:100%}
 .ui .route-actions-primary .route-action{
-  display:flex;flex:1 1 auto;align-items:center;justify-content:center;gap:5px;
-  min-width:0;min-height:44px;padding:6px 8px;border-radius:9px;background:var(--bg2);
-  text-align:center;font-size:.9em;font-weight:550;line-height:1.2;overflow-wrap:anywhere
+  display:flex;flex:1 1 auto;align-items:center;justify-content:center;gap:3px;
+  min-width:0;min-height:38px;padding:5px 4px;border-radius:9px;background:var(--bg2);
+  text-align:center;font-size:11px;font-weight:550;line-height:1.2;white-space:nowrap;overflow-wrap:normal;word-break:normal
 }
-.route-action .ms{flex:none;font-size:18px}
+.route-action .ms{flex:none;font-size:16px}
 .ui .route-actions-primary .route-action-primary{background:var(--blue-d);color:#fff}
-.ui .route-actions-primary .route-action-share{flex:0 0 44px}
+.ui .route-actions-primary .route-action-share{flex:0 0 32px}
 .route-share-label{display:none}
-.route-summary-details{margin-top:14px}
+.route-summary-details{flex:1 1 auto;min-height:0;overflow-y:auto;overflow-x:hidden;overscroll-behavior:contain;touch-action:pan-y;scrollbar-width:thin;margin-top:10px}
+.route-summary-details:focus-visible{outline:2px solid var(--blue);outline-offset:-2px}
+.route-summary .route-actions-secondary{flex:0 0 auto}
+.ui .route-profile:disabled{opacity:.55;cursor:not-allowed}
+#appLanguage{max-width:150px;min-width:0;font-size:16px}
+.route-summary .steps li{padding:8px 2px;gap:6px}
+.route-summary .steps .si{width:22px}
+body.large #sheet.route-summary .sheetbody{font-size:14px}
 .route-summary-details h3{margin:0;font-size:1em;font-weight:620}
 .route-speed-note{margin:4px 0 8px;color:var(--txt2);font-size:.86em;line-height:1.4}
 .route-actions-secondary:not(:has(> button:not([hidden]))){display:none}
@@ -1372,9 +1379,10 @@ body.dark .route-profile[aria-pressed="true"] .ms{color:#a8c7fa}
   .ui .route-actions-primary .route-action-primary:hover{background:#1456b1}
   .ui .route-summary-close:hover{background:var(--bg2)}
 }
-@container (max-width:345px){
-  .route-actions-primary{display:grid;grid-template-columns:repeat(2,minmax(0,1fr))}
-  .route-share-label{display:inline}
+@container (max-width:300px){
+  .ui .route-actions-primary .route-action{font-size:10px;padding-inline:3px;gap:2px}
+  .route-action .ms{font-size:14px}
+  .ui .route-actions-primary .route-action-share{flex-basis:28px}
 }
 @media(max-width:767px){
   .route-summary .sheetbody>.route-summary-overview{padding-top:5px}

@@ -2735,7 +2735,7 @@ function wfDbg(level, source, message, meta) {
     if (!playbackClock || !window.WFPreviewTiming) { group.hidden = true; return; }
     const phaseRemaining=playbackClock.remainingMs() / previewSpeed;
     const remaining=previewBudget?.countdown?.remaining(phaseRemaining) ?? phaseRemaining;
-    if (label) label.textContent = "Preview time remaining";
+    if (label) label.textContent = previewLabel('viewer.previewRemaining', 'Preview time remaining');
     const text = WFPreviewTiming.formatMMSS(previewFinished ? 0 : Math.max(1, remaining));
     if (value.textContent !== text) value.textContent = text;
     group.hidden = false;

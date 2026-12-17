@@ -27,6 +27,89 @@
   let enabled = ["en"];
   let base = "/locales";
   const listeners = [];
+  let localeRequest = 0;
+  let textKeys = new Map(), textPatterns = [], sourceText = new Map();
+  const renderedText = new WeakMap();
+  let chromeObserver;
+
+  // Legacy UI (preview, dialogs and directory) contains plain English labels.
+  // Translate only dictionary-backed text, never input values or map assets.
+  // Remember the source so changing languages also updates already open panels.
+  function indexText() {
+    textKeys = new Map(); textPatterns = []; sourceText = new Map();
+    const walk = (obj, prefix) => Object.entries(obj || {}).forEach(([key, value]) => {
+      const path = prefix ? prefix + '.' + key : key;
+      if (typeof value === 'object') { walk(value, path); return; }
+      if (typeof value !== 'string' || !value.trim()) return;
+      if (!value.includes('{{')) {
+        textKeys.set(value.trim(), path);
+        Object.values(CACHE).forEach(data => {
+          const translated = lookup(data, path);
+          if (translated) sourceText.set(translated.trim(), value.trim());
+        });
+        return;
+      }
+      const variants = new Set([value, ...Object.values(CACHE).map(data => lookup(data,path)).filter(Boolean)]);
+      for (const variant of variants) {
+        const names = [], literals = [];
+        const pattern = variant.split(/(\{\{\w+\}\})/).map(part => {
+          if (/^\{\{\w+\}\}$/.test(part)) { names.push(part.slice(2,-2)); return '(.+?)'; }
+          literals.push(part);
+          return part.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+        }).join('');
+        const hint = literals.sort((a,b)=>b.length-a.length)[0] || '';
+        textPatterns.push({key:path, names, hint, regex:new RegExp('^' + pattern + '$')});
+      }
+    });
+    walk(CACHE.en?.common, 'common'); walk(CACHE.en?.viewer, 'viewer');
+  }
+  function text(value) {
+    const source = String(value ?? ''), raw = source.trim(), trimmed = sourceText.get(raw) || raw;
+    if (!raw || /^[\d\s:./+−–—%-]+$/.test(raw)) return source;
+    const key = textKeys.get(trimmed);
+    let result = key ? t(key) : null;
+    if (result == null) {
+      for (const item of textPatterns) {
+        if (item.hint && !trimmed.includes(item.hint)) continue;
+        const match = trimmed.match(item.regex);
+        if (!match) continue;
+        const vars = Object.fromEntries(item.names.map((name,i)=>[name,match[i+1]]));
+        result = t(item.key, vars); break;
+      }
+    }
+    return result == null ? source : source.replace(raw, () => result);
+  }
+  const CHROME = '#ui, #overviewDirectory, #mpDock, #mpRouteGuidance, #mpInstr, #mpDistHud, #wfArrivedCard';
+  const SKIP = 'script,style,canvas,iframe,textarea,input,.ms,.material-symbols-outlined,[data-i18n],[data-i18n-html],[translate="no"],#appLanguage';
+  function translateNode(node) {
+    if (node.nodeType !== 3 || !node.parentElement?.closest(CHROME) || node.parentElement.closest(SKIP)) return;
+    const previous = renderedText.get(node);
+    const source = previous && previous.output === node.nodeValue ? previous.source : node.nodeValue;
+    const output = text(source);
+    renderedText.set(node, {source, output});
+    if (node.nodeValue !== output) node.nodeValue = output;
+  }
+  function translateChrome(root = document) {
+    if (root.nodeType === 3) { translateNode(root); return; }
+    if (root.nodeType === 1 && root.closest(SKIP)) return;
+    const walker = document.createTreeWalker(root, 4);
+    while (walker.nextNode()) translateNode(walker.currentNode);
+  }
+  function observeChrome() {
+    if (chromeObserver || !document.body || !global.MutationObserver) return;
+    chromeObserver = new MutationObserver(records => {
+      const changed = new Set();
+      records.forEach(record => {
+        if (record.type === 'characterData') changed.add(record.target);
+        else record.addedNodes.forEach(node => changed.add(node));
+      });
+      for (const node of changed) {
+        if (!node.isConnected) continue;
+        if (node.nodeType === 3 || node.nodeType === 1 && (node.closest(CHROME) || node.querySelector(CHROME))) translateChrome(node);
+      }
+    });
+    chromeObserver.observe(document.body, {childList:true, subtree:true, characterData:true});
+  }
 
   function lookup(obj, key) {
     if (!obj || !key) return undefined;
@@ -105,6 +188,7 @@
   }
 
   async function setLocale(code, opts) {
+    const request = ++localeRequest;
     opts = opts || {};
     if (!CATALOG.some(c => c.code === code)) code = "en";
     if (!enabled.includes(code)) code = enabled[0] || "en";
@@ -120,14 +204,18 @@
     if (!CACHE.en && code !== "en") {
       try { await fetchLocale("en"); } catch (e) { /* ignore */ }
     }
+    if (request !== localeRequest) return locale;
     dict = data;
     locale = code;
+    indexText();
     if (opts.persist !== false) {
       try { localStorage.setItem(LS, code); } catch (e) { /* ignore */ }
     }
     applyDocument(code, data.meta);
     applyDom();
     listeners.slice().forEach(fn => { try { fn(code); } catch (e) { console.error(e); } });
+    document.querySelectorAll(CHROME).forEach(root => translateChrome(root));
+    observeChrome();
     return code;
   }
 
@@ -203,7 +291,7 @@
   }
 
   const api = {
-    t, init, setLocale, setEnabled, getLocale: () => locale, getEnabled: () => enabled.slice(),
+    t, text, init, setLocale, setEnabled, getLocale: () => locale, getEnabled: () => enabled.slice(),
     catalog: CATALOG, enabledCatalog, applyDom, mountSwitcher, onChange, RTL,
     ready: null
   };

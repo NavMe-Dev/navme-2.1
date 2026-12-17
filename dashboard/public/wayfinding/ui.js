@@ -312,17 +312,17 @@ function wfDbg(level, source, message, meta) {
       });
     });
     const directoryFilters = (items) => ({
-      floor: {label:'All floors', icon:'layers', value:floor,
+      floor: {label:t('viewer.allFloors'), icon:'layers', value:floor,
         choices:[...new Set(items.map(visitorFloor).filter(Boolean))].sort((a,b)=>a.localeCompare(b,undefined,{numeric:true}))},
-      type: {label:'Place type', icon:'category', value:type,
+      type: {label:t('viewer.placeType'), icon:'category', value:type,
         choices:[...new Set(items.map(p=>directory.kind(p)[0]))].sort()},
-      range: {label:'All places', icon:'near_me', value:range,
+      range: {label:t('viewer.allPlacesShort'), icon:'near_me', value:range,
         choices:['Inside only','Nearby only','Within 50 m']},
     });
     function directoryControls(items) {
       const title = CHIPS().find(([key])=>key===activeKey)?.[1];
       return `<label class="directory-search"><span class="ms" aria-hidden="true">search</span>
-          <input type="search" maxlength="100" aria-label="Search inside ${esc(title)}" placeholder="Search inside ${esc(title)}" value="${esc(query)}"></label>
+          <input type="search" maxlength="100" aria-label="${esc(t('viewer.searchInside', {name:title}))}" placeholder="${esc(t('viewer.searchInside', {name:title}))}" value="${esc(query)}"></label>
         <div class="directory-filters" role="group" aria-label="Place filters">
           ${Object.entries(directoryFilters(items)).map(([key,filter])=>`
             <button type="button" class="directory-filter-chip" data-filter="${key}" aria-controls="directoryFilterOptions" aria-expanded="false">
@@ -635,6 +635,15 @@ function wfDbg(level, source, message, meta) {
     wf.catColor = (c) => (CAT[c] || CAT.room).color;
     loadCampus();
     if (window.WFi18n) WFi18n.onChange(() => refreshI18nChrome());
+    const languageSelect = $('appLanguage');
+    if (languageSelect && window.WFi18n) {
+      languageSelect.value = WFi18n.getLocale();
+      languageSelect.onchange = async () => {
+        languageSelect.disabled = true;
+        try { await WFi18n.setLocale(languageSelect.value); }
+        finally { languageSelect.value = WFi18n.getLocale(); languageSelect.disabled = false; }
+      };
+    }
     window.addEventListener("wf-metadata-updated", () => { applyDynamicCategories(); refreshI18nChrome(); });
     window.addEventListener("wf-floors-updated", refreshI18nChrome);
     fetch(WF.D(WF.cfg.files.thumbs)).then(r => r.json()).then(a => {
@@ -749,6 +758,7 @@ function wfDbg(level, source, message, meta) {
 
   function refreshI18nChrome() {
     if (window.WFi18n) WFi18n.applyDom();
+    if ($('appLanguage')) $('appLanguage').value = WFi18n.getLocale();
     // Keep the source text as fallback when a description or name lacks a translation.
     POIS.forEach(localizePoiDetails);
     buildSearchIndex();
@@ -2444,7 +2454,7 @@ function wfDbg(level, source, message, meta) {
   }
   const usesFeet = () => window.WF?.building?.slug === "uncc-main-campus";
   const fmtDist = (m) => m < 1 ? "" : usesFeet() ? Math.round(m / 0.3048) + " ft" : m >= 1000 ? (m / 1000).toFixed(1) + " km" : Math.round(m) + " m";
-  const fmtMin = (s) => s < 30 ? "<1 min" : Math.max(1, Math.round(s / 60)) + " min";
+  const fmtMin = (s) => t('viewer.minutesShort', {n:s < 30 ? '<1' : Math.max(1, Math.round(s / 60))});
   function floorSegments(r) {
     const segs = [];
     r.legs.forEach(l => {
@@ -2582,7 +2592,7 @@ function wfDbg(level, source, message, meta) {
         }
       }
       const travel=showTravel && s.dist>=1
-        ? `<li class="walk"><span class="si"><span class="ms">straight</span></span><div class="step-body"><div class="st1">Go straight for ${fmtDist(s.dist)}</div></div></li>` : '';
+        ? `<li class="walk"><span class="si"><span class="ms">straight</span></span><div class="step-body"><div class="st1">${esc(t('viewer.goStraightDistance', {distance:fmtDist(s.dist)}))}</div></div></li>` : '';
       return travel+`<li class="${s.type}" data-i="${i}" tabindex="0" role="button" aria-label="${esc(t("viewer.stepN", { n: i + 1, text: s.text }))}${s.dist > 0.5 ? esc(t(usesFeet() ? "viewer.afterFeet" : "viewer.afterMetres", { m: Math.round(usesFeet() ? s.dist / 0.3048 : s.dist) })) : ""}"><span class="si"><span class="ms ${s.type === "arrive" ? "fill" : ""}">${s.icon}</span></span>
         <div class="step-body"><div class="step-copy"><div class="st1">${esc(s.text)}</div>${!showTravel && s.dist > 0.5 ? `<div class="st2">${fmtDist(s.dist)}</div>` : ""}</div>${extra}</div></li>`;
     }).join("");
@@ -2596,21 +2606,21 @@ function wfDbg(level, source, message, meta) {
       <div class="route-summary-overview">
         <header class="route-summary-heading">
           <div class="route-endpoints">
-            <p>${isJourneyLeg() ? `Leg ${journey.index+1} of ${journey.stops.length-1} · ` : ""}From ${esc(nameOf(S.from))}</p>
+            <p>${isJourneyLeg() ? `Leg ${journey.index+1} of ${journey.stops.length-1} · ` : ""}${esc(t('viewer.fromPlace', {name:nameOf(S.from)}))}</p>
             <h2>${esc(nameOf(S.to))}</h2>
           </div>
-          <div class="route-distance"><span>Distance</span><strong>${esc(fmtDist(r.total_m) || (usesFeet() ? "0 ft" : "0 m"))}</strong></div>
+          <div class="route-distance"><span>${esc(t('viewer.routeDistance'))}</span><strong>${esc(fmtDist(r.total_m) || (usesFeet() ? "0 ft" : "0 m"))}</strong></div>
           <button type="button" class="route-summary-close" id="routeSummaryClose" aria-label="${esc(t("common.close"))}"><span class="ms" aria-hidden="true">close</span></button>
         </header>
-        <div class="route-mode-tabs" role="group" aria-label="Compare route options">
-          <button type="button" class="route-profile" data-step-free="false" aria-pressed="${!S.stepFree}"><span class="ms" aria-hidden="true">directions_walk</span><span class="route-profile-copy"><span>Stairs allowed</span><strong data-profile-time="default">${S.stepFree?'Estimating…':esc(fmtMin(r.time_s) + ' approx.')}</strong></span></button>
-          <button type="button" class="route-profile" data-step-free="true" aria-pressed="${S.stepFree}"><span class="ms" aria-hidden="true">accessible</span><span class="route-profile-copy"><span>${esc(t("viewer.stepFreeBadge"))}</span><strong data-profile-time="step_free">${S.stepFree?esc(fmtMin(r.time_s) + ' approx.'):'Estimating…'}</strong></span></button>
+        <div class="route-mode-tabs" role="group" aria-label="${esc(t('viewer.compareRoutes'))}">
+          <button type="button" class="route-profile" data-step-free="false" aria-pressed="${!S.stepFree}"><span class="ms" aria-hidden="true">directions_walk</span><span class="route-profile-copy"><span>${esc(t('viewer.stairsAllowed'))}</span><strong data-profile-time="default">${S.stepFree?t('viewer.estimating'):esc(t('viewer.approxTime', {time:fmtMin(r.time_s)}))}</strong></span></button>
+          <button type="button" class="route-profile" data-step-free="true" aria-pressed="${S.stepFree}"><span class="ms" aria-hidden="true">accessible</span><span class="route-profile-copy"><span>${esc(t("viewer.stepFreeBadge"))}</span><strong data-profile-time="step_free">${S.stepFree?esc(t('viewer.approxTime', {time:fmtMin(r.time_s)})):t('viewer.estimating')}</strong></span></button>
         </div>
         ${r.warn ? `<p class="route-summary-warning" role="status">${esc(r.warn)}</p>` : ""}
         <div class="actions-row1 route-actions-primary">
-          ${tm.embed_showcase ? `<button type="button" class="route-action route-action-primary" id="dTourMp"><span class="ms" aria-hidden="true">play_circle</span>${esc(t("viewer.tourInterior") || "Preview")}</button>` : ""}
-          <button type="button" class="route-action${tm.embed_showcase ? "" : " route-action-primary"}" id="dStart"><span class="ms" aria-hidden="true">${isMpMode() ? "directions_walk" : "navigation"}</span>${esc(isMpMode() ? (t("viewer.startPreview") || "Walkthrough") : t("viewer.start"))}</button>
-          ${isMpMode() ? `<button type="button" class="route-action" id="dViewAr"><span class="ms" aria-hidden="true">view_in_ar</span>${esc(t("viewer.viewInAr") || "View in AR")}</button>` : ""}
+          ${tm.embed_showcase ? `<button type="button" class="route-action route-action-primary" id="dTourMp"><span class="ms" aria-hidden="true">play_circle</span>${esc(t("viewer.actionPreview"))}</button>` : ""}
+          <button type="button" class="route-action${tm.embed_showcase ? "" : " route-action-primary"}" id="dStart"><span class="ms" aria-hidden="true">${isMpMode() ? "directions_walk" : "navigation"}</span>${esc(isMpMode() ? t("viewer.actionWalkthrough") : t("viewer.start"))}</button>
+          ${isMpMode() ? `<button type="button" class="route-action" id="dViewAr" title="${esc(t('viewer.viewInAr'))}"><span class="ms" aria-hidden="true">view_in_ar</span>${esc(t("viewer.actionAr"))}</button>` : ""}
           ${isMpMode() ? "" : `<button type="button" class="route-action" id="dPrev3d"><span class="ms" aria-hidden="true">3d_rotation</span>${esc(t("viewer.preview3d"))}</button>`}
           <button type="button" class="route-action route-action-share" id="dShare" aria-label="${esc(t("viewer.share"))}" title="${esc(t("viewer.share"))}"><span class="ms" aria-hidden="true">share</span><span class="route-share-label">${esc(t("viewer.share"))}</span></button>
         </div>
@@ -2623,31 +2633,37 @@ function wfDbg(level, source, message, meta) {
       </div>
       <section class="route-summary-details" aria-labelledby="routeStepsHeading">
         <h3 id="routeStepsHeading">${esc(t("viewer.steps"))}</h3>
-        <p class="route-speed-note">Walking times are estimates.${r.stairs_rise_m > 0 ? " " + esc(t(usesFeet() ? "viewer.stairsRiseFeet" : "viewer.stairsRise", { m: (usesFeet() ? r.stairs_rise_m / 0.3048 : r.stairs_rise_m).toFixed(1) })) : ""}</p>
+        <p class="route-speed-note">${esc(t('viewer.walkingEstimate'))}${r.stairs_rise_m > 0 ? " " + esc(t(usesFeet() ? "viewer.stairsRiseFeet" : "viewer.stairsRise", { m: (usesFeet() ? r.stairs_rise_m / 0.3048 : r.stairs_rise_m).toFixed(1) })) : ""}</p>
         <ol class="steps">${steps}</ol>
       </section>`, !isDesk() && !document.body.classList.contains("large") ? "peek" : "half");
     $("routeSummaryClose").onclick = () => $("sheetClose").click();
     $("dStart").onclick = () => startNav();
     const alternative = S.stepFree ? 'default' : 'step_free';
     const timeLabel = $('sheetBody').querySelector(`[data-profile-time="${alternative}"]`);
+    const alternativeButton = timeLabel?.closest('button');
+    // An unverified alternative is not selectable. Only a successful estimate
+    // enables it; stale estimates must not unlock a different route's controls.
+    if (alternativeButton) alternativeButton.disabled = true;
     const sdkPoint = p => p && p !== 'me' ? (p.sdk || {x:p.x,y:p.z,z:-p.y}) : null;
     const fromPoint = S.from === 'me' && wf.lastLoc ? {x:wf.lastLoc.x,y:wf.lastLoc.z??0,z:-wf.lastLoc.y} : sdkPoint(S.from);
     const toPoint = sdkPoint(S.to);
     if (fromPoint && toPoint && window.WFNav?.estimateProfile) {
       WFNav.estimateProfile(meetingBuilding(), fromPoint, toPoint, alternative, S.from?.id,S.to?.id).then(result=>{
         if(S.route!==r || !timeLabel?.isConnected)return;
-        timeLabel.textContent=result?fmtMin(result.time_s) + ' approx.':'No route';
-      }).catch(()=>{if(S.route===r && timeLabel?.isConnected)timeLabel.textContent='Unavailable';});
+        timeLabel.textContent=result?t('viewer.approxTime', {time:fmtMin(result.time_s)}):t('viewer.noRouteShort');
+        if (alternativeButton) alternativeButton.disabled = !result;
+      }).catch(()=>{if(S.route===r && timeLabel?.isConnected)timeLabel.textContent=t('viewer.unavailableShort');});
     } else if(timeLabel)timeLabel.textContent='—';
     $("sheetBody").querySelectorAll('.route-profile').forEach(button => {
       button.onclick = () => {
+        if (button.disabled) return;
         const selected = button.dataset.stepFree === 'true';
         if (selected === S.stepFree) return;
         S.stepFree = selected;
         if (journey) journey.stepFree = selected;
         S.route = null;
         syncDirFields();
-        setSheet('<div role="status">Preparing your route…</div>', 'half');
+        setSheet(`<div role="status">${esc(t('viewer.preparingRoute'))}</div>`, 'half');
         computeRoute();
       };
     });
@@ -3548,7 +3564,7 @@ function wfDbg(level, source, message, meta) {
     if (state === "peek" && $("sheet").classList.contains("route-summary")) {
       const overview = $("sheetBody").querySelector(".route-summary-overview");
       const controlsHeight = (overview?.offsetHeight || 0) + $("sheetHandle").offsetHeight;
-      return Math.min(drawerMaxHeight($("sheet")), controlsHeight + 52);
+      return Math.min(drawerMaxHeight($("sheet")), controlsHeight + 100);
     }
     const v = SHEET[state]; return Math.min(drawerMaxHeight($("sheet")),v > 1 ? v : Math.round(window.innerHeight * v));
   }
@@ -3557,8 +3573,12 @@ function wfDbg(level, source, message, meta) {
     $("sheetBody").innerHTML = html; $("sheetBody").scrollTop = 0;
     const body = $("sheetBody"), actions = body.querySelector(':scope > .actions-row1');
     const routeSummary = !!body.querySelector('.route-summary-overview');
-    if (routeSummary) body.tabIndex = 0;
-    else body.removeAttribute("tabindex");
+    body.removeAttribute("tabindex");
+    if (routeSummary) {
+      const details = body.querySelector('.route-summary-details');
+      details.tabIndex = 0;
+      details.setAttribute('aria-label', t('viewer.steps'));
+    }
     body.classList.toggle('has-pinned-actions',!!actions);
     if (actions) {
       const pinned=document.createElement('div'), content=document.createElement('div');
