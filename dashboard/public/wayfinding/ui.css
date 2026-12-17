@@ -1472,13 +1472,10 @@ body.preview-session-active #sheet.route-summary{display:none!important}
   flex-wrap:nowrap;
   gap:6px;
   padding:2px 0;
-  overflow-x:auto;
-  scrollbar-width:none;
-  -webkit-overflow-scrolling:touch;
+  overflow:hidden;
 }
-.directory-filters::-webkit-scrollbar {display:none}
 #overviewDirectory .directory-filter-chip {
-  display:inline-flex;align-items:center;gap:5px;flex:0 0 auto;min-height:40px;max-width:100%;padding:0 9px;
+  display:inline-flex;align-items:center;gap:4px;flex:1 1 0;min-width:0;min-height:38px;max-width:none;padding:0 7px;
   border:1px solid var(--line);border-radius:12px;background:var(--bg);font:500 13px/1.2 system-ui;
   text-align:start;
 }
@@ -1490,6 +1487,11 @@ body.preview-session-active #sheet.route-summary{display:none!important}
 .directory-filter-chip .ms {font-size:16px;color:var(--txt2)}
 .directory-filter-value {min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .directory-filter-chip[aria-expanded=true] .directory-filter-arrow {transform:rotate(180deg)}
+@media(max-width:600px){
+  #overviewDirectory .directory-filter-chip {font-size:12px;gap:3px;padding-inline:6px;border-radius:10px}
+  #overviewDirectory .directory-filter-chip .ms {font-size:14px}
+  #overviewDirectory .directory-filter-arrow {font-size:14px}
+}
 .directory-filter-popover {
   position:fixed;inset:auto;margin:0;width:264px;box-sizing:border-box;padding:5px;
   overflow:auto;overscroll-behavior:contain;scrollbar-width:thin;
