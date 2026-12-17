@@ -1121,12 +1121,16 @@ function wfDbg(level, source, message, meta) {
     let res = search(txt, localOnly, directionSearch ? p => matchesCategory(p, selectedCategory) : undefined);
     if (directionSearch) {
       res = (res || POIS.slice()).filter(p => matchesCategory(p, selectedCategory));
+      const opposite = input === $("fromQ") ? S.to : S.from;
+      if (opposite && opposite !== "me") res = res.filter(p => String(p.id) !== String(opposite.id));
       syncCategoryButtons(selectedCategory);
     }
     const list = $("acList"); let html = ""; acItems = [];
     if (extra) extra.forEach(x => { acItems.push(x); html += `<li role="option" id="ac${acItems.length - 1}"><span class="ic" style="background:${x.color}"><span class="ms fill">${x.icon}</span></span><span class="t"><b>${esc(x.label)}</b><div class="s">${esc(x.sub || "")}</div></span></li>`; });
     if (directionSearch && !txt.trim()) {
-      const remembered = recent().filter(id => byId[id] && matchesCategory(byId[id], selectedCategory));
+      const opposite = input === $("fromQ") ? S.to : S.from;
+      const remembered = recent().filter(id => byId[id] && matchesCategory(byId[id], selectedCategory) &&
+        (!opposite || opposite === "me" || String(id) !== String(opposite.id)));
       if (remembered.length) {
         html += `<li class="hdr" role="presentation">${esc(t("viewer.recent"))}</li>`;
         remembered.forEach(id => { acItems.push({ poi: byId[id] }); html += itemHtml(byId[id], true, acItems.length - 1); });
@@ -1200,7 +1204,16 @@ function wfDbg(level, source, message, meta) {
       const activeJourney=isJourneyLeg();
       const which = target === $("fromQ") ? "from" : "to";
       if (it.me) { S[which] = "me"; if (which === "from" && !wf.lastLoc) startLocalize(true); }
-      else if (it.poi) { S[which] = it.poi; pushRecent(it.poi.id); if (which === "from") S.locMeta = null; }
+      else if (it.poi) {
+        S[which] = it.poi;
+        const opposite = which === "from" ? "to" : "from";
+        if (S[opposite] && S[opposite] !== "me" && String(S[opposite].id) === String(it.poi.id)) {
+          S[opposite] = null;
+          if (opposite === "from") S.locMeta = null;
+        }
+        pushRecent(it.poi.id);
+        if (which === "from") S.locMeta = null;
+      }
       if(activeJourney && S[which]!=="me")journey.stops[journey.index+(which==="from"?0:1)]=S[which];
       target.blur(); syncDirFields();
       if (!S.from || !S.to) openDirections();
@@ -2226,7 +2239,14 @@ function wfDbg(level, source, message, meta) {
   function directionFieldLabel(x) {
     return nameOf(x);
   }
+  function normalizeDirectionEndpoints() {
+    if (S.from && S.to && S.from !== "me" && S.to !== "me" && String(S.from.id) === String(S.to.id)) {
+      S.from = null;
+      S.locMeta = null;
+    }
+  }
   function syncDirFields() {
+    normalizeDirectionEndpoints();
     $("fromQ").value = directionFieldLabel(S.from); $("toQ").value = directionFieldLabel(S.to);
     document.querySelectorAll(".mode").forEach(b => { const on = (b.dataset.mode === "stepfree") === S.stepFree; b.classList.toggle("on", on); b.setAttribute("aria-checked", on); });
     renderFromMeta();
@@ -2270,6 +2290,7 @@ function wfDbg(level, source, message, meta) {
     const which = S.dirFocus === "from" ? "from" : "to";
     if (which === "from") {
       S.from = p;
+      if (S.to && S.to !== "me" && String(S.to.id) === String(p.id)) S.to = null;
       S.locMeta = null;
       syncDirFields();
       computeRoute();
@@ -2281,6 +2302,10 @@ function wfDbg(level, source, message, meta) {
       }
     } else {
       S.to = p;
+      if (S.from && S.from !== "me" && String(S.from.id) === String(p.id)) {
+        S.from = null;
+        S.locMeta = null;
+      }
       syncDirFields();
       computeRoute();
       mpFocusSelection("to");
