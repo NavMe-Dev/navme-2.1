@@ -1468,9 +1468,17 @@ body.preview-session-active #sheet.route-summary{display:none!important}
 .directory-search:focus-within {outline:2px solid var(--blue)}
 .directory-search input {height:44px;min-width:0;flex:1;background:transparent;color:var(--txt);font:16px system-ui;outline:none;border:0}
 .directory-search input::placeholder {color:var(--txt2)}
-.directory-filters {flex-wrap:wrap;gap:6px;padding:2px 0}
+.directory-filters {
+  flex-wrap:nowrap;
+  gap:6px;
+  padding:2px 0;
+  overflow-x:auto;
+  scrollbar-width:none;
+  -webkit-overflow-scrolling:touch;
+}
+.directory-filters::-webkit-scrollbar {display:none}
 #overviewDirectory .directory-filter-chip {
-  display:inline-flex;align-items:center;gap:5px;min-height:40px;max-width:100%;padding:0 9px;
+  display:inline-flex;align-items:center;gap:5px;flex:0 0 auto;min-height:40px;max-width:100%;padding:0 9px;
   border:1px solid var(--line);border-radius:12px;background:var(--bg);font:500 13px/1.2 system-ui;
   text-align:start;
 }
