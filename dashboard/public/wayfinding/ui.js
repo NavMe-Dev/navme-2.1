@@ -2599,8 +2599,8 @@ function wfDbg(level, source, message, meta) {
           <button type="button" class="route-summary-close" id="routeSummaryClose" aria-label="${esc(t("common.close"))}"><span class="ms" aria-hidden="true">close</span></button>
         </header>
         <div class="route-mode-tabs" role="group" aria-label="Compare route options">
-          <button type="button" class="route-profile" data-step-free="false" aria-pressed="${!S.stepFree}"><span class="ms" aria-hidden="true">directions_walk</span><span class="route-profile-copy"><span>Stairs allowed</span><strong data-profile-time="default">${S.stepFree?'Estimating…':esc(fmtMin(r.time_s))}</strong></span></button>
-          <button type="button" class="route-profile" data-step-free="true" aria-pressed="${S.stepFree}"><span class="ms" aria-hidden="true">accessible</span><span class="route-profile-copy"><span>${esc(t("viewer.stepFreeBadge"))}</span><strong data-profile-time="step_free">${S.stepFree?esc(fmtMin(r.time_s)):'Estimating…'}</strong></span></button>
+          <button type="button" class="route-profile" data-step-free="false" aria-pressed="${!S.stepFree}"><span class="ms" aria-hidden="true">directions_walk</span><span class="route-profile-copy"><span>Stairs allowed</span><strong data-profile-time="default">${S.stepFree?'Estimating…':esc(fmtMin(r.time_s) + ' approx.')}</strong></span></button>
+          <button type="button" class="route-profile" data-step-free="true" aria-pressed="${S.stepFree}"><span class="ms" aria-hidden="true">accessible</span><span class="route-profile-copy"><span>${esc(t("viewer.stepFreeBadge"))}</span><strong data-profile-time="step_free">${S.stepFree?esc(fmtMin(r.time_s) + ' approx.'):'Estimating…'}</strong></span></button>
         </div>
         ${r.warn ? `<p class="route-summary-warning" role="status">${esc(r.warn)}</p>` : ""}
         <div class="actions-row1 route-actions-primary">
@@ -2632,7 +2632,7 @@ function wfDbg(level, source, message, meta) {
     if (fromPoint && toPoint && window.WFNav?.estimateProfile) {
       WFNav.estimateProfile(meetingBuilding(), fromPoint, toPoint, alternative, S.from?.id,S.to?.id).then(result=>{
         if(S.route!==r || !timeLabel?.isConnected)return;
-        timeLabel.textContent=result?fmtMin(result.time_s):'No route';
+        timeLabel.textContent=result?fmtMin(result.time_s) + ' approx.':'No route';
       }).catch(()=>{if(S.route===r && timeLabel?.isConnected)timeLabel.textContent='Unavailable';});
     } else if(timeLabel)timeLabel.textContent='—';
     $("sheetBody").querySelectorAll('.route-profile').forEach(button => {
