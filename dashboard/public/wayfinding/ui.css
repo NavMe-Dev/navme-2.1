@@ -1043,7 +1043,7 @@ body.large .poi-description{font-size:17px}
 .overview-collapse{display:grid;place-items:center;background:transparent;border:0;border-radius:50%;width:44px;height:44px}
 .overview-content{display:flex;flex-direction:column;min-height:0;padding:10px;gap:10px;overflow:auto}
 .overview-filter{display:block;font-size:12px;color:var(--txt2)}
-.overview-filter select{display:block;width:100%;min-height:44px;font-size:16px;padding:8px;border:1px solid var(--line);border-radius:10px;background:var(--bg);color:var(--txt);box-sizing:border-box}
+.overview-filter select{display:block;width:100%;min-height:38px;font-size:13px;padding:6px 8px;border:1px solid var(--line);border-radius:10px;background:var(--bg);color:var(--txt);box-sizing:border-box}
 .overview-categories{max-height:180px;overflow:auto;flex-shrink:0}
 .overview-categories button,.overview-places button{display:flex;align-items:center;gap:8px;width:100%;min-height:44px;background:transparent;border:0;border-radius:10px;text-align:left;padding:8px}
 .overview-categories button[aria-pressed=true],.overview-places button:hover{background:var(--line)}
