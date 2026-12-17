@@ -1,8 +1,9 @@
 import * as THREE from './vendor/three.module.min.js';
+import {createBuildingSelection} from './building-selection.js';
 
 // Keep POIs, scan points and the mesh in their native coordinates. Project the
 // imagery corners back into that space using the saved admin affine transform.
-export async function addEsriOverview(scene,overview,host,cam){
+export async function addEsriOverview(scene,overview,host,cam,onBuildingSelect){
   const wf=window.parent.WF;
   if(wf?.building?.slug!=='uncc-main-campus')return false;
   const source=window.parent.WF_SUPABASE;
@@ -25,6 +26,14 @@ export async function addEsriOverview(scene,overview,host,cam){
   const det=a*d-b*c;
   if(!Number.isFinite(det)||Math.abs(det)<1e-9)return false;
   const zPlane=overview.bounds.min.z-.25;
+  const toLocal=(lon,lat)=>{
+    const dx=6378137*lon*Math.PI/180-tx;
+    const dy=6378137*Math.log(Math.tan(Math.PI/4+lat*Math.PI/360))-ty;
+    return {x:(d*dx-b*dy)/det,y:(a*dy-c*dx)/det};
+  };
+  let buildings=null;
+  createBuildingSelection(scene,host,cam,toLocal,zPlane,onBuildingSelect).then(value=>{buildings=value;buildings.setTags(buildingTags);}).catch(error=>console.warn(error.message));
+  let buildingTags=[];
   const ground=new THREE.Plane(new THREE.Vector3(0,0,1),-zPlane);
   const ray=new THREE.Raycaster(), hit=new THREE.Vector3();
   const halfWorld=20037508.342789244;
@@ -188,8 +197,14 @@ export async function addEsriOverview(scene,overview,host,cam){
   const tick=()=>{
     const now=performance.now();
     if(now-lastUpdate>=100){lastUpdate=now;update();}
-    const changed=tilesChanged;tilesChanged=false;return changed;
+    const buildingChanged=buildings?.update();
+    const changed=tilesChanged||buildingChanged;tilesChanged=false;return changed;
   };
+  tick.setTags=tags=>{buildingTags=tags;buildings?.setTags(tags);};
+  tick.pickBuilding=ray=>buildings?.pick(ray);
+  tick.hoverBuilding=entry=>buildings?.hover(entry);
+  tick.selectBuilding=entry=>buildings?.select(entry);
+  tick.selectBuildingTag=id=>buildings?.selectTag(id);
   tick.hide=()=>{if(globeHost)globeHost.style.visibility='hidden';};
   tick.ready=false;
   return tick;
