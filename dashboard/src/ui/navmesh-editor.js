@@ -10,6 +10,11 @@ import { saveEditedMesh } from '../services/media-storage.js';
 import { navmeshProfile, resolveMediaDisplayUrl, isNavmeshMediaRow } from '../ar/media.js';
 import { getPoiType } from '../config/poi-session.js';
 
+function getEditableMapRoot() {
+  const anchor = getMultisetAnchor();
+  return anchor?.getObjectByName('MapMesh') || anchor?.getObjectByName('triple-mapset');
+}
+
 // Clip against each side of the convex brush, retaining the outside pieces.
 function subtract(triangle, brush) {
   let inside = triangle;
@@ -151,7 +156,7 @@ export function mountNavmeshEditor(mapReady = Promise.resolve()) {
     camera.updateMatrixWorld();overlay.updateWorldMatrix(true,false);
     ray.setFromCamera(new THREE.Vector2(2*(event.clientX-rect.left)/rect.width-1,1-2*(event.clientY-rect.top)/rect.height),camera);
     const floor=ray.intersectObject(overlay,false)[0];
-    const building=getMultisetAnchor().getObjectByName('MapMesh');
+    const building=getEditableMapRoot();
     const surface=building&&ray.intersectObject(building,true).find(h=>h.object.isMesh && h.object.visible);
     const hit=floor&&(!surface||floor.distance<=surface.distance+.1)?floor:surface;
     if(!hit){status.textContent='Click a visible building surface or navigation mesh.';return;}
@@ -280,7 +285,7 @@ export function mountNavmeshEditor(mapReady = Promise.resolve()) {
   }
   let surfaceIndex, dragFrame=0, pendingMove=null;
   async function indexSurface(){
-    const anchor=getMultisetAnchor(),map=anchor.getObjectByName('MapMesh');
+    const anchor=getMultisetAnchor(),map=getEditableMapRoot();
     anchor.updateWorldMatrix(true,true);
     const inverse=anchor.matrixWorld.clone().invert(),meshes=[];
     map.traverse(object=>{if(object.isMesh && object.geometry?.attributes.position)meshes.push(object);});
@@ -306,11 +311,11 @@ export function mountNavmeshEditor(mapReady = Promise.resolve()) {
     return projected?new THREE.Vector3(projected.x,projected.y,projected.z):null;
   }
   function applyWireframe(value) {
-    const map=getMultisetAnchor()?.getObjectByName('MapMesh');
+    const map=getEditableMapRoot();
     map?.traverse(object=>{if(object.material)for(const material of (Array.isArray(object.material)?object.material:[object.material]))if('wireframe' in material)material.wireframe=value;});
   }
   async function collectSurfaceTriangles() {
-    const anchor=getMultisetAnchor(),map=anchor?.getObjectByName('MapMesh');
+    const anchor=getMultisetAnchor(),map=getEditableMapRoot();
     if(!map)return [];
     anchor.updateWorldMatrix(true,true);
     const inverse=anchor.matrixWorld.clone().invert(),meshes=[];
@@ -537,7 +542,7 @@ export function mountNavmeshEditor(mapReady = Promise.resolve()) {
     status.textContent=selected.surface==='uncc'?'Loading UNCC Matterport mesh and navigation mesh…':'Loading MultiSet and the uploaded mesh…';
     await mapReady;
     if(events.signal.aborted)return;
-    if(!getMultisetAnchor()?.getObjectByName('MapMesh'))throw Error('The building mesh is unavailable.');
+    if(!getEditableMapRoot())throw Error('The combined building mesh is unavailable.');
     if(getPoiType()!==selected.project)throw Error('Open this mesh from its project in Access.');
     const meshes=(await fetchAllMedia({poiType:selected.project})).filter(isNavmeshMediaRow);
     row=meshes.find(item=>String(item.id)===String(selected.id));

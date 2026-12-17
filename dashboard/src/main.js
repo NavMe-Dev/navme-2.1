@@ -3321,9 +3321,9 @@ function bootEditor(container) {
         applySceneTheme(getTheme());
         const { mountNavmeshEditor } = await import('./ui/navmesh-editor.js');
         if (uncc) {
-          const moduleUrl = '/wayfinding/navme-campus/campus-overview.js';
+          const moduleUrl = '/wayfinding/navme-campus/triple-overview.js';
           mountNavmeshEditor(import(/* @vite-ignore */ moduleUrl)
-            .then(module => module.loadUnccEditorSurface(getMultisetAnchor()))
+            .then(module => module.loadTriple(getMultisetAnchor()))
             .then(() => scheduleFrameCameraToMap()));
           return;
         }
