@@ -739,18 +739,18 @@ body.dir .wf-chat-root{bottom:calc(min(var(--sheetH, 28vh), 40vh) + 14px);right:
   font-family:system-ui,sans-serif;
 }
 .wf-arrived::backdrop{background:rgb(15 24 36 / .19)}
-.wf-arrived-card{overflow:hidden;border-radius:14px;background:var(--bg)}
+.wf-arrived-card{overflow:hidden;border-radius:14px;background:var(--bg);container-type:inline-size}
 .wf-arrived-header {
   display:grid;grid-template-columns:38px minmax(0,1fr) auto;align-items:start;gap:12px;
   padding:20px 18px 16px;
 }
 .wf-arrived-ic{width:38px;height:38px;display:grid;place-items:center;border-radius:10px;background:#e8f4ec;color:#17623a;font-size:22px}
-.wf-arrived-destination{margin:5px 0 0;color:var(--txt2);font-size:15px;line-height:1.4;font-weight:500;overflow-wrap:anywhere}
-.wf-arrived-title{margin:0;color:var(--txt);font-size:clamp(20px,4vw,25px);font-weight:620;line-height:1.14;letter-spacing:-.025em;overflow-wrap:anywhere}
+.wf-arrived-destination{margin:4px 0 0;color:var(--txt2);font-size:13px;line-height:1.4;font-weight:500;overflow-wrap:anywhere}
+.wf-arrived-title{margin:0;color:var(--txt);font-size:clamp(16px,4vw,19px);font-weight:620;line-height:1.2;letter-spacing:-.02em;overflow-wrap:anywhere}
 .wf-arrived-actions{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:6px;padding:0 14px 12px}
 .wf-arrived-actions button {
   display:flex;align-items:center;justify-content:center;gap:8px;min-height:44px;padding:8px 12px;
-  border:0;border-radius:9px;background:none;color:var(--txt);font:550 14px/1.25 system-ui;cursor:pointer;
+  border:0;border-radius:9px;background:none;color:var(--txt);font:550 13px/1.25 system-ui;cursor:pointer;
 }
 .wf-arrived-actions .wf-arrived-done{justify-content:space-between;background:var(--blue-d);color:#fff;text-align:start}
 .wf-arrived-done .ms{font-size:18px}
@@ -782,9 +782,17 @@ body.dir .wf-chat-root{bottom:calc(min(var(--sheetH, 28vh), 40vh) + 14px);right:
 }
 @media(max-width:350px){
   .wf-arrived-actions{grid-template-columns:minmax(0,1fr)}
-  .wf-arrived-header{gap:8px;padding-inline:12px}
+}
+@container (max-width: 350px){
+  .wf-arrived-header{grid-template-columns:32px minmax(0,1fr) auto;gap:6px;padding-inline:12px}
+  .wf-arrived-ic{width:32px;height:32px;font-size:19px}
+  .wf-arrived-title{font-size:15px;white-space:nowrap}
+  .wf-arrived-replay{min-height:32px;padding:5px 6px;font-size:11px}
+  .wf-arrived-replay .ms{font-size:17px}
+}
+@container (max-width: 285px){
   .wf-arrived-replay-label{display:none}
-  .wf-arrived-replay{min-width:38px}
+  .wf-arrived-replay{min-width:32px}
 }
 
 /* Optional world-anchored category labels over the existing Matterport iframe. */
