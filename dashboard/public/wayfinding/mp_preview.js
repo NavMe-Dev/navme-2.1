@@ -3104,7 +3104,10 @@ function wfDbg(level, source, message, meta) {
   // the unrestricted camera rotation used by elevator travel or manual looking.
   function poiFacingRotation(rotation) {
     if (!rotation || !Number.isFinite(rotation.x) || !Number.isFinite(rotation.y)) return null;
-    return {x:Math.max(-20, Math.min(20, rotation.x)), y:rotation.y};
+    // POI viewpoints are authored at different camera heights and often carry
+    // a stale pitch from the capture. Keep the horizontal heading, but level
+    // the arrival camera so the place is framed instead of the ceiling/floor.
+    return {x:0, y:rotation.y};
   }
 
   /** Look-ahead: current sweep → next (or dest). Model Z-up via modelToSdk. */
@@ -5472,7 +5475,7 @@ function wfDbg(level, source, message, meta) {
       transitionTime: options.instant ? 0 : 1200
     };
     if (view.rotation && Number.isFinite(view.rotation.pitch) && Number.isFinite(view.rotation.yaw)) {
-      opts.rotation = navmeTourUrl ? poiFacingRotation({x:view.rotation.pitch,y:view.rotation.yaw}) : {x:view.rotation.pitch,y:view.rotation.yaw};
+      opts.rotation = { x: view.rotation.pitch, y: view.rotation.yaw };
     }
     try { await sdk.Sweep.moveTo(sw.sid, opts); } catch (_) { return false; }
     if (!current()) return false;
