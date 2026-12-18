@@ -4491,9 +4491,9 @@ function wfDbg(level, source, message, meta) {
             <h2 class="wf-arrived-title" id="wfArrivedTitle">${esc(arrivalTitle)}</h2>
             ${destination ? `<p id="wfArrivedDestination" class="wf-arrived-destination">${esc(destination)}</p>` : ""}
           </div>
+          ${opts.onReplay ? `<button class="wf-arrived-replay" type="button" aria-label="${esc(opts.replayLabel)}" title="${esc(opts.replayLabel)}"><span class="ms" aria-hidden="true">replay</span><span class="wf-arrived-replay-label">${esc(opts.replayLabel)}</span></button>` : ""}
         </header>
         <div class="wf-arrived-actions">
-          ${opts.onReplay ? `<button class="wf-arrived-replay" type="button"><span class="ms" aria-hidden="true">replay</span>${esc(opts.replayLabel)}</button>` : ""}
           <button class="wf-arrived-done" type="button" autofocus>Plan another route<span class="ms" aria-hidden="true">arrow_forward</span></button>
           <button class="wf-arrived-explore" type="button">${isCampus() ? "Explore campus" : "Explore places"}</button>
         </div>

@@ -741,7 +741,7 @@ body.dir .wf-chat-root{bottom:calc(min(var(--sheetH, 28vh), 40vh) + 14px);right:
 .wf-arrived::backdrop{background:rgb(15 24 36 / .19)}
 .wf-arrived-card{overflow:hidden;border-radius:14px;background:var(--bg)}
 .wf-arrived-header {
-  display:grid;grid-template-columns:38px minmax(0,1fr);align-items:start;gap:12px;
+  display:grid;grid-template-columns:38px minmax(0,1fr) auto;align-items:start;gap:12px;
   padding:20px 18px 16px;
 }
 .wf-arrived-ic{width:38px;height:38px;display:grid;place-items:center;border-radius:10px;background:#e8f4ec;color:#17623a;font-size:22px}
@@ -756,7 +756,8 @@ body.dir .wf-chat-root{bottom:calc(min(var(--sheetH, 28vh), 40vh) + 14px);right:
 .wf-arrived-done .ms{font-size:18px}
 .wf-arrived-done:dir(rtl) .ms{transform:scaleX(-1)}
 .wf-arrived-actions .wf-arrived-next{grid-column:1 / -1;background:var(--bg2);overflow-wrap:anywhere}
-.wf-arrived-actions .wf-arrived-replay{grid-column:1 / -1;background:var(--bg2);color:var(--blue-d);justify-content:flex-start}
+.wf-arrived-replay{display:inline-flex;align-items:center;justify-content:center;gap:4px;min-height:38px;padding:6px 8px;border:0;border-radius:9px;background:var(--bg2);color:var(--blue-d);font:550 12px/1.2 system-ui,sans-serif;cursor:pointer}
+.wf-arrived-replay .ms{font-size:20px}
 .wf-arrived-feedback {
   display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:0 8px;
   border-top:1px solid var(--line);padding:1px 10px 1px 16px;
@@ -769,7 +770,7 @@ body.dir .wf-chat-root{bottom:calc(min(var(--sheetH, 28vh), 40vh) + 14px);right:
 .wf-thumb.picked{opacity:1;background:var(--bg2);color:var(--blue-d)}
 .wf-arrived button:focus-visible{outline:2px solid var(--blue-d);outline-offset:2px}
 @media (hover:hover){
-  .wf-arrived-explore:hover,.wf-thumb:not(:disabled):hover{background:var(--bg2)}
+  .wf-arrived-explore:hover,.wf-thumb:not(:disabled):hover,.wf-arrived-replay:hover{background:var(--line)}
   .wf-arrived-actions .wf-arrived-done:hover{background:#1456b1}
 }
 @media (prefers-reduced-motion:no-preference){
@@ -781,6 +782,9 @@ body.dir .wf-chat-root{bottom:calc(min(var(--sheetH, 28vh), 40vh) + 14px);right:
 }
 @media(max-width:350px){
   .wf-arrived-actions{grid-template-columns:minmax(0,1fr)}
+  .wf-arrived-header{gap:8px;padding-inline:12px}
+  .wf-arrived-replay-label{display:none}
+  .wf-arrived-replay{min-width:38px}
 }
 
 /* Optional world-anchored category labels over the existing Matterport iframe. */
