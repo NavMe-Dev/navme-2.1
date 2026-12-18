@@ -4083,6 +4083,8 @@ function wfDbg(level, source, message, meta) {
     window.wfHideArrivalCard?.();
     stopWalk();
     previewFinished = false;
+    const dock = $("mpDock");
+    if (dock) dock.hidden = false;
     setStatus("Preparing preview…");
     try { await startRoutePlayback(0, 0, 0); }
     catch (error) { setStatus("The preview couldn't restart. Please try again.", true); console.warn("[Tour] replay failed", error); }
