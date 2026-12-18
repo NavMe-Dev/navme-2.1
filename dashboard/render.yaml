@@ -49,6 +49,10 @@ services:
         value: https://kzpvhzyefdtrtidrbuxb.supabase.co
       - key: VITE_SUPABASE_ANON_KEY
         value: eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6Imt6cHZoenllZmR0cnRpZHJidXhiIiwicm9sZSI6ImFub24iLCJpYXQiOjE3OTIwNjMxNDgsImV4cCI6MjEwNzYzOTE0OH0.ys2Jq14Y_70KgvKT8HY3IbsvsPrN3mGpNp-4MOrOb3c
+      - key: VITE_STORAGE_SUPABASE_URL
+        value: https://kzpvhzyefdtrtidrbuxb.supabase.co
+      - key: VITE_STORAGE_SUPABASE_ANON_KEY
+        value: eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6Imt6cHZoenllZmR0cnRpZHJidXhiIiwicm9sZSI6ImFub24iLCJpYXQiOjE3OTIwNjMxNDgsImV4cCI6MjEwNzYzOTE0OH0.ys2Jq14Y_70KgvKT8HY3IbsvsPrN3mGpNp-4MOrOb3c
       - key: VITE_MATTERPORT_SDK_KEY
         value: fmr32iuwx1at7aua4tq0gk9ad
       - key: VITE_NAVME_STANDALONE

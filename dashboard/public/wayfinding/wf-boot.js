@@ -95,8 +95,8 @@
     }
     const cfg = await J(join(base, "config.json"));
     try {
-      const sbUrl = "https://somapziltsuylyaudxex.supabase.co/rest/v1";
-      const sbKey = "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6InNvbWFwemlsdHN1eWx5YXVkeGV4Iiwicm9sZSI6ImFub24iLCJpYXQiOjE3OTYxODk1NzgsImV4cCI6MjExMTc2NTU3OH0.4Ewy_MQDJ5Ms0IyQQ68H5K9Ik4riazHq5e-XhOLT_rY";
+      const sbUrl = "https://kzpvhzyefdtrtidrbuxb.supabase.co/rest/v1";
+      const sbKey = "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6Imt6cHZoenllZmR0cnRpZHJidXhiIiwicm9sZSI6ImFub24iLCJpYXQiOjE3OTIwNjMxNDgsImV4cCI6MjEwNzYzOTE0OH0.ys2Jq14Y_70KgvKT8HY3IbsvsPrN3mGpNp-4MOrOb3c";
       window.WF_SUPABASE = { url: sbUrl, anonKey: sbKey, navmeshProject: "Uncc_Navme", buildingSlug: "uncc-main-campus" };
       const hdrs = { apikey: sbKey, Authorization: "Bearer " + sbKey };
       // Always prefer the platform's building-scoped projection. Querying the
