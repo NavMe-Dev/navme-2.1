@@ -33,7 +33,7 @@ if(q.get("mp")==="1")q.delete("mp");
 if(q.get("tourProvider")==="navme")q.delete("tourProvider");
 history.replaceState(history.state,"",u.pathname+u.search+u.hash);
 }
-if(p.indexOf("/unc-charlotte/")===0)q.delete("floor");
+if(p.indexOf("/unc-charlotte/")===0&&q.has("floor")){q.delete("floor");history.replaceState(history.state,"",u.pathname+u.search+u.hash);}
 })();
 window.WFQuery=function(){var q=new URLSearchParams(location.search),p=location.pathname.replace(/\/$/,"")||"/",a=window.WF_ROUTE_ALIASES[p];if(!a&&p.indexOf("/unc-charlotte/")===0){a=window.WF_ROUTE_ALIASES["/unc-charlotte"];var slug=decodeURIComponent(p.slice("/unc-charlotte/".length));if(slug)q.set("poiSlug",slug);}if(a)Object.keys(a).forEach(function(k){if(!q.has(k))q.set(k,a[k]);});return q;};
 </script>
@@ -449,8 +449,8 @@ if(WFQuery().get("mp")==="1"){
 <script src="threed_nav.js?v=arrival-replay1"></script>
 <script src="wf_chat.js?v=20261116nofloors1"></script>
 <script src="explore.js?v=20261116nofloors1"></script>
-<script src="campus-directory.js?v=content-languages1"></script>
-<script src="ui.js?v=poi-loading1"></script>
+<script src="campus-directory.js?v=campus-buildings2"></script>
+<script src="ui.js?v=campus-buildings2"></script>
 <script src="weather.js?v=20261116nochipmenu1"></script>
 </body>
 </html>

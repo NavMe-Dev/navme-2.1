@@ -183,8 +183,10 @@ function wfDbg(level, source, message, meta) {
     return Math.max(32,innerHeight-drawerTopLimit()-bottom);
   }
   function campusBuildingRow(key, label, count) {
-    const photo = directory.buildingPhoto(key);
-    return `<button type="button" class="campus-building-row" data-category="${esc(key)}">
+    const pattern = directory.buildings.find(building => building[0] === key)?.[2];
+    const poi = POIS.find(place => pattern?.test((place.base_name || place.name || '').trim()));
+    const photo = poi && window.MpPreview?.poiCameraImage?.(poi.id)?.url;
+    return `<button type="button" class="campus-building-row" data-category="${esc(key)}" ${poi ? `data-preview-poi="${esc(poi.id)}"` : ''}>
       <span class="campus-building-icon"><span class="ms" aria-hidden="true">apartment</span>
         ${photo ? `<img src="${esc(photo)}" width="56" height="36" alt="" decoding="async">` : ""}
       </span>
@@ -314,10 +316,18 @@ function wfDbg(level, source, message, meta) {
       if (!image) return;
       panel.querySelectorAll('[data-preview-poi]').forEach(card => {
         if (card.dataset.previewPoi !== String(event.detail.id)) return;
-        const host = card.querySelector('.overview-card-photo, .directory-photo');
+        const host = card.querySelector('.overview-card-photo, .directory-photo, .campus-building-icon');
+        if (!host) return;
         let img = host.querySelector('img');
         if (!img) { img = document.createElement('img'); img.alt = byId[event.detail.id]?.name || ''; img.decoding = 'async'; host.append(img); }
         img.hidden = false; img.src = image;
+      });
+    });
+    window.addEventListener('mp-background-ready', () => {
+      if (!panel || panel.hidden || !previewObserver) return;
+      panel.querySelectorAll('[data-preview-poi]').forEach(card => {
+        previewObserver.unobserve(card);
+        previewObserver.observe(card);
       });
     });
     const directoryFilters = (items) => ({
@@ -511,7 +521,7 @@ function wfDbg(level, source, message, meta) {
         for (const entry of entries) {
           if (!entry.isIntersecting || panel.hidden || collapsed) continue;
           const poi = byId[entry.target.dataset.previewPoi];
-          if (poi) window.MpPreview?.preparePoiCameraImage?.(poi, {publishedOnly:isCampus(), isRelevant:() => {
+          if (poi) window.MpPreview?.preparePoiCameraImage?.(poi, {publishedOnly:isCampus() && !entry.target.classList.contains('campus-building-row'), isRelevant:() => {
             if (!entry.target.isConnected || panel.hidden || collapsed) return false;
             const a=entry.target.getBoundingClientRect(),b=panel.getBoundingClientRect();
             return a.bottom>b.top && a.top<b.bottom;
@@ -806,13 +816,28 @@ function wfDbg(level, source, message, meta) {
 
 
   // ---------------- deep links ----------------
+  function slugifyPlaceName(name) {
+    return String(name || "").trim().normalize("NFKD").replace(/[\u0300-\u036f]/g, "").toLowerCase()
+      .replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "");
+  }
+  function publicPoiBaseSlug(place) {
+    if (!place) return "";
+    const english = {...place, name:place.base_name || place.names?.en || place.name};
+    return slugifyPlaceName(isCampus() ? directory.placeName(english) : (english.display_name || english.name));
+  }
   function publicPoiSlug(place) {
-    return place && place.name ? String(place.name).trim().toLowerCase()
-      .replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "") : "";
+    const base = publicPoiBaseSlug(place);
+    if (!base) return "";
+    const matches = POIS.filter(candidate => publicPoiBaseSlug(candidate) === base);
+    return matches.length > 1 ? `${base}--${encodeURIComponent(String(place.id))}` : base;
   }
   function poiFromPublicSlug(slug) {
-    const wanted = String(slug || "").trim().toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "");
-    return wanted ? (POIS || []).find(place => publicPoiSlug(place) === wanted) || null : null;
+    const wanted = String(slug || "").trim().toLowerCase();
+    if (!wanted) return null;
+    // Match current readable links first, then preserve old raw-name links.
+    return POIS.find(place => publicPoiSlug(place).toLowerCase() === wanted)
+      || POIS.find(place => slugifyPlaceName(place.base_name || place.name) === slugifyPlaceName(wanted))
+      || null;
   }
   async function applyDeepLink() {
     const q = pageQuery();
@@ -901,9 +926,11 @@ function wfDbg(level, source, message, meta) {
     // Only preserve non-default view state needed to reopen the same place.
     const floor = wf.currentFloor();
     const defaultFloor = wf.cfg?.default_floor || "";
-    if (floor && floor !== defaultFloor) P.set("floor", floor);
-    if (wf.style && wf.style !== "map") P.set("style", wf.style);
-    if (wf.is3D()) P.set("view", "3d");
+    if (!shortPlace) {
+      if (floor && floor !== defaultFloor) P.set("floor", floor);
+      if (wf.style && wf.style !== "map") P.set("style", wf.style);
+      if (wf.is3D()) P.set("view", "3d");
+    }
     return u.toString();
   }
   function copyText(url) {
@@ -1500,6 +1527,12 @@ function wfDbg(level, source, message, meta) {
       : `<h1 class="pname">${esc(t("viewer.allCategories") || "All")}</h1><ul class="category-directory">${rows}</ul>`, state || "half");
     $("sheet").classList.add("category-list");
     $("sheetBody").querySelectorAll(".campus-building-icon img").forEach(img => { img.onerror = () => { img.hidden = true; }; });
+    if (campusPicker) {
+      $("sheetBody").querySelectorAll('.campus-building-row[data-preview-poi]').forEach(row => {
+        const poi = byId[row.dataset.previewPoi];
+        if (poi) window.MpPreview?.preparePoiCameraImage?.(poi, {isRelevant:() => row.isConnected});
+      });
+    }
     $("sheetBody").querySelectorAll("[data-category]").forEach(button => {
       button.onclick = () => {
         const key = button.dataset.category;
@@ -1782,6 +1815,16 @@ function wfDbg(level, source, message, meta) {
   }
   let cardPhotoObserver=null;
   window.addEventListener('wf-poi-camera-image',event=>{
+    document.querySelectorAll('.campus-building-row[data-preview-poi]').forEach(row => {
+      if (row.dataset.previewPoi !== String(event.detail?.id)) return;
+      const url = window.MpPreview?.poiCameraImage?.(event.detail.id)?.url;
+      const host = row.querySelector('.campus-building-icon');
+      if (!url || !host) return;
+      let img = host.querySelector('img');
+      if (!img) { img = document.createElement('img'); img.alt = ''; img.decoding = 'async'; host.appendChild(img); }
+      img.hidden = false;
+      img.src = url;
+    });
     document.querySelectorAll('[data-explore-poi]').forEach(card=>{
       if(card.dataset.explorePoi!==event.detail?.id)return;
       const photo=window.MpPreview?.poiCameraImage?.(event.detail.id),host=card.querySelector('.explore-photo');
