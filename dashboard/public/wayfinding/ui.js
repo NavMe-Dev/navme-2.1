@@ -878,7 +878,12 @@ function wfDbg(level, source, message, meta) {
     if (wf.lastLoc && ((kind === "dir" && from === "me") || opts.includeMe)) {
       P.set("me", [wf.lastLoc.lon.toFixed(7), wf.lastLoc.lat.toFixed(7), wf.lastLoc.floor].join(","));
     }
-    P.set("floor", wf.currentFloor()); P.set("style", wf.style || "map");
+    // Keep share links compact: map style and the default floor are implicit.
+    // Only preserve non-default view state needed to reopen the same place.
+    const floor = wf.currentFloor();
+    const defaultFloor = wf.cfg?.default_floor || "";
+    if (floor && floor !== defaultFloor) P.set("floor", floor);
+    if (wf.style && wf.style !== "map") P.set("style", wf.style);
     if (wf.is3D()) P.set("view", "3d");
     return u.toString();
   }

@@ -26,9 +26,7 @@
 window.WF_ROUTE_ALIASES={"/gcu-omr":{b:"gcu",mp:"1"},"/unc-charlotte":{b:"uncc-main-campus",mp:"1"},"/uncc":{b:"uncc-main-campus",mp:"1",tourProvider:"navme"}};
 // Canonical public URL; retain explicit editor and shared-route links.
 (function(){var u=new URL(location.href),p=u.pathname.replace(/\/$/,""),q=u.searchParams;
-if((p==="/uncc"||p==="/unc-charlotte"||((p==="/wayfinding"||p==="")&&q.get("b")==="uncc-main-campus"))&&
-Array.from(q.keys()).every(function(k){return ["mp","b","tourProvider"].includes(k);})&&
-(!q.has("tourProvider")||q.get("tourProvider")==="navme")&&(!q.has("b")||q.get("b")==="uncc-main-campus"))
+if(p==="/uncc")
 history.replaceState(history.state,"","/unc-charlotte"+u.hash);
 })();
 window.WFQuery=function(){var q=new URLSearchParams(location.search),p=location.pathname.replace(/\/$/,"")||"/",a=window.WF_ROUTE_ALIASES[p];if(a)Object.keys(a).forEach(function(k){if(!q.has(k))q.set(k,a[k]);});return q;};
