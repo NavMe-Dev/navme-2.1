@@ -3,7 +3,7 @@
 // decluttered room labels, clickable sweep markers and tags. Falls back to legacy dollhouse.bin if dh2.json is missing.
 import * as THREE from './vendor/three.module.min.js';
 import {createOverheadRoute} from './overhead-route.js?v=instruction-progress3';
-import {addEsriOverview} from './esri-overview.js?v=building-click-details1';
+import {addEsriOverview} from './esri-overview.js?v=wayback-20261118';
 import {frameCampusOverview,frameMarkersInViewport} from './campus-geometry.js';
 import {groupMapPoints} from './marker-groups.js';
 import {loadCampusOverview} from './campus-overview.js';
@@ -111,7 +111,7 @@ export async function createDollhouse(host,{assetUrl,M,S,ROOMS,PLAN,onSweep,onTa
     const p=new THREE.Points(g,mat);p.frustumCulled=false;ptsGroup.add(p);stats.points+=n;}
   let rest=Promise.resolve();
   if(overview){
-    stats.file=satellite?'esri-street-map':'campus-overview';stats.firstChunkMs=Math.round(performance.now()-t0);
+    stats.file=satellite?'esri-world-imagery-wayback':'campus-overview';stats.firstChunkMs=Math.round(performance.now()-t0);
     bb.copy(overview.bounds);if(overview.ready)rest=overview.ready;
     cam.fov=64;cam.updateProjectionMatrix();
   }else if(info){

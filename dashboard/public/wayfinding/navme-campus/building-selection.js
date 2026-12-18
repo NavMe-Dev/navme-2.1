@@ -16,7 +16,7 @@ const aliases = {
 export async function createBuildingSelection(scene, host, camera, project, z, onSelect) {
   const [response, roofs] = await Promise.all([
     fetch(new URL('./building-footprints.json', import.meta.url)),
-    fetch(new URL('./building-roof-outlines.json?v=roof-alignment1', import.meta.url))
+    fetch(new URL('./building-roof-outlines.json?v=wayback-20261118', import.meta.url))
       .then(response => response.ok ? response.json() : null).catch(() => null),
   ]);
   if (!response.ok) throw new Error('Building outlines unavailable');
@@ -34,11 +34,18 @@ export async function createBuildingSelection(scene, host, camera, project, z, o
   label.style.cssText = 'position:absolute;z-index:5;pointer-events:none;background:#fff;color:#172a32;border:1px solid #1976f3;border-radius:6px;padding:6px 9px;font:600 12px system-ui;box-shadow:0 2px 8px #0004;max-width:200px';
   label.hidden = true;
   host.appendChild(label);
-  const credit = document.createElement('a');
-  credit.href = data.sourceUrl; credit.target = '_blank'; credit.rel = 'noopener';
-  credit.textContent = roofNames.size ? 'Roof outlines: Esri imagery · Footprints: © OpenStreetMap' : 'Building outlines © OpenStreetMap';
-  credit.style.cssText = 'position:absolute;bottom:2px;left:4px;z-index:4;font:10px system-ui;color:#333;background:#fffd;padding:1px 3px';
-  host.appendChild(credit);
+  const credits = document.createElement('div');
+  credits.style.cssText = 'position:absolute;bottom:2px;left:4px;z-index:4;font:10px system-ui;color:#333;background:#fffd;padding:1px 3px';
+  const imageryCredit = document.createElement('a');
+  imageryCredit.href = 'https://www.arcgis.com/home/item.html?id=83b1b21c156f4c62a6dc0d90b088879c';
+  imageryCredit.target = '_blank'; imageryCredit.rel = 'noopener';
+  imageryCredit.textContent = 'Imagery: Esri, Vantor and contributors';
+  imageryCredit.title = 'Esri World Imagery Wayback, November 18, 2026. UNC Charlotte imagery captured April 22, 2026.';
+  const footprintCredit = document.createElement('a');
+  footprintCredit.href = data.sourceUrl; footprintCredit.target = '_blank'; footprintCredit.rel = 'noopener';
+  footprintCredit.textContent = 'Footprints: © OpenStreetMap';
+  credits.append(imageryCredit, ' · ', footprintCredit);
+  host.appendChild(credits);
   for (const building of selectionOutlines) {
     const points = building.ring.map(([lon, lat]) => project(lon, lat));
     const shape = new THREE.Shape(points.map(p => new THREE.Vector2(p.x, p.y)));
