@@ -7,26 +7,19 @@ window.CampusDirectory = (() => {
     ['mebane building','Mebane Hall',/^mebane\s+building$/i],
     ['woodward building','Woodward Hall',/^woodward building$/i],
     ['friday building','Friday Building',/^friday building$/i],
+    ['lynch hall','Lynch Hall',/^lynch hall(?: residence)?$/i],
+    ['atkins library','J. Murrey Atkins Library',/\batkins library$/i],
   ];
   const landmarks = [
     ['Hostel - Lynch Hall', /^lynch hall(?: residence)?$/i, 'building2'],
     ['J. Murrey Atkins Library', /\batkins library$/i, 'book-open'],
   ];
-  const buildingPhotos = {
-    'student union':'student-union',
-    'university recreation center':'urec',
-    'chhs center':'chhs',
-    'mebane building':'mebane',
-    'woodward building':'woodward',
-    'friday building':'friday',
-  };
-  function buildingPhoto(key) {
-    const file = buildingPhotos[key];
-    return file ? 'img/campus-buildings/' + file + '.webp' : '';
-  }
   const normalize = text => String(text || '').normalize('NFKD').toLowerCase()
     .replace(/\p{M}|['’]/gu,'').replace(/[^\p{L}\p{N}]+/gu,' ').trim();
   function building(p) {
+    const name = String(p.base_name || p.name || '').trim();
+    const landmark = buildings.slice(-2).find(([, , pattern]) => pattern.test(name));
+    if (landmark) return landmark[0];
     if (p.id === 'dept-economics-entry') return 'friday building';
     if (p.id === 'dept-biological-sciences-entry') return 'woodward building';
     if (/^(dept-|mebane-)/.test(p.id)) return 'mebane building';
@@ -168,5 +161,5 @@ window.CampusDirectory = (() => {
       return hits.sort((a,b)=>rank(a)-rank(b)).slice(0,limit).map(r=>r.p);
     };
   }
-  return {buildings,landmarks,buildingPhoto,building,nearby,kind,placeName,withoutRoomSuffix,placeFloor,locationDetail,index};
+  return {buildings,landmarks,building,nearby,kind,placeName,withoutRoomSuffix,placeFloor,locationDetail,index};
 })();

@@ -18,3 +18,5 @@ if (!(window.WFQuery ? WFQuery() : new URLSearchParams(location.search)).has("mp
 
 // Client SDK key for this deployment; retained when localhost injects its API base.
 window.WF_CONFIG.matterportSdkKey = "fmr32iuwx1at7aua4tq0gk9ad";
+window.WF_CONFIG.storageUrl = "https://kzpvhzyefdtrtidrbuxb.supabase.co";
+window.WF_CONFIG.storageAnonKey = "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6Imt6cHZoenllZmR0cnRpZHJidXhiIiwicm9sZSI6ImFub24iLCJpYXQiOjE3OTIwNjMxNDgsImV4cCI6MjEwNzYzOTE0OH0.ys2Jq14Y_70KgvKT8HY3IbsvsPrN3mGpNp-4MOrOb3c";

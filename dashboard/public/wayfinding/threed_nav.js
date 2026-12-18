@@ -1427,6 +1427,7 @@
     return d <= ARRIVE_RADIUS_M;
   }
 
+  let replayRoute = null;
   function showArrived() {
     if (arrivedShown) return;
     arrivedShown = true;
@@ -1446,6 +1447,11 @@
         name: destName || "", context: "walkthrough_wayfinding",
         fromName: fromName || "", toName: destName || "",
         onDone: function () { window.ThreeDNav.close(); },
+        replayLabel: "Replay walkthrough",
+        onReplay: function () {
+          window.ThreeDNav.close();
+          return window.ThreeDNav.open(replayRoute);
+        },
       });
       return;
     }
@@ -2486,6 +2492,7 @@
   }
 
   async function open(route) {
+    replayRoute = route;
     const pendingOpen = ++openGen;
     const uncc = window.UnccScanExclusions?.isCurrentCampus();
     if (uncc && !window.MpPreview?.getLiveConnection(true)) {

@@ -183,8 +183,10 @@ function wfDbg(level, source, message, meta) {
     return Math.max(32,innerHeight-drawerTopLimit()-bottom);
   }
   function campusBuildingRow(key, label, count) {
-    const photo = directory.buildingPhoto(key);
-    return `<button type="button" class="campus-building-row" data-category="${esc(key)}">
+    const pattern = directory.buildings.find(building => building[0] === key)?.[2];
+    const poi = POIS.find(place => pattern?.test((place.base_name || place.name || '').trim()));
+    const photo = poi && window.MpPreview?.poiCameraImage?.(poi.id)?.url;
+    return `<button type="button" class="campus-building-row" data-category="${esc(key)}" ${poi ? `data-preview-poi="${esc(poi.id)}"` : ''}>
       <span class="campus-building-icon"><span class="ms" aria-hidden="true">apartment</span>
         ${photo ? `<img src="${esc(photo)}" width="56" height="36" alt="" decoding="async">` : ""}
       </span>
@@ -314,10 +316,18 @@ function wfDbg(level, source, message, meta) {
       if (!image) return;
       panel.querySelectorAll('[data-preview-poi]').forEach(card => {
         if (card.dataset.previewPoi !== String(event.detail.id)) return;
-        const host = card.querySelector('.overview-card-photo, .directory-photo');
+        const host = card.querySelector('.overview-card-photo, .directory-photo, .campus-building-icon');
+        if (!host) return;
         let img = host.querySelector('img');
         if (!img) { img = document.createElement('img'); img.alt = byId[event.detail.id]?.name || ''; img.decoding = 'async'; host.append(img); }
         img.hidden = false; img.src = image;
+      });
+    });
+    window.addEventListener('mp-background-ready', () => {
+      if (!panel || panel.hidden || !previewObserver) return;
+      panel.querySelectorAll('[data-preview-poi]').forEach(card => {
+        previewObserver.unobserve(card);
+        previewObserver.observe(card);
       });
     });
     const directoryFilters = (items) => ({
@@ -511,7 +521,7 @@ function wfDbg(level, source, message, meta) {
         for (const entry of entries) {
           if (!entry.isIntersecting || panel.hidden || collapsed) continue;
           const poi = byId[entry.target.dataset.previewPoi];
-          if (poi) window.MpPreview?.preparePoiCameraImage?.(poi, {publishedOnly:isCampus(), isRelevant:() => {
+          if (poi) window.MpPreview?.preparePoiCameraImage?.(poi, {publishedOnly:isCampus() && !entry.target.classList.contains('campus-building-row'), isRelevant:() => {
             if (!entry.target.isConnected || panel.hidden || collapsed) return false;
             const a=entry.target.getBoundingClientRect(),b=panel.getBoundingClientRect();
             return a.bottom>b.top && a.top<b.bottom;
@@ -806,11 +816,34 @@ function wfDbg(level, source, message, meta) {
 
 
   // ---------------- deep links ----------------
+  function slugifyPlaceName(name) {
+    return String(name || "").trim().normalize("NFKD").replace(/[\u0300-\u036f]/g, "").toLowerCase()
+      .replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "");
+  }
+  function publicPoiBaseSlug(place) {
+    if (!place) return "";
+    const english = {...place, name:place.base_name || place.names?.en || place.name};
+    return slugifyPlaceName(isCampus() ? directory.placeName(english) : (english.display_name || english.name));
+  }
+  function publicPoiSlug(place) {
+    const base = publicPoiBaseSlug(place);
+    if (!base) return "";
+    const matches = POIS.filter(candidate => publicPoiBaseSlug(candidate) === base);
+    return matches.length > 1 ? `${base}--${encodeURIComponent(String(place.id))}` : base;
+  }
+  function poiFromPublicSlug(slug) {
+    const wanted = String(slug || "").trim().toLowerCase();
+    if (!wanted) return null;
+    // Match current readable links first, then preserve old raw-name links.
+    return POIS.find(place => publicPoiSlug(place).toLowerCase() === wanted)
+      || POIS.find(place => slugifyPlaceName(place.base_name || place.name) === slugifyPlaceName(wanted))
+      || null;
+  }
   async function applyDeepLink() {
     const q = pageQuery();
     const style = q.get("style") || (document.body.classList.contains("hc") ? "dark" : "map");
     await setStyle(style);
-    if (q.get("floor")) wf.setFloor(q.get("floor"));
+    if (q.get("floor") && !q.get("poiSlug")) wf.setFloor(q.get("floor"));
     if (q.get("me")) { const [lon, lat, F] = q.get("me").split(","); if (F) wf.setFloor(F); wf.localizeAt(+lon, +lat); onLocalized(wf.lastLoc, true); }
     if (q.get("mode") === "stepfree") S.stepFree = true;
     const meetingParams = new URLSearchParams(location.hash.slice(1));
@@ -833,7 +866,7 @@ function wfDbg(level, source, message, meta) {
         return;
       } catch(error) { toast(error.message || 'Invalid meeting link'); }
     }
-    const to = byId[q.get("to")], fromK = q.get("from");
+    const to = byId[q.get("to")] || poiFromPublicSlug(q.get("poiSlug")), fromK = q.get("from");
     if (to && fromK) { S.to = to; S.from = fromK === "me" ? "me" : byId[fromK] || null; openDirections(); }
     else if (to) selectPlace(to, { fly: true });
     else {
@@ -876,6 +909,16 @@ function wfDbg(level, source, message, meta) {
     } else if (kind === "place" && place && place !== "me") {
       P.set("to", place.id);
     }
+    // Use a readable public POI path for UNC Charlotte place links while
+    // retaining the UUID internally for lookup and routing.
+    const shortPlace = kind === "place" ? place : (kind === "dir" && !from ? to : null);
+    if (shortPlace && venueSlug() === "uncc-main-campus") {
+      const slug = publicPoiSlug(shortPlace);
+      if (slug) {
+        u.pathname = "/unc-charlotte/" + encodeURIComponent(slug);
+        P.delete("to");
+      }
+    }
     if (wf.lastLoc && ((kind === "dir" && from === "me") || opts.includeMe)) {
       P.set("me", [wf.lastLoc.lon.toFixed(7), wf.lastLoc.lat.toFixed(7), wf.lastLoc.floor].join(","));
     }
@@ -883,9 +926,11 @@ function wfDbg(level, source, message, meta) {
     // Only preserve non-default view state needed to reopen the same place.
     const floor = wf.currentFloor();
     const defaultFloor = wf.cfg?.default_floor || "";
-    if (floor && floor !== defaultFloor) P.set("floor", floor);
-    if (wf.style && wf.style !== "map") P.set("style", wf.style);
-    if (wf.is3D()) P.set("view", "3d");
+    if (!shortPlace) {
+      if (floor && floor !== defaultFloor) P.set("floor", floor);
+      if (wf.style && wf.style !== "map") P.set("style", wf.style);
+      if (wf.is3D()) P.set("view", "3d");
+    }
     return u.toString();
   }
   function copyText(url) {
@@ -1482,6 +1527,12 @@ function wfDbg(level, source, message, meta) {
       : `<h1 class="pname">${esc(t("viewer.allCategories") || "All")}</h1><ul class="category-directory">${rows}</ul>`, state || "half");
     $("sheet").classList.add("category-list");
     $("sheetBody").querySelectorAll(".campus-building-icon img").forEach(img => { img.onerror = () => { img.hidden = true; }; });
+    if (campusPicker) {
+      $("sheetBody").querySelectorAll('.campus-building-row[data-preview-poi]').forEach(row => {
+        const poi = byId[row.dataset.previewPoi];
+        if (poi) window.MpPreview?.preparePoiCameraImage?.(poi, {isRelevant:() => row.isConnected});
+      });
+    }
     $("sheetBody").querySelectorAll("[data-category]").forEach(button => {
       button.onclick = () => {
         const key = button.dataset.category;
@@ -1764,6 +1815,16 @@ function wfDbg(level, source, message, meta) {
   }
   let cardPhotoObserver=null;
   window.addEventListener('wf-poi-camera-image',event=>{
+    document.querySelectorAll('.campus-building-row[data-preview-poi]').forEach(row => {
+      if (row.dataset.previewPoi !== String(event.detail?.id)) return;
+      const url = window.MpPreview?.poiCameraImage?.(event.detail.id)?.url;
+      const host = row.querySelector('.campus-building-icon');
+      if (!url || !host) return;
+      let img = host.querySelector('img');
+      if (!img) { img = document.createElement('img'); img.alt = ''; img.decoding = 'async'; host.appendChild(img); }
+      img.hidden = false;
+      img.src = url;
+    });
     document.querySelectorAll('[data-explore-poi]').forEach(card=>{
       if(card.dataset.explorePoi!==event.detail?.id)return;
       const photo=window.MpPreview?.poiCameraImage?.(event.detail.id),host=card.querySelector('.explore-photo');
@@ -1796,6 +1857,43 @@ function wfDbg(level, source, message, meta) {
     return data?.building === building ? data.pois?.[String(p?.id)] : null;
   }
 
+  let poiLoadingRequest = 0;
+  function focusSelectedPlace(p, face, instant) {
+    const request = ++poiLoadingRequest;
+    const wrapper = $("mpFrame")?.parentElement;
+    let overlay = $("poiLoading");
+    if (!overlay && wrapper) {
+      overlay = document.createElement("div");
+      overlay.id = "poiLoading";
+      overlay.className = "poi-loading";
+      overlay.setAttribute("role", "status");
+      overlay.setAttribute("aria-live", "polite");
+      overlay.innerHTML = '<span class="poi-loading-spinner" aria-hidden="true"></span><span class="poi-loading-message"></span>';
+      wrapper.appendChild(overlay);
+    }
+    if (overlay) {
+      overlay.hidden = false;
+      overlay.querySelector(".poi-loading-message").textContent = `Opening ${placeLabel(p)}…`;
+    }
+    const timeout = setTimeout(() => {
+      if (request !== poiLoadingRequest || !overlay) return;
+      overlay.querySelector(".poi-loading-message").textContent = "Still loading the location…";
+    }, 8000);
+    const operation = p.is_scan_point && window.MpPreview.restoreScanPoint
+      ? window.MpPreview.restoreScanPoint(p, p.rotation)
+      : window.MpPreview.focusPoi
+        ? window.MpPreview.focusPoi(p, {legacyFace:face, instant})
+        : window.MpPreview.focusAt({x:p.x, y:p.y, z:p.z}, face);
+    Promise.resolve(operation).then(success => {
+      if (success === false && request === poiLoadingRequest) toast("Could not open this location. Please try again.");
+    }).catch(error => {
+      console.warn("[Wayfinding] Could not open location", error);
+      if (request === poiLoadingRequest) toast("Could not open this location. Please try again.");
+    }).finally(() => {
+      clearTimeout(timeout);
+      if (request === poiLoadingRequest && overlay) overlay.hidden = true;
+    });
+  }
   let overviewDetails=false;
   function selectPlace(p, o = {}) {
     if (S.mode !== "place") overviewDetails = document.body.classList.contains("overview-directory-visible");
@@ -1860,9 +1958,7 @@ function wfDbg(level, source, message, meta) {
       // Fly the live, draggable Matterport background to this POI, facing its curated
       // "look here" direction — this IS the 360° view, no separate static photo needed.
       const face = (p.expected_x != null) ? { x: p.expected_x, y: p.expected_y, z: p.expected_z } : { x: p.x, y: p.y, z: p.z };
-      if (p.is_scan_point && window.MpPreview.restoreScanPoint) window.MpPreview.restoreScanPoint(p,p.rotation);
-      else if (window.MpPreview.focusPoi) window.MpPreview.focusPoi(p, { legacyFace: face, instant:document.body.classList.contains("overview-directory-visible") });
-      else window.MpPreview.focusAt({ x: p.x, y: p.y, z: p.z }, face);
+      focusSelectedPlace(p, face, document.body.classList.contains("overview-directory-visible"));
     }
   }
   function markPlace(p) {
@@ -2893,6 +2989,8 @@ function wfDbg(level, source, message, meta) {
         name: S.to ? placeLabel(S.to) : "", context: "start_preview",
         fromName: nameOf(S.from), toName: nameOf(S.to),
         onDone: () => exitNav(),
+        onReplay: () => { exitNav(); return startNav(); },
+        replayLabel: "Replay walkthrough",
       });
     } else {
       toast(t("viewer.destinationReached") || "Destination reached");
@@ -3877,6 +3975,14 @@ function wfDbg(level, source, message, meta) {
     const destination = byId[event.detail?.destinationPoiId] || S.to;
     showArrivalCard({context:'tour_interior',place:destination,name:destination ? placeLabel(destination) : event.detail?.toName,
       fromName:event.detail?.fromName || nameOf(S.from),toName:event.detail?.toName || nameOf(S.to),
+      replayLabel:'Replay preview',
+      onReplay:()=>{
+        if(journey && journey.stops.length>2){
+          window.MpPreview?.close?.();
+          journey.index=0;journey.autoPreview=true;journeyPreviewPending=true;
+          runJourneyLeg();
+        }else return window.MpPreview?.replayWalk?.();
+      },
       onDone: () => window.MpPreview?.close?.()});
   });
 
@@ -4385,6 +4491,7 @@ function wfDbg(level, source, message, meta) {
             <h2 class="wf-arrived-title" id="wfArrivedTitle">${esc(arrivalTitle)}</h2>
             ${destination ? `<p id="wfArrivedDestination" class="wf-arrived-destination">${esc(destination)}</p>` : ""}
           </div>
+          ${opts.onReplay ? `<button class="wf-arrived-replay" type="button" aria-label="${esc(opts.replayLabel)}" title="${esc(opts.replayLabel)}"><span class="ms" aria-hidden="true">replay</span><span class="wf-arrived-replay-label">${esc(opts.replayLabel)}</span></button>` : ""}
         </header>
         <div class="wf-arrived-actions">
           <button class="wf-arrived-done" type="button" autofocus>Plan another route<span class="ms" aria-hidden="true">arrow_forward</span></button>
@@ -4434,6 +4541,14 @@ function wfDbg(level, source, message, meta) {
       }
     }
     el.querySelector(".wf-arrived-done").onclick = () => leaveArrival(true);
+    const replay = el.querySelector(".wf-arrived-replay");
+    if (replay) replay.onclick = () => {
+      hideArrivalCard();
+      Promise.resolve(opts.onReplay()).catch(error => {
+        console.warn("[Wayfinding] Could not replay route", error);
+        toast("Could not restart the route. Please try again.");
+      });
+    };
     el.querySelector(".wf-arrived-explore").onclick = () => leaveArrival(false);
     el.oncancel = event => { event.preventDefault(); leaveArrival(false); };
     document.body.classList.add("route-arrived");

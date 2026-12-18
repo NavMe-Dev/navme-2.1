@@ -8,6 +8,11 @@
   root.prepend(container);
   const reduce=matchMedia('(prefers-reduced-motion:reduce)').matches;
   const lat=Number(root.dataset.lat),lon=Number(root.dataset.lon);
+  const building=window.WFQuery?.().get('b') || window.WF_CONFIG?.building;
+  const useAprilImagery=building==='uncc-main-campus';
+  const liveImagery='https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer';
+  // Same Wayback release as navme-campus/esri-overview.js, including the April 22 campus capture.
+  const aprilTiles='https://wayback.maptiles.arcgis.com/arcgis/rest/services/World_Imagery/WMTS/1.0.0/default028mm/MapServer/tile/3692/';
   let view=null,appReady=false,mapReady=false,closed=false,failed=false,frameReady=false,handoffStarted=false;
   function finish(){
     if(closed || !appReady || !mapReady)return;
@@ -44,21 +49,29 @@
     const params=new URLSearchParams({bbox:[x-900*ratio,y-900,x+900*ratio,y+900].join(','),bboxSR:'3857',imageSR:'3857',size:'720,720',format:'jpg',f:'image'});
     atlas.onload=()=>{atlas.classList.add('ready');credit.hidden=false;mapReady=true;finish();};
     atlas.onerror=()=>{mapReady=true;finish();};
-    const exportService = 'https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/export?';
-    atlas.src=exportService+params;
+    if(useAprilImagery){
+      const level=14, tiles=2**level, halfWorld=Math.PI*metres;
+      const col=Math.floor((x+halfWorld)/(2*halfWorld)*tiles);
+      const row=Math.floor((halfWorld-y)/(2*halfWorld)*tiles);
+      atlas.src=aprilTiles+`${level}/${row}/${col}`;
+    }else{
+      atlas.src=liveImagery+'/export?'+params;
+    }
     // A network failure must not trap a ready application behind the overlay.
     setTimeout(()=>{mapReady=true;finish();},5000);
   }
   const timeout=setTimeout(fallback,9500);
   async function start(){
     try{
-      const [Map,SceneView,reactiveUtils,Basemap,TileLayer]=await new Promise((resolve,reject)=>{
-        window.require(['esri/Map','esri/views/SceneView','esri/core/reactiveUtils','esri/Basemap','esri/layers/TileLayer'],(...modules)=>resolve(modules),reject);
+      const [Map,SceneView,reactiveUtils,Basemap,TileLayer,WebTileLayer]=await new Promise((resolve,reject)=>{
+        window.require(['esri/Map','esri/views/SceneView','esri/core/reactiveUtils','esri/Basemap','esri/layers/TileLayer','esri/layers/WebTileLayer'],(...modules)=>resolve(modules),reject);
       });
       if(closed || failed)return;
-      const basemapUrl = 'https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer';
+      const imagery=useAprilImagery
+        ? new WebTileLayer({urlTemplate:aprilTiles+'{level}/{row}/{col}',copyright:'Imagery © Esri, Vantor and contributors'})
+        : new TileLayer({url:liveImagery});
       view=new SceneView({
-        container,map:new Map({basemap:new Basemap({baseLayers:[new TileLayer({url:basemapUrl})]})}),viewingMode:'global',
+        container,map:new Map({basemap:new Basemap({baseLayers:[imagery]})}),viewingMode:'global',
         camera:{position:{longitude:lon-35,latitude:lat*.6,z:22000000},tilt:0,heading:0},
         qualityProfile:'low',ui:{components:['attribution']},
         environment:{atmosphereEnabled:true,starsEnabled:false}
