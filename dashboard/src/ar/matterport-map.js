@@ -2183,7 +2183,12 @@ export async function loadMatterportMap(urlOrId, opts = {}) {
   if (!hostEl) return { ok: false, error: '3D space host not mounted' };
 
   navmeTourActive = Boolean(navmeSlug);
-  const src = navmeTourActive ? navmeMapUrl(navmeSlug, opts.minimalChrome ? 'inside' : '') : matterportShowcaseUrl(id, {
+  // The local UNCC SDK viewer includes the aligned A, B and C scan catalog.
+  // Embed only the scene; Spatial Studio owns the editing controls.
+  const combinedStudioUrl = navmeSlug === 'uncc-main-campus'
+    ? new URL('/wayfinding/navme-campus/index.html?embed=1&ui=0&mode=inside', window.location.origin).toString()
+    : '';
+  const src = navmeTourActive ? (combinedStudioUrl || navmeMapUrl(navmeSlug, opts.minimalChrome ? 'inside' : '')) : matterportShowcaseUrl(id, {
     play: true,
     useSdkKey: true,
     // Wayfinding hides the Showcase controls; the editor keeps them.
