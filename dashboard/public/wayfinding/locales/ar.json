@@ -441,7 +441,14 @@
     "photoCredits": "حقوق الصور",
     "allTypes": "جميع الأنواع",
     "unccPostalAddress": "الحرم الرئيسي لجامعة نورث كارولينا في شارلوت، 9201 University City Blvd، شارلوت، كارولينا الشمالية 28223، الولايات المتحدة",
-    "loadingUniversity": "جامعة نورث كارولينا في شارلوت"
+    "loadingUniversity": "جامعة نورث كارولينا في شارلوت",
+    "journeyLeg": "المرحلة {{current}} من {{total}}",
+    "journeyPreviewRemaining": "المتبقي لجميع المراحل · تقريبًا",
+    "journeyCalculating": "جارٍ الحساب…",
+    "journeyAllLegs": "كل المراحل",
+    "journeyCompleted": "مكتملة",
+    "journeyCurrent": "الحالية",
+    "journeyUpcoming": "القادمة"
   },
   "admin": {
     "brand": "NavMe Spatial Studio",

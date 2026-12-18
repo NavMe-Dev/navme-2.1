@@ -441,7 +441,14 @@
     "photoCredits": "图片来源",
     "allTypes": "所有类型",
     "unccPostalAddress": "北卡罗来纳大学夏洛特分校主校区，9201 University City Blvd，夏洛特，北卡罗来纳州 28223，美国",
-    "loadingUniversity": "北卡罗来纳大学夏洛特分校"
+    "loadingUniversity": "北卡罗来纳大学夏洛特分校",
+    "journeyLeg": "第 {{current}} 段，共 {{total}} 段",
+    "journeyPreviewRemaining": "所有路段剩余时间 · 预计",
+    "journeyCalculating": "计算中…",
+    "journeyAllLegs": "全部路段",
+    "journeyCompleted": "已完成",
+    "journeyCurrent": "当前",
+    "journeyUpcoming": "待行进"
   },
   "admin": {
     "brand": "NavMe Spatial Studio",

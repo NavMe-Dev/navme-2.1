@@ -441,7 +441,14 @@
     "photoCredits": "写真提供",
     "allTypes": "すべての種類",
     "unccPostalAddress": "ノースカロライナ大学シャーロット校メインキャンパス、9201 University City Blvd、シャーロット、ノースカロライナ州 28223、アメリカ合衆国",
-    "loadingUniversity": "ノースカロライナ大学シャーロット校"
+    "loadingUniversity": "ノースカロライナ大学シャーロット校",
+    "journeyLeg": "区間 {{current}} / {{total}}",
+    "journeyPreviewRemaining": "全区間の残り時間 · 目安",
+    "journeyCalculating": "計算中…",
+    "journeyAllLegs": "全区間",
+    "journeyCompleted": "完了",
+    "journeyCurrent": "現在",
+    "journeyUpcoming": "これから"
   },
   "admin": {
     "brand": "NavMe Spatial Studio",

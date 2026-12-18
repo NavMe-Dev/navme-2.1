@@ -2432,6 +2432,7 @@ function wfDbg(level, source, message, meta) {
       destinationPoiId: S.to?.id
     });
     return Object.assign({}, S.route, {
+      _journey: isJourneyLeg() && journey.autoPreview ? {state: journey.preview, index: journey.index} : null,
       _fromPoi: S.from === 'me' ? null : S.from,
       _toPoi: S.to,
       _destName: nameOf(S.to) || null,
@@ -2696,7 +2697,10 @@ function wfDbg(level, source, message, meta) {
         return;
       }
       setRouteBackground(true);
-      if (journey) journey.autoPreview=isJourneyLeg();
+      if (journey) {
+        journey.autoPreview=isJourneyLeg();
+        if(journey.autoPreview && journey.stops.length>2) prepareJourneyPreview();
+      }
       if (window.MpPreview) window.MpPreview.open(mpRoutePayload());
       else toast(t("viewer.tourUnavailable"));
     };
@@ -3830,8 +3834,31 @@ function wfDbg(level, source, message, meta) {
   let journeyDraft = [];
   let topJourneyAdding = false;
   let journeyPreviewPending = false;
+  function prepareJourneyPreview() {
+    const key=JSON.stringify([journey.stops.map(p=>p.id),journey.stepFree]);
+    if(journey.preview?.key!==key)journey.preview={key,names:journey.stops.map(placeLabel),distances:[],durations:[]};
+    const state=journey.preview;
+    state.distances[journey.index]=S.route.total_m;
+    const sdkPoint=p=>p.sdk || (Number.isFinite(p.x)&&Number.isFinite(p.y)?{x:p.x,y:p.z||0,z:-p.y}:null);
+    for(let i=journey.index+1;i<journey.stops.length-1;i++) {
+      if(state.distances[i]!=null || state.pending?.has(i))continue;
+      state.pending ||= new Set();state.pending.add(i);
+      const from=journey.stops[i],to=journey.stops[i+1],a=sdkPoint(from),b=sdkPoint(to);
+      if(!a || !b || !window.WFNav?.estimateProfile){state.pending.delete(i);continue;}
+      WFNav.estimateProfile(meetingBuilding(),a,b,journey.stepFree?'step_free':'default',from.id,to.id)
+        .then(result=>{if(result && Number.isFinite(result.total_m))state.distances[i]=result.total_m;})
+        .catch(()=>{}).finally(()=>state.pending.delete(i));
+    }
+  }
   function isJourneyLeg() { return !!journey && String(S.from?.id)===String(journey.stops[journey.index]?.id) && String(S.to?.id)===String(journey.stops[journey.index+1]?.id); }
   window.addEventListener('wf-preview-closed', () => { setRouteBackground(false); journeyPreviewPending=false; if(journey)journey.autoPreview=false; });
+  window.addEventListener('wf-preview-select-leg', event => {
+    const index=event.detail?.index;
+    if(!journey || event.detail?.key!==journey.preview?.key || !Number.isInteger(index) || index<0 || index>=journey.stops.length-1)return;
+    window.MpPreview?.close?.();
+    journey.index=index;journey.autoPreview=true;journeyPreviewPending=true;
+    runJourneyLeg();
+  });
   window.addEventListener('wf-preview-complete', event => {
     if (journey?.autoPreview && isJourneyLeg() && String(event.detail?.destinationPoiId)===String(S.to?.id)) {
       if (journey.index+2 < journey.stops.length) {

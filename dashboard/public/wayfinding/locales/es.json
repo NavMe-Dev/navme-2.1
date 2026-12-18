@@ -441,7 +441,14 @@
     "photoCredits": "Créditos de las fotos",
     "allTypes": "Todos los tipos",
     "unccPostalAddress": "Campus principal de UNC Charlotte, 9201 University City Blvd, Charlotte, Carolina del Norte 28223, Estados Unidos",
-    "loadingUniversity": "Universidad de Carolina del Norte en Charlotte"
+    "loadingUniversity": "Universidad de Carolina del Norte en Charlotte",
+    "journeyLeg": "Tramo {{current}} de {{total}}",
+    "journeyPreviewRemaining": "Tiempo restante total · aprox.",
+    "journeyCalculating": "Calculando…",
+    "journeyAllLegs": "Tramos",
+    "journeyCompleted": "Completado",
+    "journeyCurrent": "Actual",
+    "journeyUpcoming": "Próximo"
   },
   "admin": {
     "brand": "NavMe Spatial Studio",

@@ -1563,3 +1563,28 @@ body.preview-session-active #sheet.route-summary{display:none!important}
 .dir-extra-row.dfield{position:relative}
 .dir-extra-row.dfield .dir-stop-number{width:18px}
 .dir-extra-row.dfield .ib{position:absolute;inset-inline-start:calc(100% + 4px);top:50%;transform:translateY(-50%);width:32px;height:32px}
+
+#mpJourneyProgress{position:relative;grid-column:1/-1;grid-row:1;padding:0 0 9px;border-bottom:1px solid var(--border,#dadce0);color:var(--txt,#202124);box-sizing:border-box;font-size:12px}
+#mpJourneyProgress[hidden]{display:none}
+.journey-preview-title{display:block;font-size:12px}
+.journey-preview-names{display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-size:11px;margin:3px 0 6px;color:var(--txt2)}
+.journey-preview-bar{display:flex;gap:4px;height:5px}
+.journey-preview-bar>span{flex:1;min-width:0;border-radius:3px;background:var(--bg2,#e8eaed)}
+.journey-preview-bar>.complete{background:var(--blue,#1a73e8)}
+.journey-preview-bar>.current{background:linear-gradient(to right,var(--blue,#1a73e8) var(--leg-progress,0%),#a8c7fa var(--leg-progress,0%))}
+[dir=rtl] .journey-preview-bar>.current{background:linear-gradient(to left,var(--blue,#1a73e8) var(--leg-progress,0%),#a8c7fa var(--leg-progress,0%))}
+
+#mpDock:has(#mpJourneyProgress:not([hidden])){display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.4fr) 46px 36px 36px}
+#mpJourneyProgress .journey-preview-title,#mpJourneyProgress .journey-preview-names{padding-inline-end:85px}
+.journey-preview-toggle{position:absolute;inset-inline-end:0;top:0;border:1px solid var(--border,#dadce0);border-radius:7px;background:var(--bg2,#f1f3f4);color:var(--txt,#202124);font:inherit;font-size:11px;padding:6px 9px;cursor:pointer;min-height:30px}
+#mpJourneyLegs{margin:9px 0 0;padding:0 0 0 22px;max-height:24dvh;overflow:auto;overscroll-behavior:contain}
+#mpJourneyLegs[hidden]{display:none}
+#mpJourneyLegs li{padding:6px 4px;font-size:12px;overflow-wrap:anywhere}
+#mpJourneyLegs li[aria-current]{color:var(--blue,#1a73e8);font-weight:600}
+#mpJourneyLegs small{display:block;color:var(--txt2);font-size:10px;margin-top:2px}
+body:has(#mpDock:not([hidden]) #mpJourneyProgress:not([hidden])) #ctrls{bottom:calc(var(--preview-dock-height,145px) + 12px)!important}
+
+.journey-leg-pick{border:0;background:none;color:inherit;font:inherit;text-align:start;padding:3px 0;cursor:pointer;max-width:100%;overflow-wrap:anywhere}
+.journey-leg-pick:hover{text-decoration:underline}
+.journey-leg-pick:focus-visible{outline:2px solid var(--blue,#1a73e8);outline-offset:2px}
+.journey-leg-distance{margin-inline-start:8px;font-size:11px;white-space:nowrap;color:var(--txt2)}

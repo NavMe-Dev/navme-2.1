@@ -67,6 +67,7 @@ function wfDbg(level, source, message, meta) {
   const LIVE_PREVIEW_RATE = 1.25;
   let previewSpeed = 1;
   let previewBudget = null;
+  let journeyPreview = null;
   let previewPreparing=false;
   let lastConfirmedSweep = null, lastConfirmedRotation = null, playbackPoseSub = null;
   let latestPlaybackPose = null;
@@ -2729,6 +2730,63 @@ function wfDbg(level, source, message, meta) {
     const result = window.WFi18n && typeof WFi18n.t === "function" ? WFi18n.t(key) : null;
     return result && result !== key ? result : fallback;
   }
+  function updateJourneyProgress(currentMs) {
+    const dock=$('mpDock');if(!dock)return;
+    let panel=$('mpJourneyProgress');
+    const state=journeyPreview?.state,index=journeyPreview?.index || 0;
+    if(!state || state.names.length<3){if(panel)panel.hidden=true;return;}
+    if(!panel){
+      panel=document.createElement('section');panel.id='mpJourneyProgress';dock.prepend(panel);
+      if(typeof ResizeObserver==='function'){
+        const observer=new ResizeObserver(()=>document.body.style.setProperty('--preview-dock-height',dock.getBoundingClientRect().height+'px'));
+        observer.observe(dock);
+      }
+    }
+    panel.hidden=false;
+    const key=state.key+':'+index;
+    if(panel.dataset.leg!==key){
+      panel.dataset.leg=key;panel.replaceChildren();
+      const title=document.createElement('strong');title.className='journey-preview-title';panel.appendChild(title);
+      const names=document.createElement('span');names.className='journey-preview-names';
+      names.textContent=state.names[index]+' → '+state.names[index+1];panel.appendChild(names);
+      const bar=document.createElement('div');bar.className='journey-preview-bar';bar.setAttribute('role','progressbar');
+      bar.setAttribute('aria-valuemin','0');bar.setAttribute('aria-valuemax',String(state.names.length-1));
+      for(let i=0;i<state.names.length-1;i++){
+        const segment=document.createElement('span');segment.className=i<index?'complete':i===index?'current':'';
+        segment.title=state.names[i]+' → '+state.names[i+1];bar.appendChild(segment);
+      }
+      panel.appendChild(bar);
+      const toggle=document.createElement('button');toggle.type='button';toggle.className='journey-preview-toggle';
+      toggle.textContent=previewLabel('viewer.journeyAllLegs','All legs');
+      toggle.setAttribute('aria-expanded','false');toggle.setAttribute('aria-controls','mpJourneyLegs');
+      const list=document.createElement('ol');list.id='mpJourneyLegs';list.hidden=true;
+      for(let i=0;i<state.names.length-1;i++){
+        const item=document.createElement('li');
+        const status=i<index?'journeyCompleted':i===index?'journeyCurrent':'journeyUpcoming';
+        const statusText=document.createElement('small');statusText.textContent=previewLabel('viewer.'+status,i<index?'Completed':i===index?'Current':'Upcoming');
+        if(i===index)item.setAttribute('aria-current','step');
+        const name=document.createElement('button');name.type='button';name.className='journey-leg-pick';
+        name.textContent=state.names[i]+' → '+state.names[i+1];
+        name.onclick=()=>window.dispatchEvent(new CustomEvent('wf-preview-select-leg',{detail:{key:state.key,index:i}}));
+        const distance=document.createElement('span');distance.className='journey-leg-distance';distance.dataset.legDistance=i;
+        item.append(name,distance,statusText);list.appendChild(item);
+      }
+      toggle.onclick=()=>{list.hidden=!list.hidden;toggle.setAttribute('aria-expanded',String(!list.hidden));toggle.textContent=list.hidden?previewLabel('viewer.journeyAllLegs','All legs'):previewLabel('common.close','Close');};
+      panel.append(toggle,list);
+    }
+    panel.querySelectorAll('[data-leg-distance]').forEach(el=>{
+      const metres=state.distances[Number(el.dataset.legDistance)];
+      const label=Number.isFinite(metres)?fmtMeters(metres):'—';
+      if(el.textContent!==label)el.textContent=label;
+    });
+    const caption=window.WFi18n?.t('viewer.journeyLeg',{current:index+1,total:state.names.length-1}) || `Leg ${index+1} of ${state.names.length-1}`;
+    panel.querySelector('strong').textContent=caption;
+    const duration=state.durations[index]/previewSpeed;
+    const progress=duration>0?Math.max(0,Math.min(1,1-currentMs/duration)):0;
+    const bar=panel.querySelector('.journey-preview-bar');bar.setAttribute('aria-label',caption);
+    bar.setAttribute('aria-valuenow',String(index+progress));
+    panel.querySelector('.current')?.style.setProperty('--leg-progress',(progress*100)+'%');
+  }
   function updateTravelTime() {
     const group = $("mpDockTime"), value = $("mpDockTimeValue"), label = $("mpDockTimeLabel");
     if (!group || !value) return;
@@ -2736,7 +2794,12 @@ function wfDbg(level, source, message, meta) {
     const phaseRemaining=playbackClock.remainingMs() / previewSpeed;
     const remaining=previewBudget?.countdown?.remaining(phaseRemaining) ?? phaseRemaining;
     if (label) label.textContent = previewLabel('viewer.previewRemaining', 'Preview time remaining');
-    const text = WFPreviewTiming.formatMMSS(previewFinished ? 0 : Math.max(1, remaining));
+    const current=previewFinished?0:Math.max(1,remaining);
+    const total=journeyPreview?.state && window.WFJourneyPreview
+      ? WFJourneyPreview.remaining(journeyPreview.state,journeyPreview.index,current,previewSpeed) : current;
+    if(journeyPreview?.state && label)label.textContent=previewLabel('viewer.journeyPreviewRemaining','All legs remaining · approx.');
+    const text = total==null ? (journeyPreview?.state?.pending?.size ? previewLabel('viewer.journeyCalculating','Calculating…') : '—') : WFPreviewTiming.formatMMSS(total);
+    updateJourneyProgress(current);
     if (value.textContent !== text) value.textContent = text;
     group.hidden = false;
   }
@@ -2870,6 +2933,7 @@ function wfDbg(level, source, message, meta) {
     const clock = ensurePlaybackClock();
     const duration=prefixMs+remainingPlaybackSchedule(from);
     if(previewBudget)previewBudget.countdown=previewBudget.createCountdown(duration / previewSpeed);
+    if(journeyPreview?.state)journeyPreview.state.durations[journeyPreview.index]=duration;
     if(clock)clock.reset(duration);
     return run;
   }
@@ -4674,7 +4738,10 @@ function wfDbg(level, source, message, meta) {
     clearMapProgress();
     const request=++previewRequest;
     const overlay=ensureOverlay(),dock=$("mpDock");
-    setPreviewSpeed(1);
+    const continuing=route?._journey?.state && route._journey.state===journeyPreview?.state;
+    journeyPreview=route?._journey || null;
+    if(!continuing)setPreviewSpeed(1);
+    updateJourneyProgress(0);
     let loader=$("mpPreviewLoader");
     if(!loader){
       loader=document.createElement("div");
@@ -4855,6 +4922,7 @@ function wfDbg(level, source, message, meta) {
   }
 
   function close() {
+    journeyPreview=null;updateJourneyProgress(0);
     document.body.classList.remove("preview-session-active");
     clearMapProgress();
     window.wfHideArrivalCard?.();
