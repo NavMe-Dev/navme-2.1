@@ -240,7 +240,8 @@
     const br = Object.assign({}, (manifest && manifest.branding) || {}, cfg.branding || {});
     document.title = (br.title || cfg.name || "NavMe") + " · NavMe";
     if (br.primary_color) document.documentElement.style.setProperty("--blue", br.primary_color);
-    document.querySelectorAll("[data-bname]").forEach(el => el.textContent = cfg.name || "");
+    const displayVenueName = value => String(value || "").replace(/^UNCC Main Campus$/i, "UNC Charlotte");
+    document.querySelectorAll("[data-bname]").forEach(el => el.textContent = displayVenueName(cfg.name));
     document.querySelectorAll("[data-baddr]").forEach(el => el.textContent = cfg.address || "");
     // Every translation shipped with the public viewer is available at every venue.
     // Venue branding used to restrict this list, which could leave visitors with an
