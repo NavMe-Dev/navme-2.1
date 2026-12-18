@@ -818,7 +818,7 @@ function wfDbg(level, source, message, meta) {
     const q = pageQuery();
     const style = q.get("style") || (document.body.classList.contains("hc") ? "dark" : "map");
     await setStyle(style);
-    if (q.get("floor")) wf.setFloor(q.get("floor"));
+    if (q.get("floor") && !q.get("poiSlug")) wf.setFloor(q.get("floor"));
     if (q.get("me")) { const [lon, lat, F] = q.get("me").split(","); if (F) wf.setFloor(F); wf.localizeAt(+lon, +lat); onLocalized(wf.lastLoc, true); }
     if (q.get("mode") === "stepfree") S.stepFree = true;
     const meetingParams = new URLSearchParams(location.hash.slice(1));
