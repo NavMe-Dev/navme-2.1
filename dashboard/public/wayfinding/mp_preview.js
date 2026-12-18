@@ -6029,7 +6029,7 @@ function wfDbg(level, source, message, meta) {
   window.MpPreview = {
     mapVisitProgress, enterMatterportRoute, returnToNavme,
     open, close, showBackground, recoverBackground, focusAt, focusPoi, restoreScanPoint, setFloor, zoomBy, resetView, toggleHomeView, currentScanPoint, setRouteMarkers, clearRouteMarkers,
-    prepareWalk, nearestIndexForPoint, walkToIndex, cancelWalkTo, moveTo,
+    prepareWalk, nearestIndexForPoint, walkToIndex, cancelWalkTo, moveTo, replayWalk,
     setRouteContext, ensureSavedPoiView, restoreSavedPoiView,
     currentSweepIndex, totalSweepStops, sweepPointAt, pickOnMap, getLiveConnection, showDollhouse,
     thumbnailSweepNodes, pauseForPlanNavigation, getStepImageContext, captureStepImage, poiCameraImage, preparePoiCameraImage

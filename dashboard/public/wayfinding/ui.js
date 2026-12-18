@@ -1814,6 +1814,43 @@ function wfDbg(level, source, message, meta) {
     return data?.building === building ? data.pois?.[String(p?.id)] : null;
   }
 
+  let poiLoadingRequest = 0;
+  function focusSelectedPlace(p, face, instant) {
+    const request = ++poiLoadingRequest;
+    const wrapper = $("mpFrame")?.parentElement;
+    let overlay = $("poiLoading");
+    if (!overlay && wrapper) {
+      overlay = document.createElement("div");
+      overlay.id = "poiLoading";
+      overlay.className = "poi-loading";
+      overlay.setAttribute("role", "status");
+      overlay.setAttribute("aria-live", "polite");
+      overlay.innerHTML = '<span class="poi-loading-spinner" aria-hidden="true"></span><span class="poi-loading-message"></span>';
+      wrapper.appendChild(overlay);
+    }
+    if (overlay) {
+      overlay.hidden = false;
+      overlay.querySelector(".poi-loading-message").textContent = `Opening ${placeLabel(p)}…`;
+    }
+    const timeout = setTimeout(() => {
+      if (request !== poiLoadingRequest || !overlay) return;
+      overlay.querySelector(".poi-loading-message").textContent = "Still loading the location…";
+    }, 8000);
+    const operation = p.is_scan_point && window.MpPreview.restoreScanPoint
+      ? window.MpPreview.restoreScanPoint(p, p.rotation)
+      : window.MpPreview.focusPoi
+        ? window.MpPreview.focusPoi(p, {legacyFace:face, instant})
+        : window.MpPreview.focusAt({x:p.x, y:p.y, z:p.z}, face);
+    Promise.resolve(operation).then(success => {
+      if (success === false && request === poiLoadingRequest) toast("Could not open this location. Please try again.");
+    }).catch(error => {
+      console.warn("[Wayfinding] Could not open location", error);
+      if (request === poiLoadingRequest) toast("Could not open this location. Please try again.");
+    }).finally(() => {
+      clearTimeout(timeout);
+      if (request === poiLoadingRequest && overlay) overlay.hidden = true;
+    });
+  }
   let overviewDetails=false;
   function selectPlace(p, o = {}) {
     if (S.mode !== "place") overviewDetails = document.body.classList.contains("overview-directory-visible");
@@ -1878,9 +1915,7 @@ function wfDbg(level, source, message, meta) {
       // Fly the live, draggable Matterport background to this POI, facing its curated
       // "look here" direction — this IS the 360° view, no separate static photo needed.
       const face = (p.expected_x != null) ? { x: p.expected_x, y: p.expected_y, z: p.expected_z } : { x: p.x, y: p.y, z: p.z };
-      if (p.is_scan_point && window.MpPreview.restoreScanPoint) window.MpPreview.restoreScanPoint(p,p.rotation);
-      else if (window.MpPreview.focusPoi) window.MpPreview.focusPoi(p, { legacyFace: face, instant:document.body.classList.contains("overview-directory-visible") });
-      else window.MpPreview.focusAt({ x: p.x, y: p.y, z: p.z }, face);
+      focusSelectedPlace(p, face, document.body.classList.contains("overview-directory-visible"));
     }
   }
   function markPlace(p) {
@@ -2911,6 +2946,8 @@ function wfDbg(level, source, message, meta) {
         name: S.to ? placeLabel(S.to) : "", context: "start_preview",
         fromName: nameOf(S.from), toName: nameOf(S.to),
         onDone: () => exitNav(),
+        onReplay: () => { exitNav(); return startNav(); },
+        replayLabel: "Replay walkthrough",
       });
     } else {
       toast(t("viewer.destinationReached") || "Destination reached");
@@ -3895,6 +3932,14 @@ function wfDbg(level, source, message, meta) {
     const destination = byId[event.detail?.destinationPoiId] || S.to;
     showArrivalCard({context:'tour_interior',place:destination,name:destination ? placeLabel(destination) : event.detail?.toName,
       fromName:event.detail?.fromName || nameOf(S.from),toName:event.detail?.toName || nameOf(S.to),
+      replayLabel:'Replay preview',
+      onReplay:()=>{
+        if(journey && journey.stops.length>2){
+          window.MpPreview?.close?.();
+          journey.index=0;journey.autoPreview=true;journeyPreviewPending=true;
+          runJourneyLeg();
+        }else return window.MpPreview?.replayWalk?.();
+      },
       onDone: () => window.MpPreview?.close?.()});
   });
 
@@ -4405,6 +4450,7 @@ function wfDbg(level, source, message, meta) {
           </div>
         </header>
         <div class="wf-arrived-actions">
+          ${opts.onReplay ? `<button class="wf-arrived-replay" type="button"><span class="ms" aria-hidden="true">replay</span>${esc(opts.replayLabel)}</button>` : ""}
           <button class="wf-arrived-done" type="button" autofocus>Plan another route<span class="ms" aria-hidden="true">arrow_forward</span></button>
           <button class="wf-arrived-explore" type="button">${isCampus() ? "Explore campus" : "Explore places"}</button>
         </div>
@@ -4452,6 +4498,14 @@ function wfDbg(level, source, message, meta) {
       }
     }
     el.querySelector(".wf-arrived-done").onclick = () => leaveArrival(true);
+    const replay = el.querySelector(".wf-arrived-replay");
+    if (replay) replay.onclick = () => {
+      hideArrivalCard();
+      Promise.resolve(opts.onReplay()).catch(error => {
+        console.warn("[Wayfinding] Could not replay route", error);
+        toast("Could not restart the route. Please try again.");
+      });
+    };
     el.querySelector(".wf-arrived-explore").onclick = () => leaveArrival(false);
     el.oncancel = event => { event.preventDefault(); leaveArrival(false); };
     document.body.classList.add("route-arrived");

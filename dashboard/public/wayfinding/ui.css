@@ -453,6 +453,9 @@ body.dir .ctop{top:182px}
 /* 1A Tour interior — nav pointer (GMaps-style) over iframe; Embed-safe */
 /* iframe translateZ creates a compositor layer that can paint above siblings — pin z-index */
 .mp-frame-wrap iframe,.mp-frame-wrap #mpFrame{z-index:1}
+.poi-loading:not([hidden]){position:absolute;inset:0;z-index:2;display:flex;align-items:center;justify-content:center;gap:10px;background:rgba(8,20,32,.42);backdrop-filter:blur(4px);-webkit-backdrop-filter:blur(4px);color:#fff;font:600 14px/1.4 system-ui,sans-serif;pointer-events:none;text-shadow:0 1px 4px #000}
+.poi-loading-spinner{width:18px;height:18px;border:2px solid rgba(255,255,255,.45);border-top-color:#fff;border-radius:50%;animation:mp-preview-spin .8s linear infinite}
+@media(prefers-reduced-motion:reduce){.poi-loading-spinner{animation:none}}
 /* Tour interior modal: Showcase's own top info strip + bottom mode-switch toolbar render
    INSIDE the cross-origin my.matterport.com iframe and ignore every hide-chrome embed param
    (logo=0/mt=0/newtop=0/...) on this Showcase bundle/account — mp_background.js already
@@ -753,6 +756,7 @@ body.dir .wf-chat-root{bottom:calc(min(var(--sheetH, 28vh), 40vh) + 14px);right:
 .wf-arrived-done .ms{font-size:18px}
 .wf-arrived-done:dir(rtl) .ms{transform:scaleX(-1)}
 .wf-arrived-actions .wf-arrived-next{grid-column:1 / -1;background:var(--bg2);overflow-wrap:anywhere}
+.wf-arrived-actions .wf-arrived-replay{grid-column:1 / -1;background:var(--bg2);color:var(--blue-d);justify-content:flex-start}
 .wf-arrived-feedback {
   display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:0 8px;
   border-top:1px solid var(--line);padding:1px 10px 1px 16px;
