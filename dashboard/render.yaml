@@ -46,12 +46,16 @@ services:
       - key: NODE_VERSION
         value: '20'
       - key: VITE_SUPABASE_URL
-        value: https://kzpvhzyefdtrtidrbuxb.supabase.co
+        value: https://somapziltsuylyaudxex.supabase.co
       - key: VITE_SUPABASE_ANON_KEY
+        value: eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6InNvbWFwemlsdHN1eWx5YXVkeGV4Iiwicm9sZSI6ImFub24iLCJpYXQiOjE3OTYxODk1NzgsImV4cCI6MjExMTc2NTU3OH0.4Ewy_MQDJ5Ms0IyQQ68H5K9Ik4riazHq5e-XhOLT_rY
+      - key: VITE_STORAGE_SUPABASE_URL
+        value: https://kzpvhzyefdtrtidrbuxb.supabase.co
+      - key: VITE_STORAGE_SUPABASE_ANON_KEY
         value: eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6Imt6cHZoenllZmR0cnRpZHJidXhiIiwicm9sZSI6ImFub24iLCJpYXQiOjE3OTIwNjMxNDgsImV4cCI6MjEwNzYzOTE0OH0.ys2Jq14Y_70KgvKT8HY3IbsvsPrN3mGpNp-4MOrOb3c
       - key: VITE_MATTERPORT_SDK_KEY
         value: fmr32iuwx1at7aua4tq0gk9ad
       - key: VITE_NAVME_STANDALONE
         value: 'true'
       - key: VITE_MULTISET_PROXY_URL
-        value: https://kzpvhzyefdtrtidrbuxb.supabase.co/functions/v1/multiset-proxy
+        value: https://somapziltsuylyaudxex.supabase.co/functions/v1/multiset-proxy
