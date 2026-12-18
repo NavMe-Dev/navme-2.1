@@ -14,6 +14,9 @@ export async function loadCombinedEditorSurface(anchor) {
     if (loaded?.group) {
       await loaded.ready;
       loaded.group.name = 'MapMesh';
+      // The kit geometry is authored Y-up; the editor/navmesh coordinates are
+      // Z-up. Keep the full A+B+C surface aligned with the route mesh.
+      loaded.group.rotation.x = -Math.PI / 2;
       loaded.group.userData.combinedSources = 3;
       return loaded.group;
     }
