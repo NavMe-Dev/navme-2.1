@@ -5414,10 +5414,10 @@ function wfDbg(level, source, message, meta) {
       void warmMatterport(sourceId);
     }
     const tr = sdk.Sweep && sdk.Sweep.Transition;
-    // POI selections use the same surface flight as walkthrough legs.
-    // Explicit route-origin selections still request an immediate placement.
     const opts = { transition:(tr && tr.FLY)||"transition.fly", transitionTime:1200 };
     const jump=!!view.instant;
+    const direct=!!(navmeTourUrl && view.direct);
+    if(direct){opts.transition=(tr && tr.FADE)||"fade";opts.transitionTime=550;}
     if(jump){opts.transition="transition.instant";opts.transitionTime=0;}
     const separateTarget = face && ["x", "y", "z"].some(axis => +face[axis] !== +target[axis]);
     const savedRotation = navmeTourUrl && view.rotation;
@@ -5435,7 +5435,7 @@ function wfDbg(level, source, message, meta) {
       return false;
     }
     if (!current()) return false;
-    if (navmeTourUrl && arrivalRotation && !jump && sdk.Camera?.setRotation) {
+    if (navmeTourUrl && arrivalRotation && !jump && !direct && sdk.Camera?.setRotation) {
       try { await sdk.Camera.setRotation(arrivalRotation, {speed:650}); }
       catch (e) { console.warn("[MpBackground] POI arrival turn failed", e); }
       if (!current()) return false;
@@ -5652,7 +5652,8 @@ function wfDbg(level, source, message, meta) {
       if (!current()) return false;
       const view = saved && saved.model_id === activeModel
         ? {preferredPosition:saved.camera_position,preferredId:saved.sweep_id,rotation:saved.camera_rotation} : {};
-      const focused = await focusAt(point, face, gen, {...view,instant:!!options?.instant});
+      // Load the destination panorama at its final heading and fade directly to it.
+      const focused = await focusAt(point, face, gen, {...view,direct:true,instant:!!options?.instant});
       if (focused && saved) rememberSavedPoiView(poi, saved, activeModel);
       if (focused && current()) {
         // Remember the view actually shown by NavMe, including its stand-back
