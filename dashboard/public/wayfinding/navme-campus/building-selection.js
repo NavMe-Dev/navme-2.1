@@ -16,7 +16,7 @@ const aliases = {
 export async function createBuildingSelection(scene, host, camera, project, z, onSelect) {
   const [response, roofs] = await Promise.all([
     fetch(new URL('./building-footprints.json', import.meta.url)),
-    fetch(new URL('./building-roof-outlines.json?v=roof-alignment1', import.meta.url))
+    fetch(new URL('./building-roof-outlines.json?v=wayback-20261118', import.meta.url))
       .then(response => response.ok ? response.json() : null).catch(() => null),
   ]);
   if (!response.ok) throw new Error('Building outlines unavailable');
@@ -29,14 +29,8 @@ export async function createBuildingSelection(scene, host, camera, project, z, o
   const group = new THREE.Group();
   const entries = [], tags = new Map();
   let selected = null, hovered = null, dirty = true, lastTap = null;
-  // The campus marker layer already owns the icon and label for each building.
-  // Do not create a second hover tooltip here: it appeared as a blue polygon
-  // overlay plus a duplicate label when the map was zoomed or hovered.
-  const credit = document.createElement('a');
-  credit.href = data.sourceUrl; credit.target = '_blank'; credit.rel = 'noopener';
-  credit.textContent = roofNames.size ? 'Roof outlines: Esri imagery · Footprints: © OpenStreetMap' : 'Building outlines © OpenStreetMap';
-  credit.style.cssText = 'position:absolute;bottom:2px;left:4px;z-index:4;font:10px system-ui;color:#333;background:#fffd;padding:1px 3px';
-  host.appendChild(credit);
+  // The campus marker layer owns the visible icon and label. Keep this
+  // selection layer free of duplicate tooltips and photo-credit overlays.
   for (const building of selectionOutlines) {
     const points = building.ring.map(([lon, lat]) => project(lon, lat));
     const shape = new THREE.Shape(points.map(p => new THREE.Vector2(p.x, p.y)));

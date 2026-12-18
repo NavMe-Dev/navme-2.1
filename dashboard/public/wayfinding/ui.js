@@ -863,9 +863,10 @@ function wfDbg(level, source, message, meta) {
     const stepFree = opts.stepFree !== undefined ? !!opts.stepFree : !!S.stepFree;
     const u = new URL(location.href.split("?")[0]);
     const cur = pageQuery();
+    if (cur.get("b") === "uncc-main-campus") u.pathname = "/unc-charlotte";
     const P = u.searchParams;
     if (cur.get("venue")) P.set("venue", cur.get("venue"));
-    const cleanAlias = window.WF_ROUTE_ALIASES && window.WF_ROUTE_ALIASES[location.pathname.replace(/\/$/, "") || "/"];
+    const cleanAlias = window.WF_ROUTE_ALIASES && window.WF_ROUTE_ALIASES[u.pathname.replace(/\/$/, "") || "/"];
     if (!cleanAlias && cur.get("b")) P.set("b", cur.get("b"));
     if (!cleanAlias && cur.get("mp")) P.set("mp", cur.get("mp"));
     if (kind === "dir") {
