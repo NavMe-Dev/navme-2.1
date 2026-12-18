@@ -23,13 +23,16 @@
 <link rel="preconnect" href="https://my.matterport.com">
 <script src="display-text.js?v=plain1"></script>
 <script>
-window.WF_ROUTE_ALIASES={"/gcu-omr":{b:"gcu",mp:"1"},"/unc-charlotte":{b:"uncc-main-campus",mp:"1"},"/uncc":{b:"uncc-main-campus",mp:"1",tourProvider:"navme"}};
+window.WF_ROUTE_ALIASES={"/gcu-omr":{b:"gcu",mp:"1"},"/unc-charlotte":{b:"uncc-main-campus",mp:"1",tourProvider:"navme"},"/uncc":{b:"uncc-main-campus",mp:"1",tourProvider:"navme"}};
 // Canonical public URL; retain explicit editor and shared-route links.
 (function(){var u=new URL(location.href),p=u.pathname.replace(/\/$/,""),q=u.searchParams;
-if((p==="/uncc"||((p==="/wayfinding"||p==="")&&q.get("b")==="uncc-main-campus"))&&
-Array.from(q.keys()).every(function(k){return ["mp","b","tourProvider"].includes(k);})&&
-(!q.has("tourProvider")||q.get("tourProvider")==="navme")&&(!q.has("b")||q.get("b")==="uncc-main-campus"))
-history.replaceState(history.state,"","/uncc"+u.hash);
+if(p==="/uncc"||p==="/unc-charlotte"||(p==="/wayfinding"&&q.get("b")==="uncc-main-campus")){
+u.pathname="/unc-charlotte";
+if(q.get("b")==="uncc-main-campus")q.delete("b");
+if(q.get("mp")==="1")q.delete("mp");
+if(q.get("tourProvider")==="navme")q.delete("tourProvider");
+history.replaceState(history.state,"",u.pathname+u.search+u.hash);
+}
 })();
 window.WFQuery=function(){var q=new URLSearchParams(location.search),p=location.pathname.replace(/\/$/,"")||"/",a=window.WF_ROUTE_ALIASES[p];if(a)Object.keys(a).forEach(function(k){if(!q.has(k))q.set(k,a[k]);});return q;};
 </script>

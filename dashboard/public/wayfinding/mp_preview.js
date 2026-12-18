@@ -65,7 +65,12 @@ function wfDbg(level, source, message, meta) {
   let playbackClock = null, playbackGeneration = 0, playbackTask = null;
   let introductionActive = false, previewFinished = false;
   const LIVE_PREVIEW_RATE = 1.25;
-  let previewSpeed = 1;
+  // The speed selector remains relative (1×, 1.5×, 2×), while the normal
+  // 1× experience now uses the faster 1.5× playback baseline requested for
+  // live preview. All options are scaled from that same baseline.
+  const PREVIEW_BASE_RATE = 1.5;
+  let previewSpeedChoice = 1;
+  let previewSpeed = PREVIEW_BASE_RATE;
   let previewBudget = null;
   let journeyPreview = null;
   let previewPreparing=false;
@@ -100,7 +105,8 @@ function wfDbg(level, source, message, meta) {
 
   function setPreviewSpeed(value) {
     const previousSpeed = previewSpeed;
-    previewSpeed = Math.max(.5, Math.min(2, Number(value) || 1));
+    previewSpeedChoice = Math.max(.5, Math.min(2, Number(value) || 1));
+    previewSpeed = PREVIEW_BASE_RATE * previewSpeedChoice;
     if (previousSpeed !== previewSpeed && previewBudget?.countdown && playbackClock && !previewFinished) {
       const remaining = previewBudget.countdown.remaining(playbackClock.remainingMs() / previousSpeed);
       previewBudget.countdown = previewBudget.createCountdown(remaining * previousSpeed / previewSpeed);
@@ -108,7 +114,7 @@ function wfDbg(level, source, message, meta) {
     }
     for (const id of ["mpSpeed", "mpSpeedDock"]) {
       const control = $(id);
-      if (control && control.value !== String(previewSpeed)) control.value = String(previewSpeed);
+      if (control && control.value !== String(previewSpeedChoice)) control.value = String(previewSpeedChoice);
     }
     updateTravelTime();
   }
@@ -3099,6 +3105,17 @@ function wfDbg(level, source, message, meta) {
     return {x:Math.max(-85, Math.min(85, pitch)), y:yaw};
   }
 
+  // POI coordinates can describe a floor anchor, and legacy saved views may
+  // contain near-vertical pitch. Keep place framing readable without changing
+  // the unrestricted camera rotation used by elevator travel or manual looking.
+  function poiFacingRotation(rotation) {
+    if (!rotation || !Number.isFinite(rotation.x) || !Number.isFinite(rotation.y)) return null;
+    // POI viewpoints are authored at different camera heights and often carry
+    // a stale pitch from the capture. Keep the horizontal heading, but level
+    // the arrival camera so the place is framed instead of the ceiling/floor.
+    return {x:0, y:rotation.y};
+  }
+
   /** Look-ahead: current sweep → next (or dest). Model Z-up via modelToSdk. */
   function headingToward(i) {
     const a = modelToSdk(sweepNodes[i]);
@@ -3797,13 +3814,13 @@ function wfDbg(level, source, message, meta) {
     if(destinationView?.modelId===modelId && position && rotation &&
       (arrivedScan?String(pose.sweep)===arrivedScan.sid:Math.hypot(pose.position.x-position.x,pose.position.y-position.y,pose.position.z-position.z)<.75) &&
       Number.isFinite(rotation.pitch) && Number.isFinite(rotation.yaw)){
-      await sdk.Camera.setRotation({x:rotation.pitch,y:rotation.yaw},{speed:450});
+      await sdk.Camera.setRotation(poiFacingRotation({x:rotation.pitch,y:rotation.yaw}),{speed:450});
       return;
     }
     if (!routeHasLookTarget || !routeDest) return;
     const target = modelToSdk(routeDest);
     if (!sdk?.Camera?.setRotation || !target) return;
-    const facing = facingRotationNavme(pose.position, target);
+    const facing = poiFacingRotation(facingRotationNavme(pose.position, target));
     if (!facing) return;
     try { await sdk.Camera.setRotation(facing,{speed:450}); }
     catch (e) { console.warn("NavMe destination facing failed", e); }
@@ -5409,7 +5426,8 @@ function wfDbg(level, source, message, meta) {
       : mpFace ? (navmeTourUrl
         ? facingRotationNavme(sw.position, mpFace)
         : facingRotationSdk(sw.position, mpFace, separateTarget)) : null;
-    if (rotation) opts.rotation = rotation;
+    const arrivalRotation = navmeTourUrl ? poiFacingRotation(rotation) : rotation;
+    if (arrivalRotation) opts.rotation = arrivalRotation;
     try {
       await sdk.Sweep.moveTo(sw.sid, opts);
     } catch (e) {
@@ -5417,8 +5435,8 @@ function wfDbg(level, source, message, meta) {
       return false;
     }
     if (!current()) return false;
-    if (navmeTourUrl && rotation && !jump && sdk.Camera?.setRotation) {
-      try { await sdk.Camera.setRotation(rotation, {speed:650}); }
+    if (navmeTourUrl && arrivalRotation && !jump && sdk.Camera?.setRotation) {
+      try { await sdk.Camera.setRotation(arrivalRotation, {speed:650}); }
       catch (e) { console.warn("[MpBackground] POI arrival turn failed", e); }
       if (!current()) return false;
     }
@@ -5467,8 +5485,8 @@ function wfDbg(level, source, message, meta) {
     }
     try { await sdk.Sweep.moveTo(sw.sid, opts); } catch (_) { return false; }
     if (!current()) return false;
-    if (view.rotation && sdk.Camera?.setRotation) {
-      try { await sdk.Camera.setRotation({ x: view.rotation.pitch, y: view.rotation.yaw }, { speed: options.instant ? 0 : 650 }); }
+    if (opts.rotation && sdk.Camera?.setRotation) {
+      try { await sdk.Camera.setRotation(opts.rotation, { speed: options.instant ? 0 : 650 }); }
       catch (_) { /* the sweep move still landed even if a rotation correction is unavailable */ }
     }
     stepI = Math.max(0, Math.min(sweepIds.length - 1, stepI));

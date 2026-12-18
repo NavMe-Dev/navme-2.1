@@ -2,6 +2,7 @@
 (function (root) {
   "use strict";
   const clean = value => typeof value === "string" ? value.trim() : "";
+  const displayName = value => clean(value).replace(/^UNCC Main Campus$/i, "UNC Charlotte");
   const rank = source => ({ "matterport-sdk": 4, matterport: 3, "synchronized-matterport": 2, navme: 1, fallback: 0 }[source] || 0);
   function create({ fetchInfo, apply, diagnostic = () => {} }) {
     let generation = 0, identity = "", state = null, pending = null;
@@ -10,14 +11,14 @@
       if (identity === key && state) return pending || Promise.resolve(state);
       identity = key;
       const ticket = ++generation;
-      state = { building_slug: slug, model_id: modelId, name: clean(context.name) || "Venue information",
+      state = { building_slug: slug, model_id: modelId, name: displayName(context.name) || "Venue information",
         address: clean(context.address), description: clean(context.description), source: clean(context.name) ? "navme" : "fallback" };
       apply(state); // Reset immediately on venue changes; never leave the old name visible.
       if (!slug) return Promise.resolve(state);
       pending = Promise.resolve().then(() => fetchInfo(slug)).then(info => {
         if (ticket !== generation || info.building_slug !== slug || info.model_id !== modelId) return state;
         if (clean(info.name) && rank(info.source) >= rank(state.source)) {
-          state = { ...state, ...info, name: clean(info.name) }; apply(state);
+          state = { ...state, ...info, name: displayName(info.name) }; apply(state);
         }
         return state;
       }).catch(() => {
@@ -28,7 +29,7 @@
     }
     function acceptSdk(details, context) {
       if (!state || details.sid !== context.modelId || identity !== clean(context.slug) + "|" + clean(context.modelId) || !clean(details.name)) return false;
-      state = { ...state, name: clean(details.name), source: "matterport-sdk",
+      state = { ...state, name: displayName(details.name), source: "matterport-sdk",
         address: clean(details.formattedAddress || details.address) || state.address,
         description: clean(details.description || details.summary) || state.description };
       apply(state); return true;

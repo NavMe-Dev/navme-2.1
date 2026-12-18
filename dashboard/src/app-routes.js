@@ -13,7 +13,7 @@ export function getAppRoute() {
   if (path === '/analytics' || path.endsWith('/analytics')) {
     return 'user-analytics';
   }
-  if (path === '/wayfinding' || path.endsWith('/wayfinding')) {
+  if (path === '/wayfinding' || path.endsWith('/wayfinding') || path === '/uncc' || path === '/unc-charlotte') {
     return 'wayfinding';
   }
   if (/^\/c\/[a-zA-Z0-9_-]+$/.test(path) || /\/c\/[a-zA-Z0-9_-]+$/.test(path)) {

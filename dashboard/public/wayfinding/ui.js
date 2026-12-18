@@ -863,9 +863,10 @@ function wfDbg(level, source, message, meta) {
     const stepFree = opts.stepFree !== undefined ? !!opts.stepFree : !!S.stepFree;
     const u = new URL(location.href.split("?")[0]);
     const cur = pageQuery();
+    if (cur.get("b") === "uncc-main-campus") u.pathname = "/unc-charlotte";
     const P = u.searchParams;
     if (cur.get("venue")) P.set("venue", cur.get("venue"));
-    const cleanAlias = window.WF_ROUTE_ALIASES && window.WF_ROUTE_ALIASES[location.pathname.replace(/\/$/, "") || "/"];
+    const cleanAlias = window.WF_ROUTE_ALIASES && window.WF_ROUTE_ALIASES[u.pathname.replace(/\/$/, "") || "/"];
     if (!cleanAlias && cur.get("b")) P.set("b", cur.get("b"));
     if (!cleanAlias && cur.get("mp")) P.set("mp", cur.get("mp"));
     if (kind === "dir") {
@@ -878,7 +879,12 @@ function wfDbg(level, source, message, meta) {
     if (wf.lastLoc && ((kind === "dir" && from === "me") || opts.includeMe)) {
       P.set("me", [wf.lastLoc.lon.toFixed(7), wf.lastLoc.lat.toFixed(7), wf.lastLoc.floor].join(","));
     }
-    P.set("floor", wf.currentFloor()); P.set("style", wf.style || "map");
+    // Keep share links compact: map style and the default floor are implicit.
+    // Only preserve non-default view state needed to reopen the same place.
+    const floor = wf.currentFloor();
+    const defaultFloor = wf.cfg?.default_floor || "";
+    if (floor && floor !== defaultFloor) P.set("floor", floor);
+    if (wf.style && wf.style !== "map") P.set("style", wf.style);
     if (wf.is3D()) P.set("view", "3d");
     return u.toString();
   }

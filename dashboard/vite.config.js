@@ -207,8 +207,9 @@ function spaWayfindingDevFallbackPlugin() {
         const pathOnly = raw.split('?')[0];
         const home = pathOnly === '/' || pathOnly === '/index.html';
         const shortUncc = pathOnly === '/uncc' || pathOnly === '/uncc/';
-        if (!['GET','HEAD'].includes(req.method) || !(home || shortUncc || pathOnly === '/wayfinding' || pathOnly.startsWith('/wayfinding/'))) return next();
-        const suffix = home || shortUncc || pathOnly === '/wayfinding' || pathOnly === '/wayfinding/' ? 'index.html' : pathOnly.slice('/wayfinding/'.length);
+        const shortUncCharlotte = pathOnly === '/unc-charlotte' || pathOnly === '/unc-charlotte/';
+        if (!['GET','HEAD'].includes(req.method) || !(home || shortUncc || shortUncCharlotte || pathOnly === '/wayfinding' || pathOnly.startsWith('/wayfinding/'))) return next();
+        const suffix = home || shortUncc || shortUncCharlotte || pathOnly === '/wayfinding' || pathOnly === '/wayfinding/' ? 'index.html' : pathOnly.slice('/wayfinding/'.length);
         const file = path.resolve(viewerDir, suffix);
         if (!file.startsWith(viewerDir + path.sep) || !fs.existsSync(file) || !fs.statSync(file).isFile()) { res.statusCode = 404; res.end('Wayfinding asset not found'); return; }
         res.statusCode = 200; res.setHeader('Content-Type', mime[path.extname(file).toLowerCase()] || 'application/octet-stream');
@@ -217,7 +218,7 @@ function spaWayfindingDevFallbackPlugin() {
           // The public Matterport viewer expects the platform API's published
           // manifest/config endpoints. Keep those requests on the local platform
           // API, backed by the dev Supabase project, when mounted in Studio.
-          const bootstrap = '<script>window.WF_CONFIG={apiBase:"http://127.0.0.1:8780/api/v1/public/",venue:"all",building:"uncc-main-campus"};(function(){var u=new URL(location.href);if(u.pathname!=="/uncc"&&u.pathname!=="/uncc/"&&!u.searchParams.has("mp")){u.searchParams.set("mp","1");u.searchParams.set("b","uncc-main-campus");history.replaceState(null,"",u.toString());}})();</script>';
+          const bootstrap = '<script>window.WF_CONFIG={apiBase:"http://127.0.0.1:8780/api/v1/public/",venue:"all",building:"uncc-main-campus"};(function(){var u=new URL(location.href);if(u.pathname!=="/uncc"&&u.pathname!=="/uncc/"&&u.pathname!=="/unc-charlotte"&&u.pathname!=="/unc-charlotte/"&&!u.searchParams.has("mp")){u.searchParams.set("mp","1");u.searchParams.set("b","uncc-main-campus");history.replaceState(null,"",u.toString());}})();</script>';
           body = Buffer.from(body.toString()
             .replace('<base href="/">', '<base href="/wayfinding/">')
             .replace('<head>', '<head>' + bootstrap));
@@ -342,6 +343,9 @@ export default defineConfig({
         const unccDir = path.join(distDir, 'uncc');
         fs.mkdirSync(unccDir, { recursive: true });
         fs.copyFileSync(path.join(distDir, 'wayfinding', 'index.html'), path.join(unccDir, 'index.html'));
+        const canonicalDir = path.join(distDir, 'unc-charlotte');
+        fs.mkdirSync(canonicalDir, { recursive: true });
+        fs.copyFileSync(path.join(distDir, 'wayfinding', 'index.html'), path.join(canonicalDir, 'index.html'));
         const logo = path.join(__dirname, 'public', 'NavMe_wb.png');
         if (fs.existsSync(logo)) {
           fs.copyFileSync(logo, path.join(distDir, 'favicon.ico'));
