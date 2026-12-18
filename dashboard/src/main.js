@@ -3313,8 +3313,22 @@ function bootEditor(container) {
       if (new URLSearchParams(location.search).get('editor') === 'navmesh') {
         const host = document.createElement('main');
         const selection = JSON.parse(sessionStorage.getItem('navme-edit-mesh') || 'null');
-        const uncc = creds.poiType === 'Uncc_Navme' || (selection?.surface === 'uncc' && selection.project === creds.poiType);
-        if(uncc)sessionStorage.setItem('navme-edit-mesh',JSON.stringify({...((selection?.project===creds.poiType)?selection:{}),project:creds.poiType,surface:'uncc',mapset:'uncc-abc'}));
+        // UNCC's editor must use the published combined A+B+C mapset.  Older
+        // sessions only stored the project name (or no selection at all), so
+        // relying solely on `surface: uncc` silently fell back to the legacy
+        // single-model map in hosted Studio.
+        const unccProject = [creds.poiType, creds.mapCode, selection?.project]
+          .some(value => /uncc/i.test(String(value || '')));
+        const uncc = unccProject || (selection?.surface === 'uncc' && selection.project === creds.poiType);
+        if (uncc) {
+          const currentSelection = selection?.project === creds.poiType ? selection : {};
+          sessionStorage.setItem('navme-edit-mesh', JSON.stringify({
+            ...currentSelection,
+            project: creds.poiType,
+            surface: 'uncc',
+            mapset: 'uncc-abc',
+          }));
+        }
         host.setAttribute('aria-label',uncc ? 'UNCC Matterport mesh' : 'MultiSet map');
         host.style.cssText='position:fixed;inset:0;z-index:999;background:#18202b;overflow:hidden';
         document.body.append(host);
