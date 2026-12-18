@@ -65,7 +65,12 @@ function wfDbg(level, source, message, meta) {
   let playbackClock = null, playbackGeneration = 0, playbackTask = null;
   let introductionActive = false, previewFinished = false;
   const LIVE_PREVIEW_RATE = 1.25;
-  let previewSpeed = 1;
+  // The speed selector remains relative (1×, 1.5×, 2×), while the normal
+  // 1× experience now uses the faster 1.5× playback baseline requested for
+  // live preview. All options are scaled from that same baseline.
+  const PREVIEW_BASE_RATE = 1.5;
+  let previewSpeedChoice = 1;
+  let previewSpeed = PREVIEW_BASE_RATE;
   let previewBudget = null;
   let journeyPreview = null;
   let previewPreparing=false;
@@ -100,7 +105,8 @@ function wfDbg(level, source, message, meta) {
 
   function setPreviewSpeed(value) {
     const previousSpeed = previewSpeed;
-    previewSpeed = Math.max(.5, Math.min(2, Number(value) || 1));
+    previewSpeedChoice = Math.max(.5, Math.min(2, Number(value) || 1));
+    previewSpeed = PREVIEW_BASE_RATE * previewSpeedChoice;
     if (previousSpeed !== previewSpeed && previewBudget?.countdown && playbackClock && !previewFinished) {
       const remaining = previewBudget.countdown.remaining(playbackClock.remainingMs() / previousSpeed);
       previewBudget.countdown = previewBudget.createCountdown(remaining * previousSpeed / previewSpeed);
@@ -108,7 +114,7 @@ function wfDbg(level, source, message, meta) {
     }
     for (const id of ["mpSpeed", "mpSpeedDock"]) {
       const control = $(id);
-      if (control && control.value !== String(previewSpeed)) control.value = String(previewSpeed);
+      if (control && control.value !== String(previewSpeedChoice)) control.value = String(previewSpeedChoice);
     }
     updateTravelTime();
   }
