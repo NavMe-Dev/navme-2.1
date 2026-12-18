@@ -29,11 +29,9 @@ export async function createBuildingSelection(scene, host, camera, project, z, o
   const group = new THREE.Group();
   const entries = [], tags = new Map();
   let selected = null, hovered = null, dirty = true, lastTap = null;
-  const label = document.createElement('div');
-  label.setAttribute('role', 'status');
-  label.style.cssText = 'position:absolute;z-index:5;pointer-events:none;background:#fff;color:#172a32;border:1px solid #1976f3;border-radius:6px;padding:6px 9px;font:600 12px system-ui;box-shadow:0 2px 8px #0004;max-width:200px';
-  label.hidden = true;
-  host.appendChild(label);
+  // The campus marker layer already owns the icon and label for each building.
+  // Do not create a second hover tooltip here: it appeared as a blue polygon
+  // overlay plus a duplicate label when the map was zoomed or hovered.
   const credit = document.createElement('a');
   credit.href = data.sourceUrl; credit.target = '_blank'; credit.rel = 'noopener';
   credit.textContent = roofNames.size ? 'Roof outlines: Esri imagery · Footprints: © OpenStreetMap' : 'Building outlines © OpenStreetMap';
@@ -60,11 +58,11 @@ export async function createBuildingSelection(scene, host, camera, project, z, o
       const enabled = tags.has(entry.name);
       entry.fill.visible = entry.outline.visible = enabled;
       const highlight = active?.name === entry.name;
-      entry.fill.material.opacity = highlight ? .38 : .015;
-      entry.outline.material.opacity = highlight ? 1 : .32;
+      // Keep the footprint as a quiet focus cue and let the existing marker
+      // label carry the readable highlight. This avoids covering the imagery.
+      entry.fill.material.opacity = highlight ? .08 : .015;
+      entry.outline.material.opacity = highlight ? .85 : .32;
     }
-    label.hidden = !active || !tags.has(active.name);
-    if (!label.hidden) label.textContent = tags.get(active.name).label;
     dirty = true;
   }
   function tap(entry, point, keyboard = false) {
@@ -100,12 +98,6 @@ export async function createBuildingSelection(scene, host, camera, project, z, o
     selectTag(id) { const entry=entries.find(e=>tags.get(e.name)?.id===id); selected=entry||null; hovered=null; paint(); },
     update() {
       const active=hovered||selected;
-      if(active && !label.hidden) {
-        const p=active.center.clone().project(camera);
-        label.style.visibility=p.z>1||p.z< -1?'hidden':'visible';
-        label.style.left=Math.max(4,Math.min(host.clientWidth-label.offsetWidth-4,(p.x+1)*host.clientWidth/2+10))+'px';
-        label.style.top=Math.max(4,Math.min(host.clientHeight-label.offsetHeight-4,(1-p.y)*host.clientHeight/2))+'px';
-      }
       const changed=dirty;dirty=false;return changed;
     },
   };
