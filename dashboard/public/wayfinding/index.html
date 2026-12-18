@@ -34,7 +34,7 @@ if(q.get("tourProvider")==="navme")q.delete("tourProvider");
 history.replaceState(history.state,"",u.pathname+u.search+u.hash);
 }
 })();
-window.WFQuery=function(){var q=new URLSearchParams(location.search),p=location.pathname.replace(/\/$/,"")||"/",a=window.WF_ROUTE_ALIASES[p];if(a)Object.keys(a).forEach(function(k){if(!q.has(k))q.set(k,a[k]);});return q;};
+window.WFQuery=function(){var q=new URLSearchParams(location.search),p=location.pathname.replace(/\/$/,"")||"/",a=window.WF_ROUTE_ALIASES[p];if(!a&&p.indexOf("/unc-charlotte/")===0){a=window.WF_ROUTE_ALIASES["/unc-charlotte"];var slug=decodeURIComponent(p.slice("/unc-charlotte/".length));if(slug)q.set("poiSlug",slug);}if(a)Object.keys(a).forEach(function(k){if(!q.has(k))q.set(k,a[k]);});return q;};
 </script>
 <style>
 #campusLoadingLabel{display:none}

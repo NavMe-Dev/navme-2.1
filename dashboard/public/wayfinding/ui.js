@@ -806,6 +806,14 @@ function wfDbg(level, source, message, meta) {
 
 
   // ---------------- deep links ----------------
+  function publicPoiSlug(place) {
+    return place && place.name ? String(place.name).trim().toLowerCase()
+      .replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "") : "";
+  }
+  function poiFromPublicSlug(slug) {
+    const wanted = String(slug || "").trim().toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "");
+    return wanted ? (POIS || []).find(place => publicPoiSlug(place) === wanted) || null : null;
+  }
   async function applyDeepLink() {
     const q = pageQuery();
     const style = q.get("style") || (document.body.classList.contains("hc") ? "dark" : "map");
@@ -833,7 +841,7 @@ function wfDbg(level, source, message, meta) {
         return;
       } catch(error) { toast(error.message || 'Invalid meeting link'); }
     }
-    const to = byId[q.get("to")], fromK = q.get("from");
+    const to = byId[q.get("to")] || poiFromPublicSlug(q.get("poiSlug")), fromK = q.get("from");
     if (to && fromK) { S.to = to; S.from = fromK === "me" ? "me" : byId[fromK] || null; openDirections(); }
     else if (to) selectPlace(to, { fly: true });
     else {
@@ -875,6 +883,16 @@ function wfDbg(level, source, message, meta) {
       if (stepFree) P.set("mode", "stepfree");
     } else if (kind === "place" && place && place !== "me") {
       P.set("to", place.id);
+    }
+    // Use a readable public POI path for UNC Charlotte place links while
+    // retaining the UUID internally for lookup and routing.
+    const shortPlace = kind === "place" ? place : (kind === "dir" && !from ? to : null);
+    if (shortPlace && venueSlug() === "uncc-main-campus") {
+      const slug = publicPoiSlug(shortPlace);
+      if (slug) {
+        u.pathname = "/unc-charlotte/" + encodeURIComponent(slug);
+        P.delete("to");
+      }
     }
     if (wf.lastLoc && ((kind === "dir" && from === "me") || opts.includeMe)) {
       P.set("me", [wf.lastLoc.lon.toFixed(7), wf.lastLoc.lat.toFixed(7), wf.lastLoc.floor].join(","));
