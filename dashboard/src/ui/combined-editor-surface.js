@@ -2,6 +2,26 @@ import * as THREE from 'three';
 
 // Published A+B+C tiles are already aligned in campus Z-up coordinates.
 export async function loadCombinedEditorSurface(anchor) {
+  // Use the same registered three-source mapset as the viewer first.  The
+  // travel manifest is a compact corridor cache and can omit the middle
+  // (Craver) source, which made the editor appear to contain only A and C.
+  // Loading through triple-overview reads the kit alignment and mounts every
+  // source (main campus, 8844 Craver, and lift/ramp) in one MapMesh group.
+  try {
+    const overviewUrl = '/wayfinding/navme-campus/triple-overview.js';
+    const overview = await import(/* @vite-ignore */ overviewUrl);
+    const loaded = await overview.loadTriple(anchor);
+    if (loaded?.group) {
+      await loaded.ready;
+      loaded.group.name = 'MapMesh';
+      loaded.group.userData.combinedSources = 3;
+      return loaded.group;
+    }
+  } catch (error) {
+    // Keep the local packed-tile fallback below for offline development or
+    // when a deployment has not published the kit assets yet.
+    console.warn('[combined-editor] full A+B+C map unavailable; using travel tiles', error);
+  }
   const response = await fetch('/triple/travel/manifest.json', {cache:'no-store'});
   if (!response.ok) throw Error('Combined building manifest could not load ('+response.status+').');
   const tiles = await response.json();
