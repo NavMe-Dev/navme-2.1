@@ -2892,10 +2892,17 @@ function wfDbg(level, source, message, meta) {
     const target = Math.max(0, Math.min(total - 1, cur + delta));
     if (target === cur) return;
     const pt = window.MpPreview.sweepPointAt ? window.MpPreview.sweepPointAt(target) : null;
-    if (pt) updateNavBannerChrome(nearestNavStepIndex(pt));
+    const confirmedOnly = window.MpPreview.usesNavmePanoramas();
+    if (!confirmedOnly && pt) updateNavBannerChrome(nearestNavStepIndex(pt));
     $("navPrev").disabled = $("navNext").disabled = true;
     const generation = walkLoadGeneration;
-    try { await window.MpPreview.walkToIndex(target, updateMpRemaining); }
+    try {
+      await window.MpPreview.walkToIndex(target, info => {
+        if (generation !== walkLoadGeneration || S.mode !== "nav") return;
+        if (confirmedOnly && info.landed && pt) updateNavBannerChrome(nearestNavStepIndex(pt));
+        updateMpRemaining(info);
+      });
+    }
     finally {
       if (S.mode === "nav" && generation === walkLoadGeneration) {
         const landed = window.MpPreview.currentSweepIndex();
@@ -2926,11 +2933,11 @@ function wfDbg(level, source, message, meta) {
     const run = ++walkLoadGeneration;
     loader.hidden = !isMpMode();
     if (isMpMode()) $("navPrev").disabled = $("navNext").disabled = true;
-    try { await startWalkthrough(); }
+    try { await startWalkthrough(run); }
     finally { if (walkLoadGeneration === run) loader.hidden = true; }
   }
   let walkLoadGeneration = 0;
-  async function startWalkthrough() {
+  async function startWalkthrough(run) {
     if (!S.route || S.mode === "nav") return;
     setRouteBackground(true);
     S.mode = "nav"; document.body.classList.add("nav");
@@ -2955,9 +2962,11 @@ function wfDbg(level, source, message, meta) {
           if (S.to && S.to !== "me") await window.MpPreview.ensureSavedPoiView(S.to);
         } catch (_) { /* nearest scan fallback remains available */ }
       }
+      const current = () => walkLoadGeneration===run && S.mode==="nav";
+      if (!current()) return;
       let total = 0;
       try { total = await window.MpPreview.prepareWalk(mpRoutePayload()); } catch (_) { /* ignore */ }
-      if (S.mode !== "nav") return;
+      if (!current()) return;
       if (!total && document.body.classList.contains("navme-tour-bg")) { exitNav(); return; }
       if (total) {
         const pt0 = window.MpPreview.sweepPointAt ? window.MpPreview.sweepPointAt(0) : null;

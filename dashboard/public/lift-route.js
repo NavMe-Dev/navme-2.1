@@ -79,10 +79,11 @@ async function liftStops(ride,origin,destination){
   }
   const n=sequence.length;
   const start=stage(origin,[0,1,2],from),end=stage(destination,[n-3,n-2,n-1],to);
-  const first=Math.max(0,start),last=end<0?n-1:end;
+  const exactStart=sequence.findIndex(stop=>stop.id!=null && String(stop.id)===String(origin));
+  const first=Math.max(0,exactStart,start),last=end<0?n-1:end;
   const visits=sequence.slice(first,last+1);
-  if(start>=0)visits[0]={...visits[0],id:origin};
-  if(end>=0)visits[visits.length-1]={...visits.at(-1),id:destination};
+  if(start>=0 && visits.length)visits[0]={...visits[0],id:origin};
+  if(end>=0 && visits.length)visits[visits.length-1]={...visits.at(-1),id:destination};
   else visits.push({id:destination});
   return visits;
 }
@@ -96,19 +97,22 @@ export async function measureLift(sdk,ride,origin,destination){
   return flights.reduce((sum,f)=>sum+f.durationMs+450,0)
     +stops.reduce((sum,stop)=>sum+(stop.yaw!=null?350:0)+(stop.cabin?500:0),0);
 }
-export async function flyLift(raw,ride,destination,current,paused,rate=1){
+export async function flyLift(raw,ride,destination,current,rate=1,move=raw.Sweep.moveTo){
+  const assertCurrent=()=>{if(!current())throw new Error("Panorama movement cancelled");};
+  assertCurrent();
   const initial=await raw.Camera.getPose();
   const stops=await liftStops(ride,initial.sweep,destination);
   const wait=ms=>new Promise(resolve=>setTimeout(resolve,ms));
-  async function ready(){while(paused()&&current())await wait(50);return current();}
   let wasInCabin=false;
   for(const {id,yaw,cabin} of stops){
-    if(!await ready())return;
+    assertCurrent();
     const pose=await raw.Camera.getPose();
-    if(String(pose.sweep)!==String(id))await raw.Sweep.moveTo(id,{transition:'fly',path:[pose.sweep,id],transitionTime:650/rate,previewTurnMs:450/rate,playbackRate:rate,levelLift:true,lockHeading:!!(cabin && wasInCabin)});
-    if(!await ready())return;
+    assertCurrent();
+    if(String(pose.sweep)!==String(id))await move(id,{transition:'fly',path:[pose.sweep,id],transitionTime:650/rate,previewTurnMs:450/rate,playbackRate:rate,levelLift:true,lockHeading:!!(cabin && wasInCabin)});
+    assertCurrent();
     if(yaw!=null)await raw.Camera.rotateTo(yaw,0,{speed:350/rate});
     wasInCabin=cabin;
     if(cabin)await wait(500/rate);
   }
+  assertCurrent();
 }

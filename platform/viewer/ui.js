@@ -2403,7 +2403,7 @@ function wfDbg(level, source, message, meta) {
    *  turn-by-turn instruction (that nearest-point search had no ordering guarantee,
    *  which is why Next sometimes flew backward, and had no adjacency guarantee, which
    *  is why a single click could skip over many real scan points at once). */
-  function mpNavStep(delta) {
+  async function mpNavStep(delta) {
     if (!window.MpPreview || !window.MpPreview.totalSweepStops) return;
     const total = window.MpPreview.totalSweepStops();
     if (!total) { navGo(S.navI + delta); return; }
@@ -2411,10 +2411,28 @@ function wfDbg(level, source, message, meta) {
     const target = Math.max(0, Math.min(total - 1, cur + delta));
     if (target === cur) return;
     const pt = window.MpPreview.sweepPointAt ? window.MpPreview.sweepPointAt(target) : null;
-    if (pt) updateNavBannerChrome(nearestNavStepIndex(pt));
-    $("navPrev").disabled = target <= 0;
-    $("navNext").disabled = target >= total - 1;
-    window.MpPreview.walkToIndex(target, updateMpRemaining);
+    if (!window.MpPreview.usesNavmePanoramas()) {
+      if (pt) updateNavBannerChrome(nearestNavStepIndex(pt));
+      $("navPrev").disabled = target <= 0;
+      $("navNext").disabled = target >= total - 1;
+      void window.MpPreview.walkToIndex(target, updateMpRemaining);
+      return;
+    }
+    const route=S.route;
+    $("navPrev").disabled = $("navNext").disabled = true;
+    try {
+      await window.MpPreview.walkToIndex(target, info => {
+        if (S.mode !== "nav" || S.route !== route) return;
+        if (info.landed && pt) updateNavBannerChrome(nearestNavStepIndex(pt));
+        updateMpRemaining(info);
+      });
+    } finally {
+      if (S.mode === "nav" && S.route === route) {
+        const landed=window.MpPreview.currentSweepIndex();
+        $("navPrev").disabled = landed <= 0;
+        $("navNext").disabled = landed >= total - 1;
+      }
+    }
   }
   function bindNav() {
     // mp mode: step the Matterport camera one real scan point per click (mpNavStep —

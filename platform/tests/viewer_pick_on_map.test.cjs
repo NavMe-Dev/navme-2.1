@@ -15,9 +15,14 @@ function deferred() {
 function fixture({subscriptionType = 'cancel'} = {}) {
   const nodes = new Map(), timers = new Map(), listeners = new Set(), moves = [], transitions = [];
   const node = id => {
-    if (!nodes.has(id)) nodes.set(id, {id, hidden: true, onclick: null, style: {},
-      setAttribute() {}, querySelector: () => null,
-      classList: {add() {}, remove() {}, contains: name => name === 'mp-bg-mode'}});
+    if (!nodes.has(id)) {
+      const classes=new Set(id==='body'?['mp-bg-mode']:[]);
+      nodes.set(id, {id, hidden:true, onclick:null, style:{},
+        setAttribute() {}, querySelector:()=>null,
+        classList:{add(...names){names.forEach(name=>classes.add(name));},
+          remove(...names){names.forEach(name=>classes.delete(name));},
+          contains:name=>classes.has(name)}});
+    }
     return nodes.get(id);
   };
   let nextTimer = 0, transition = async () => {}, pointerFailure = false, intervalFailure = false;
@@ -31,7 +36,7 @@ function fixture({subscriptionType = 'cancel'} = {}) {
     }}},
   };
   const context = {window: null, sdk, document: {body: node('body'), getElementById: node},
-    console: {warn() {}}, setInterval(callback) {
+    Event, dispatchEvent() {}, console: {warn() {}}, setInterval(callback) {
       if (intervalFailure) throw Error('timer unavailable');
       const id = ++nextTimer; timers.set(id, callback); return id;
     }, clearInterval: id => timers.delete(id),
@@ -41,6 +46,7 @@ function fixture({subscriptionType = 'cancel'} = {}) {
   vm.runInContext(source.replace('  window.MpPreview = {', `
     mpSdk = window.sdk;
     ensurePickOverlay = () => document.getElementById('mpPickBar');
+    ensureOverlay = () => document.getElementById('mpOverlay');
     focusAt = async point => { window.__pickMoves.push(point); };
     initializeBackground = async () => true;
     openUsingLiveConnection = async () => {};
@@ -147,6 +153,7 @@ test('opening a route releases the picker on the reused SDK', async () => {
 test('Start Preview preparation releases the picker without opening the tour overlay', async () => {
   const f = fixture();
   const result = f.api.pickOnMap(); await flush();
+  f.node('body').classList.add('nav');
   await f.api.prepareWalk({}); assert.equal(await result, null);
   assert.deepEqual(f.counts(), {subscriptions: 0, timers: 0});
   assert.equal(f.node('mpPickBar').hidden, true);

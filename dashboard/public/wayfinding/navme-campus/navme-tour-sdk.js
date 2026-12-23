@@ -32,7 +32,7 @@
         const m=(ns,name)=>(...a)=>call(ns,name,a);
         const sdk={version:info.version,info,
           Model:{getData:m('Model','getData')},
-          Sweep:{measureRoute:m('Sweep','measureRoute'),moveTo:m('Sweep','moveTo'),getData:m('Sweep','getData'),current:observable('sweep.current'),data:observable('sweep.data'),
+          Sweep:{measureRoute:m('Sweep','measureRoute'),moveTo:m('Sweep','moveTo'),cancelMove:info.namespaces?.Sweep?.includes('cancelMove')?m('Sweep','cancelMove'):undefined,getData:m('Sweep','getData'),current:observable('sweep.current'),data:observable('sweep.data'),
             Transition:{FLY:'fly',FADE:'fade',INSTANT:'instant'}},
           Camera:{TransitionType:{FLY:'transition.fly',FADEOUT:'transition.fade',INSTANT:'transition.instant'},pose:observable('camera.pose'),getPose:m('Camera','getPose'),rotateTo:m('Camera','rotateTo'),rotateToWorld:m('Camera','rotateToWorld'),rotate:m('Camera','rotate'),
             zoomTo:m('Camera','zoomTo'),zoomBy:m('Camera','zoomBy'),lookAt:m('Camera','lookAt')},
@@ -57,7 +57,15 @@
           off(name,cb){const l=evCbs.get(name);if(l)l.delete(cb);},
           disconnect(){window.removeEventListener('message',onMsg);pending.forEach(p=>p.rej(new Error('disconnected')));pending.clear();}};
         resolve(sdk);};
-      const ping=()=>{if(Date.now()-t0>timeout){clearInterval(timer);hello=null;reject(new Error('NavmeTour.connect timeout'));return;}send({type:'connect',id:0});};
+      const ping=()=>{
+        const stale=opts.isCurrent && !opts.isCurrent();
+        if(stale || Date.now()-t0>timeout){
+          clearInterval(timer);hello=null;window.removeEventListener('message',onMsg);
+          reject(new Error(stale?'NavmeTour.connect cancelled':'NavmeTour.connect timeout'));
+          return;
+        }
+        send({type:'connect',id:0});
+      };
       timer=setInterval(ping,300);ping();});
   }
   const api={connect,Event:{SWEEP_ENTER:'sweep.enter',SWEEP_EXIT:'sweep.exit',CAMERA_MOVE:'camera.move',MODE_CHANGE:'mode.change',TAG_CLICK:'tag.click',ROOM_ENTER:'room.enter',

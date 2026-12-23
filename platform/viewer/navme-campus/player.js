@@ -313,7 +313,6 @@ async function bestViewSweep(P){ // nearest sweep with clear line of sight to P
   return cand[0].s.id;}
 
 /* ---------- navigation ---------- */
-let moving=null;
 function visibleFromCur(s){if(NB[cur]&&NB[cur].includes(s.id))return true;const D=depthLo.get(cur);if(!D)return false;
   const v=sub([s.x,s.y,s.z],cam()),d=len(v);if(d>25)return false;const dd=sampleDepth(D,norm(v));return dd>0&&dd>d-0.5;}
 function sweepForPoint(P){const c=S[cur],dc=Math.hypot(c.x-P[0],c.y-P[1]);let best=null,bs=1e9;
@@ -323,75 +322,131 @@ function sweepForPoint(P){const c=S[cur],dc=Math.hypot(c.x-P[0],c.y-P[1]);let be
     const dir=norm([P[0]-c.x,P[1]-c.y,0]);let ba=40;
     for(const n of NB[cur]){const s=S[n],v=norm([s.x-c.x,s.y-c.y,0]);const ang=Math.acos(Math.max(-1,Math.min(1,dot(v,dir))))*R2D;if(ang<ba){ba=ang;best=n;}}}
   return best;}
-let goChain=Promise.resolve();
-let goPending=0;
-function goTo(id,opts={}){goPending++;const p=goChain.then(()=>goTo1(id,opts)).finally(()=>{goPending--;});goChain=p.catch(()=>{});return p;}
-/* Panorama-only scan changes: retain the old image while the next loads,
-   then glide toward the target and blend into the loaded destination. One panorama renderer, no travel mesh. */
-const reduceMotion=window.matchMedia?matchMedia('(prefers-reduced-motion: reduce)'):{matches:false};
-let xf=null,xfx=null,xfToken=0;
-function xfCanvas(){if(!xf){xf=document.createElement('canvas');xf.id='xfade';
-    xf.style.cssText='position:absolute;inset:0;width:100%;height:100%;pointer-events:none;z-index:2;opacity:0;transform-origin:50% 50%;will-change:opacity,transform;background:#000';
-    $('#pano').after(xf);xfx=xf.getContext('2d');}return xf;}
-function snapshot(){const r=viewer.getRenderer();if(!r)return false;const gl=r.getCanvas();if(!gl.width||!gl.height)return false;const c=xfCanvas();
-  if(c.width!==gl.width||c.height!==gl.height){c.width=gl.width;c.height=gl.height;}
-  r.render(viewer.getPitch()*D2R,viewer.getYaw()*D2R,viewer.getHfov()*D2R); // the drawing buffer is valid until this task ends
-  xfx.drawImage(gl,0,0,c.width,c.height);c.style.transition='none';c.style.transformOrigin='50% 50%';c.style.transform='none';c.style.opacity='1';return true;}
-const FACE_ORDER=['f','r','b','l','u','d'];
-const previewFaceCache=new Map();
-function loadFaceImg(url){return new Promise(res=>{const i=new Image();let settled=false;
-  const finish=value=>{if(settled)return;settled=true;clearTimeout(timer);i.onload=i.onerror=null;res(value);};
-  const timer=setTimeout(()=>finish(null),12000);
-  i.crossOrigin='anonymous';i.decoding='async';i.onload=()=>finish(i);i.onerror=()=>finish(null);i.src=url;
-});}
-async function loadPreviewFaces(id){
-  if(previewFaceCache.has(id))return previewFaceCache.get(id);
-  const base=A('tiles/'+pad(id));
-  const promise=Promise.all(FACE_ORDER.map(f=>loadFaceImg(`${base}/1/${f}0_0.webp`))).then(faces=>{
-    if(!faces.every(Boolean))previewFaceCache.delete(id);
-    return faces.some(Boolean)?faces:null;
-  });
-  previewFaceCache.set(id,promise);
-  while(previewFaceCache.size>((IS_MOBILE||LOW_MEM)?3:6))previewFaceCache.delete(previewFaceCache.keys().next().value);
-  return promise;
+let goChain=Promise.resolve(),goPending=0,moveGeneration=0,activeMove;
+function cancelMove(){
+  moveGeneration++;
+  activeMove?.abort(new DOMException('Panorama movement cancelled','AbortError'));
 }
-function sampleCube(faces,bufs,d){
-  const ax=Math.abs(d[0]),ay=Math.abs(d[1]),az=Math.abs(d[2]);let f,z,u,v;
-  if(ax>=ay&&ax>=az){if(d[0]>0){f=0;z=d[0];u=-d[1];v=d[2];}else{f=2;z=-d[0];u=d[1];v=d[2];}}
-  else if(ay>=az){if(d[1]<0){f=1;z=-d[1];u=-d[0];v=d[2];}else{f=3;z=d[1];u=d[0];v=d[2];}}
-  else{if(d[2]>0){f=4;z=d[2];u=-d[1];v=-d[0];}else{f=5;z=-d[2];u=-d[1];v=d[0];}}
-  const b=bufs[f];if(!b||z<=1e-8)return [8,8,8];
-  let pu=(u/z*0.5+0.5)*(b.w-1),pv=((1-v/z)*0.5)*(b.h-1);
-  pu=Math.max(0,Math.min(b.w-1,pu));pv=Math.max(0,Math.min(b.h-1,pv));
-  const x=pu|0,y=pv|0,i=(y*b.w+x)*4;return [b.data[i],b.data[i+1],b.data[i+2]];}
-async function drawPreview(c,faces,yaw,pitch,hfov){
-  if(!faces||!faces.some(Boolean)||!c)return false;
-  const bufs=faces.map(im=>{if(!im)return null;const cv=document.createElement('canvas');cv.width=im.naturalWidth||im.width;cv.height=im.naturalHeight||im.height;const g=cv.getContext('2d');g.drawImage(im,0,0);try{return{w:cv.width,h:cv.height,data:g.getImageData(0,0,cv.width,cv.height).data};}catch(e){return null;}});
-  if(!bufs.some(Boolean))return false;
-  const W=c.width,H=c.height;if(!W||!H)return false;
-  const y=yaw*D2R,p=pitch*D2R,cs=Math.cos(p),sn=Math.sin(p);
-  const F=[cs*Math.cos(y),-cs*Math.sin(y),sn],R=[-Math.sin(y),-Math.cos(y),0],U=[-Math.cos(y)*sn,Math.sin(y)*sn,Math.cos(p)];
-  const tx=Math.tan(hfov*D2R/2),ty=tx*H/W;
-  const tw=Math.max(160,Math.min(640,W>>1)),th=Math.max(90,Math.round(tw*H/W));
-  const tmp=document.createElement('canvas');tmp.width=tw;tmp.height=th;const tctx=tmp.getContext('2d');const id=tctx.createImageData(tw,th),data=id.data;
-  for(let j=0;j<th;j++){if(j && j%16===0)await new Promise(resolve=>setTimeout(resolve,0));const ny=1-(2*(j+0.5)/th);
-    for(let i=0;i<tw;i++){const nx=2*(i+0.5)/tw-1;const dx=F[0]+R[0]*nx*tx+U[0]*ny*ty,dy=F[1]+R[1]*nx*tx+U[1]*ny*ty,dz=F[2]+R[2]*nx*tx+U[2]*ny*ty;
-      const rgb=sampleCube(faces,bufs,[dx,dy,dz]),o=4*(j*tw+i);data[o]=rgb[0];data[o+1]=rgb[1];data[o+2]=rgb[2];data[o+3]=255;}}
-  tctx.putImageData(id,0,0);xfx.imageSmoothingEnabled=true;xfx.drawImage(tmp,0,0,W,H);
-  c.style.transition='none';c.style.transformOrigin='50% 50%';c.style.transform='none';c.style.opacity='1';return true;}
-
-const ease=t=>t<.5?2*t*t:1-Math.pow(-2*t+2,2)/2;
-const sleep=ms=>new Promise(r=>setTimeout(r,ms));
-const raf2=()=>new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r)));
-function tileStats(){const r=viewer&&viewer.getRenderer();return r&&r.tileStats?r.tileStats():null;}
-/* resolves when the current scene is drawn: 'full' (every visible tile at the display level), 'low' (lower levels complete, after fullMs), or 'cap' */
-function waitDrawn(fullMs,capMs){return new Promise(res=>{const t0=performance.now();
-  const chk=()=>{const el=performance.now()-t0,r=viewer.getRenderer(),s=tileStats();
-    if(r&&viewer.isLoaded()){
-      if(s){if(s.n>0&&s.loaded===s.n)return res({how:'full',ms:el,s});
-            if(el>=fullMs&&s.n>0&&s.low>0&&s.lowLoaded===s.low)return res({how:'low',ms:el,s});}
-      else if(!r.isLoading())return res({how:'full',ms:el});}
-    if(el>=capMs)return res({how:'cap',ms:el,s});setTimeout(chk,30);};chk();});}
+window.addEventListener('pagehide',cancelMove);
+function goTo(id,opts={}){
+  const generation=moveGeneration;
+  goPending++;
+  const p=goChain.then(async()=>{
+    if(generation!==moveGeneration)throw new DOMException('Panorama movement cancelled','AbortError');
+    const move=new AbortController();
+    activeMove=move;
+    try{return await goTo1(id,opts,move.signal);}
+    finally{activeMove=null;}
+  }).finally(()=>{goPending--;});
+  goChain=p.catch(()=>{});
+  return p;
+}
+const reduceMotion=window.matchMedia?matchMedia('(prefers-reduced-motion: reduce)'):{matches:false};
+const sleep=ms=>new Promise(resolve=>setTimeout(resolve,ms));
+let xf=null,xfx=null,xfCss=null,frozenFrame=null,heldScan=null,confirmedView=null;
+function xfCanvas(){
+  if(!xf){
+    xf=document.createElement('canvas');xf.id='xfade';
+    xf.style.cssText='position:absolute;inset:0;width:100%;height:100%;pointer-events:none;z-index:2;opacity:0';
+    $('#pano').after(xf);xfx=xf.getContext('2d',{alpha:false});
+  }
+  return xf;
+}
+function cover(visible){
+  if(!frozenFrame)return;
+  frozenFrame.style.transition='none';
+  frozenFrame.style.opacity=visible?'1':'0';
+}
+function panoramaView(){
+  return {pitch:viewer.getPitch(),yaw:viewer.getYaw(),hfov:viewer.getHfov()};
+}
+function frameStatus(id){
+  if(viewer.getScene()!=='s'+id)return 'pending';
+  if(viewer.handoffLoadFailed?.())return 'load-error';
+  if(!viewer.isLoaded())return 'pending';
+  return viewer.getRenderer()?.baseFrameStatus()??'pending';
+}
+function drawCurrentFrame(id){
+  const status=frameStatus(id);
+  if(status==='context-lost'||status==='tile-error'||status==='load-error')return status;
+  if(!viewer.isLoaded() || viewer.getScene()!=='s'+id)return 'pending';
+  const {pitch,yaw,hfov}=panoramaView();
+  viewer.getRenderer().render(pitch*D2R,yaw*D2R,hfov*D2R);
+  return frameStatus(id);
+}
+function completeFrame(status){return status==='tiles'||status==='cubemap';}
+function panoramaError(reason){
+  return Object.assign(new Error('Panorama unavailable. Try moving again.'),{code:'PANORAMA_UNAVAILABLE',reason});
+}
+async function waitDrawn(id,signal,capMs=12000){
+  const start=performance.now();
+  while(true){
+    signal?.throwIfAborted();
+    if(viewer.getScene()==='s'+id && viewer.isLoaded()){
+      const canvas=viewer.getRenderer()?.getCanvas();
+      if(canvas && (!canvas.width||!canvas.height) && canvas.clientWidth && canvas.clientHeight)viewer.resize();
+    }
+    const current=frameStatus(id);
+    const status=completeFrame(current)?drawCurrentFrame(id):current;
+    if(completeFrame(status))return status;
+    if(status==='context-lost'||status==='tile-error'||status==='load-error')throw panoramaError(status);
+    if(performance.now()-start>=capMs)throw panoramaError('readiness-timeout');
+    await sleep(40);
+  }
+}
+function snapshot(id){
+  if(!completeFrame(drawCurrentFrame(id)))return false;
+  const renderer=viewer.getRenderer(),fallback=renderer.getFallbackView?.();
+  if(fallback){
+    if(!xfCss){
+      xfCss=document.createElement('div');
+      xfCss.style.cssText='position:absolute;inset:0;overflow:hidden;pointer-events:none;z-index:2;opacity:0';
+      xfCss.setAttribute('aria-hidden','true');
+      $('#pano').after(xfCss);
+    }
+    const clone=fallback.cloneNode(true),faces=fallback.querySelectorAll('canvas');
+    clone.querySelectorAll('canvas').forEach((canvas,index)=>canvas.getContext('2d').drawImage(faces[index],0,0));
+    xfCss.replaceChildren(clone);frozenFrame=xfCss;
+  }else{
+    const gl=renderer.getCanvas();
+    if(!gl?.width || !gl.height)return false;
+    const c=xfCanvas(),scale=Math.min(1,(IS_MOBILE||LOW_MEM?960:1600)/Math.max(gl.width,gl.height));
+    c.width=Math.max(1,Math.round(gl.width*scale));c.height=Math.max(1,Math.round(gl.height*scale));
+    xfx.drawImage(gl,0,0,c.width,c.height);frozenFrame=c;
+  }
+  confirmedView=panoramaView();heldScan=id;
+  return true;
+}
+async function surfaceWithin(deadline,signal){
+  let timer,abort;
+  try{
+    return await Promise.race([ensureSurfaceTravel(),new Promise((_,reject)=>{
+      abort=()=>reject(signal.reason);
+      signal.addEventListener('abort',abort,{once:true});
+      timer=setTimeout(()=>reject(Object.assign(new Error('Surface preparation timed out'),{
+        code:'SURFACE_UNAVAILABLE'
+      })),Math.max(0,deadline-performance.now()));
+    })]);
+  }finally{
+    clearTimeout(timer);
+    signal.removeEventListener('abort',abort);
+  }
+}
+async function fadeCover(outgoing,duration,signal){
+  signal.throwIfAborted();
+  if(!outgoing?.animate||!duration)return;
+  const animation=outgoing.animate([{opacity:1},{opacity:0}],{
+    duration,easing:'cubic-bezier(0.23, 1, 0.32, 1)',fill:'forwards'
+  });
+  const abort=()=>animation.cancel();
+  signal.addEventListener('abort',abort,{once:true});
+  try{await animation.finished;}
+  finally{
+    signal.removeEventListener('abort',abort);
+    if(signal.aborted)animation.cancel();
+  }
+  return animation;
+}
 /* tiles Pannellum will request for a view: same level rule as the renderer, view frustum sampled onto the cube */
 function viewTiles(id,yaw,pitch,hfov){const pc=$('#pano canvas');const dpr=window.__navmeDpr||window.devicePixelRatio||1;
   const W=(pc&&pc.width)||Math.round(innerWidth*dpr),H=(pc&&pc.height)||Math.round(innerHeight*dpr);
@@ -407,39 +462,19 @@ function viewTiles(id,yaw,pitch,hfov){const pc=$('#pano canvas');const dpr=windo
   const lv=u=>+u.slice(base.length+1).split('/')[0];
   return{level:L,urls:[...set].sort((a,b)=>lv(a)-lv(b))};} // coarse levels first: they are what the reveal waits for
 const tileWarm=new Map();
-function prefetchView(id,yaw,pitch,hfov){const {urls}=viewTiles(id,yaw,pitch,hfov);let n=0;
+function prefetchView(id,yaw,pitch,hfov){
+  const urls=useVrPoses||S[id].source
+    ? [...'frblud'].map(face=>A('tiles/'+pad(id)+'/1/'+face+'0_0.webp'))
+    : viewTiles(id,yaw,pitch,hfov).urls;
+  let n=0;
   for(const u of urls){if(tileWarm.has(u)){const im=tileWarm.get(u);tileWarm.delete(u);tileWarm.set(u,im);continue;}
-    const im=new Image();im.crossOrigin='anonymous';im.decoding='async';im.src=u;tileWarm.set(u,im);n++;}
+    const im=new Image();im.crossOrigin='anonymous';im.decoding='async';
+    im.onerror=()=>{if(tileWarm.get(u)===im)tileWarm.delete(u);};
+    tileWarm.set(u,im);im.src=u;n++;}
   while(tileWarm.size>600){const k=tileWarm.keys().next().value;tileWarm.delete(k);}
   return n;}
 window.__navmeViewTiles=viewTiles;
 let transitioning=false;window.__xfStats=[];
-// A continuous directional glide, using compositor transforms on two images.
-// The incoming panorama is already rendered before this starts; never expose blank tiles.
-async function flyPanoramaTransition(outgoing,incoming,target,duration,token,fly){
-  const W=outgoing.clientWidth||innerWidth,H=outgoing.clientHeight||innerHeight;
-  const ox=target?Math.max(.15,Math.min(.85,target[0]/W)):.5;
-  const oy=target?Math.max(.15,Math.min(.85,target[1]/H)):.5;
-  outgoing.style.background='transparent';outgoing.style.transition='none';
-  outgoing.style.transformOrigin=`${ox*100}% ${oy*100}%`;
-  const oldTransform=incoming?.style.transform||'',oldOrigin=incoming?.style.transformOrigin||'';
-  try{
-    if(duration>0)await new Promise(resolve=>{
-      const start=performance.now();
-      const frame=now=>{
-        if(token!==xfToken){resolve();return;}
-        const t=Math.min(1,Math.max(0,(now-start)/duration)),e=t*t*(3-2*t);
-        outgoing.style.transform=fly?`scale(${1+.18*e})`:'none';
-        outgoing.style.opacity=String(1-Math.max(0,Math.min(1,(e-.15)/.85)));
-        if(incoming&&fly){incoming.style.transformOrigin=`${ox*100}% ${oy*100}%`;incoming.style.transform=`scale(${1+.055*(1-e)})`;}
-        if(t===1)resolve();else requestAnimationFrame(frame);
-      };requestAnimationFrame(frame);
-    });
-  }finally{
-    outgoing.style.opacity='0';outgoing.style.transform='none';
-    if(incoming){incoming.style.transform=oldTransform;incoming.style.transformOrigin=oldOrigin;}
-  }
-}
 function scanFlightPath(from,to){
   if(visibleFromCur(S[to]))return [from,to];
   const queue=[from],parents=new Map([[from,null]]);
@@ -466,43 +501,48 @@ function previewCameraPath(surface,ids,stops,distancePauses=false,reserved=new S
 
 }
 
-async function goTo1(id,opts={}){
-  id=+id;if(!Number.isInteger(id)||!S[id])throw new Error('Unavailable sweep '+id);
+async function goTo1(id,opts,signal){
+  id=+id;
+  if(!Number.isInteger(id)||!S[id])throw new Error('Unavailable sweep '+id);
   if(opts.path?.some(scan=>!S[scan]) || opts.plannedVisits?.some(stop=>!S[stop.id] || (stop.photoId!=null && !S[stop.photoId])) ||
-     opts.scanStops?.some(stop=>!S[stop.id])) throw new Error('Route contains an unavailable sweep');
-  if(mode===MODES.DOLLHOUSE&&!opts.fromDollhouse&&!['instant','transition.instant'].includes(opts.transition))
-    return enterWalkthroughFromDollhouse(id,{...opts,queued:true});
-  let kind=String(opts.transition||'fly').replace(/^transition\./,'');
-  kind=kind==='instant'||reduceMotion.matches?'instant':kind==='fade'?'fade':'fly';
-  const fromOther=mode!==MODES.INSIDE;
-  if (fromOther && useVrPoses && !opts.worldRotation && !opts.rotation)
-    opts = {...opts, rotation:{x:0,y:0}, zoom:opts.zoom ?? (EMBED?120:100)};
-  if(reduceMotion.matches&&kind==='fly')kind='fade';
-  const T=kind==='instant'?0:Math.max(350,Math.min(800,Number(opts.transitionTime)||550));
-  const rot=opts.worldRotation ? {...opts.worldRotation,y:panoYaw(opts.worldRotation.y,id)} : (opts.rotation||{});
-  if(id===cur){if(rot.x!=null||rot.y!=null)await new Promise(resolve=>{let done=false;const finish=()=>{if(!done){done=true;resolve();}};viewer.lookAt(rot.x!=null?rot.x:viewer.getPitch(),rot.y!=null?rot.y:viewer.getYaw(),opts.zoom||undefined,kind==='instant'?false:600,finish);setTimeout(finish,750);});
-    if(fromOther){if(opts.dhSnap){setMode(MODES.INSIDE,{transition:'instant'});const c=xfCanvas();c.style.transition='opacity 400ms ease-out';c.style.opacity='0';await sleep(430);}
-      else setMode(MODES.INSIDE,{transition:opts.transition||'fade'});}return id;}
-  const token=++xfToken;const t0=performance.now();const st={id,kind,T};
-  const prev=cur;emit('sweep.exit',{from:prev,to:id});closeTag();
-  hover=null;measureStart=null;transitioning=true;dirty=true;$('#tags').style.visibility='hidden'; // pins would sit on the frozen old frame
-  viewer.getConfig().sceneFadeDuration=0; // our overlay replaces Pannellum's own fade (which reveals the cleared canvas on GPUs)
-  const h0=viewer.getHfov(),yaw0=viewer.getYaw(),p0=viewer.getPitch();
-  const arrivalPitch=rot.x!=null?rot.x:p0,arrivalYaw=rot.y!=null?rot.y:panoYaw(worldYaw(yaw0,prev),id);
-  const holdAngle=kind==='fly'&&!fromOther;
-  const targetScreen=!fromOther?project([S[id].x,S[id].y,S[id].z]):null;
-  const pitch=holdAngle?p0:arrivalPitch,yaw=holdAngle?panoYaw(worldYaw(yaw0,prev),id):arrivalYaw,hf=opts.zoom||h0;
-  st.holdAngle=holdAngle;st.travelWorldYaw=worldYaw(yaw0,prev);st.travelPitch=p0;
-  st.prefetched=prefetchView(id,yaw,pitch,hf); // 1. parallel fetch of the target view
-  // From floor plan / dollhouse: paint a low-res preview of B onto the overlay *before* showing the inside layer, so a black or stale pano is never visible.
-  if(fromOther){const c=xfCanvas();
-    if(opts.fromDollhouse&&opts.dhSnap){st.preview=true;st.mode='dollhouse-fly';setMode(MODES.INSIDE,{transition:'instant'});if(kind==='fly')kind='fade';st.kind=kind;}
-    else{const facesP=loadPreviewFaces(id,800);
-    if(c.width<16){const r=viewer.getRenderer(),gl=r&&r.getCanvas();if(gl&&gl.width){c.width=gl.width;c.height=gl.height;}else{const dpr=window.__navmeDpr||1;c.width=Math.max(16,Math.round((c.clientWidth||innerWidth)*dpr));c.height=Math.max(16,Math.round((c.clientHeight||innerHeight)*dpr));}}
-    const faces=await facesP;st.preview=await drawPreview(c,faces,yaw,pitch,hf);
-    setMode(MODES.INSIDE,{transition:'instant'});if(kind==='fly')kind='fade';st.kind=kind;}}
-  let done=false;
-  if(kind==='fly'&&!fromOther&&cur>=0&&T>0){
+     opts.scanStops?.some(stop=>!S[stop.id]))throw new Error('Route contains an unavailable sweep');
+  const requested=String(opts.transition||'fly').replace(/^transition\./,'');
+  if(mode===MODES.DOLLHOUSE&&!opts.fromDollhouse&&(requested!=='instant'||opts.source==='click'))
+    return enterWalkthroughFromDollhouse(id,opts,signal);
+  const fromMode=mode,fromOther=mode!==MODES.INSIDE||cur<0;
+  if(fromOther&&useVrPoses&&!opts.worldRotation&&!opts.rotation)
+    opts={...opts,rotation:{x:0,y:0},zoom:opts.zoom??(EMBED?120:100)};
+  const kind=requested==='instant'?'instant':requested==='fade'||reduceMotion.matches?'fade':'fly';
+  const fadeMs=kind==='instant'?0:reduceMotion.matches?120:220;
+  const T=Math.max(350,Math.min(800,Number(opts.transitionTime)||550));
+  const rot=opts.worldRotation?{...opts.worldRotation,y:panoYaw(opts.worldRotation.y,id)}:(opts.rotation||{});
+  const prev=cur,t0=performance.now(),pano=$('#pano');
+  const st={from:prev,id,kind,rate:Number(opts.playbackRate)||1,mode:'panorama-fade'};
+  const startView=heldScan===prev&&confirmedView?confirmedView:panoramaView();
+  const {hfov:h0,yaw:yaw0,pitch:p0}=startView;
+  const arrival={pitch:rot.x??p0,yaw:rot.y??panoYaw(worldYaw(yaw0,prev),id),hfov:opts.zoom||h0};
+  let releaseSurface,animation,shown,swapped=false;
+  const pointerEvents=pano.style.pointerEvents;
+  const setPose=view=>viewer.lookAt(view.pitch,view.yaw,view.hfov,false);
+  const showSource=()=>{if(!fromOther&&heldScan===prev)cover(true);};
+  const onContextLost=event=>{
+    if(event.target!==viewer.getRenderer()?.getCanvas()||(!swapped&&id!==prev))return;
+    showSource();
+    activeMove?.abort(panoramaError('context-lost'));
+  };
+  transitioning=true;dirty=true;
+  pano.style.pointerEvents='none';
+  pano.addEventListener('webglcontextlost',onContextLost,true);
+  viewer.stopMovement();
+  closeTag();hover=null;measureStart=null;$('#tags').style.visibility='hidden';
+  try{
+    if(!fromOther&&heldScan!==prev){
+      await waitDrawn(prev,signal,800);
+      if(!snapshot(prev))throw panoramaError('outgoing-unavailable');
+    }
+    signal.throwIfAborted();
+    if(id!==prev)st.prefetched=prefetchView(id,arrival.yaw,arrival.pitch,arrival.hfov);
+    if(id!==prev&&kind==='fly'&&!fromOther&&heldScan===prev&&viewer.getScene()==='s'+prev){
     let path;
     if(Array.isArray(opts.path)&&opts.path.length){
       // The navigation service already supplied this route; the sparse scan graph
@@ -517,8 +557,10 @@ async function goTo1(id,opts={}){
       if(requested.every(n=>Number.isInteger(n)&&S[n])){path=requested;st.pathSource='navigation';}
       else{path=null;st.pathError='Invalid scan in navigation route';}
     }else{path=opts.scanPick ? [cur,id] : scanFlightPath(cur,id);st.pathSource='scan-selection';}
-    if(path&&path.length>1){let releaseSurface,turn;try{
-      const surface=await ensureSurfaceTravel();
+    if(path&&path.length>1){try{
+      const prepareDeadline=performance.now()+2500;
+      const surface=await surfaceWithin(prepareDeadline,signal);
+      signal.throwIfAborted();
       const planned=opts.plannedVisits;
       const startAt=planned?.findIndex(stop=>stop.id===prev) ?? -1;
       const cameraPath=startAt>=0 && planned.at(-1).id===id
@@ -538,48 +580,99 @@ async function goTo1(id,opts={}){
       const initialPitch=opts.lockHeading||opts.elevatorRide?p0:opts.levelLift?0:
         Math.max(-.32,Math.min(.32,Math.atan2(Math.sign(second.z-first.z)*Math.max(0,Math.abs(second.z-first.z)-.09),flat)))*180/Math.PI;
       const difference=Math.abs(Math.atan2(Math.sin((initialYaw-worldYaw(yaw0,prev))*Math.PI/180),Math.cos((initialYaw-worldYaw(yaw0,prev))*Math.PI/180)))*180/Math.PI;
-      turn=opts.scanPick || difference<.2&&Math.abs(initialPitch-p0)<.2?Promise.resolve():
+      const turn=opts.scanPick || difference<.2&&Math.abs(initialPitch-p0)<.2?Promise.resolve():
         API.Camera.rotateTo(panoYaw(initialYaw,prev),initialPitch,{speed:Math.min(1400,450+difference*6)});
       turn.catch(()=>{});
       st.mode='textured-flight';st.travelWorldYaw=flightYaw;
-      let destinationReady;
       const departureView=()=>({yaw:worldYaw(viewer.getYaw(),prev),
         pitch:viewer.getPitch(),hfov:viewer.getHfov()});
-      releaseSurface=await surface.flyRoute(path,{yaw:flightYaw,pitch:flightPitch,hfov:h0,cameraPath,turn,departureView,nextPhoto:opts.nextPhoto,playbackRate:opts.playbackRate,glideMs:opts.scanPick?Math.max(950,opts.glideMs||0):opts.glideMs,levelLift:opts.levelLift,lockHeading:!!(opts.scanPick||opts.elevatorRide||opts.lockHeading)},T,st,shown=>{
-        const localYaw=panoYaw(shown.yaw,id);
-        const localPitch=shown.pitch;
-        // Prepare the destination behind the opaque mesh while the flight is moving.
-        destinationReady=new Promise(res=>{moving={id,res};setTimeout(()=>{if(moving&&moving.id===id){moving=null;res(id);}},15000);viewer.loadScene('s'+id,localPitch,localYaw,routeLeg?shown.hfov:h0);})
-          .then(()=>waitDrawn(0,10000)).then(()=>raf2());
-      });
-      const arrivalWait=performance.now();await destinationReady;st.arrivalWaitMs=Math.round(performance.now()-arrivalWait);done=true;st.surfaceFlight=true;
-    }catch(error){if(turn)await turn.catch(()=>{});st.pathError=String(error.message||error);}
-    finally{if(releaseSurface)releaseSurface();}}
-  }
+      releaseSurface=await surface.flyRoute(path,{
+        yaw:flightYaw,pitch:flightPitch,hfov:h0,cameraPath,turn,departureView,
+        nextPhoto:opts.nextPhoto,playbackRate:opts.playbackRate,glideMs:opts.scanPick?Math.max(950,opts.glideMs||0):opts.glideMs,
+        levelLift:opts.levelLift,elevatorRide:opts.elevatorRide,lockHeading:!!(opts.scanPick||opts.elevatorRide||opts.lockHeading),
+        peripheralSoftening:opts.peripheralSoftening,prepareDeadline,signal
+      },T,st,view=>{shown=view;showSource();});
+      releaseSurface.assertReady();
+    }catch(error){
+      signal.throwIfAborted();
+      releaseSurface?.();releaseSurface=null;
+      viewer.stopMovement();
+      st.fallbackReason=error.code==='SURFACE_UNAVAILABLE'?error.message:'surface-renderer';
+      st.mode='panorama-fade';shown=null;
+    }}
+    else st.fallbackReason='no-surface-path';
+    }
+    signal.throwIfAborted();
+    showSource();
+    if(shown){
+      arrival.pitch=rot.x??shown.pitch;
+      arrival.yaw=rot.y??panoYaw(shown.yaw,id);
+      arrival.hfov=opts.zoom||shown.hfov;
+      prefetchView(id,arrival.yaw,arrival.pitch,arrival.hfov);
+    }
+    if(viewer.getScene()!=='s'+id || !viewer.isLoaded()){
+      swapped=true;
+      viewer.loadSceneForHandoff('s'+id,arrival.pitch,arrival.yaw,arrival.hfov);
+    }else setPose(arrival);
+    st.readiness=await waitDrawn(id,signal);
+    st.firstDestinationDraw=Math.round(performance.now()-t0);
+    if(releaseSurface){
+      try{releaseSurface.assertReady();}
+      catch(error){releaseSurface();releaseSurface=null;st.mode='panorama-fade';st.fallbackReason='surface-context-lost';}
+    }
 
-  if(!done){
-  // Keep the old panorama visible until the destination has actually rendered.
-  const c=xfCanvas();let snap=fromOther?!!st.preview:false;
-  if(!fromOther){snap=snapshot();if(!snap){await waitDrawn(0,350);snap=snapshot();}}
-  await new Promise(res=>{moving={id,res};setTimeout(()=>{if(moving&&moving.id===id){moving=null;res(id);}},15000);
-    viewer.loadScene('s'+id,pitch,yaw,hf);});
-  const drawn=await waitDrawn(0,10000);st.drawn=drawn.how;
-  await raf2();
-  if(snap&&token===xfToken){
-    await flyPanoramaTransition(c,viewer.getRenderer()?.getCanvas(),targetScreen,T,token,kind==='fly'&&!fromOther);
-    st.mode=kind==='fly'?'panorama-fly':'panorama-fade';
+    if(fromOther)await setMode(MODES.INSIDE,{transition:'instant'},true);
+    signal.throwIfAborted();
+    // Surface and the frozen panorama are opaque above the loading renderer.
+    // When the surface is valid, start its fade from the rendered arrival pose.
+    if(releaseSurface)cover(false);
+    const outgoing=releaseSurface?.canvas||((!fromOther&&heldScan===prev)||opts.dhSnap?frozenFrame:null);
+    st.revealMs=Math.round(performance.now()-t0);
+    animation=await fadeCover(outgoing,fadeMs,signal);
+    signal.throwIfAborted();
+    if(!completeFrame(drawCurrentFrame(id)))throw panoramaError('arrival-frame-lost');
+    releaseSurface?.();releaseSurface=null;
+    cover(false);heldScan=null;confirmedView=null;xfCss?.replaceChildren();
+    if(id!==prev){
+      emit('sweep.exit',{from:prev,to:id});
+      commitScene(id);
+      emit('transition.end',{to:id,from:prev,kind,pending:Math.max(0,goPending-1)});
+    }
+    return id;
+  }catch(error){
+    animation?.cancel();animation=null;
+    showSource();
+    releaseSurface?.();releaseSurface=null;
+    viewer.stopMovement();
+    st.readiness=signal.aborted?(signal.reason.reason||'cancelled'):error.reason||'load-error';
+    if(!fromOther&&heldScan===prev){
+      try{
+        if(swapped||!completeFrame(frameStatus(prev))){
+          viewer.loadSceneForHandoff('s'+prev,confirmedView.pitch,confirmedView.yaw,confirmedView.hfov);
+        }else setPose(confirmedView);
+        await waitDrawn(prev,null,1200);
+        cover(false);heldScan=null;confirmedView=null;xfCss?.replaceChildren();
+      }catch{ /* Keep the last verified frame available for a retry. */ }
+    }else if(fromOther){
+      cover(false);
+      if(mode===MODES.INSIDE)await setMode(fromMode,{transition:'instant'});
+    }
+    if(signal.aborted&&signal.reason.name==='AbortError')throw signal.reason;
+    emit('transition.error',{from:prev,to:id,reason:st.readiness,retryable:true});
+    throw error.code==='PANORAMA_UNAVAILABLE'?error:panoramaError(st.readiness);
+  }finally{
+    animation?.cancel();
+    pano.removeEventListener('webglcontextlost',onContextLost,true);
+    pano.style.pointerEvents=pointerEvents;
+    transitioning=false;dirty=true;lastPose='';
+    $('#tags').style.visibility=heldScan===null?'':'hidden';
+    st.totalMs=Math.round(performance.now()-t0);window.__xfStats.push(st);
+    if(window.__xfStats.length>60)window.__xfStats.shift();
   }
-  }
-  if(token===xfToken&&!st.surfaceFlight&&holdAngle&&(rot.x!=null||rot.y!=null)){
-    await API.Camera.rotateTo(arrivalYaw,arrivalPitch,{speed:650});st.arrivalTurn=true;
-  }
-  if(token===xfToken)$('#tags').style.visibility='';
-  transitioning=false;dirty=true;st.totalMs=Math.round(performance.now()-t0);window.__xfStats.push(st);
-  if(token===xfToken)emit('transition.end',{to:id,from:prev,kind,pending:Math.max(0,goPending-1)}); // voice narration queues on this
-  return id;}
+}
 let mobileWalkthroughZoomed=false;
-function onSceneLoaded(){
-  const id=+viewer.getScene().slice(1),prev=cur;cur=id;const s=S[id];
+function commitScene(id){
+  const prev=cur;cur=id;const s=S[id];
   // Start mobile walkthrough panoramas at a 2× framing, then preserve user zoom
   // through later scan-point transitions.
   if(!mobileWalkthroughZoomed&&IS_TOUCH&&Math.min(screen.width,screen.height)<700&&viewer.getHfov&&viewer.setHfov){
@@ -595,12 +688,11 @@ function onSceneLoaded(){
   $('#hroom').textContent=r?`${ROOM_BY_ID[r].name} (${ROOM_BY_ID[r].number})`:(OB['floor.current'].get()?.name||'—');$('#hpos').textContent=`position ${id+1}/${S.length}`;
   loadDepth(id,false).then(()=>{dirty=true;layoutTags();}).catch(()=>{});
   if(measureMode)loadDepth(id,true).catch(()=>{});
-  if(moving&&moving.id===id){moving.res(id);moving=null;}
   idle(()=>{if(cur===id&&!transitioning&&!document.hidden)prefetchNeighbors(id);});mapUpdate();fpUpdateCur();dh&&dh.setCurrent(id);dirty=true;}
 const idle=window.requestIdleCallback?f=>requestIdleCallback(f,{timeout:800}):f=>setTimeout(f,200);
 function moveDirectional(sign){const B=basis();const F=[B.F[0],B.F[1],0];const c=S[cur];let best=null,ba=50;
   for(const n of NB[cur]){const s=S[n],v=norm([s.x-c.x,s.y-c.y,0]);const ang=Math.acos(Math.max(-1,Math.min(1,dot(v,norm(F))*sign)))*R2D;if(ang<ba){ba=ang;best=n;}}
-  if(best!=null)goTo(best);}
+  if(best!=null)goTo(best).catch(()=>{});}
 
 /* ---------- prefetch (v2 behaviour: base tile levels of neighbours, max 4 in flight, LRU 14) ---------- */
 const pcache=new Map(),pq=[];let inflight=0;const PREFETCH_LEVELS=Array.from({length:Math.min(TILE.maxLevel,(IS_MOBILE||LOW_MEM)?1:2)},(_,i)=>i+1),CACHE_CAP=(IS_MOBILE||LOW_MEM)?8:14,FACES='frbldu';
@@ -643,7 +735,7 @@ function isShortTap(g,e){
   const p=eventXY(e);
   return Math.hypot(p.x-g.x,p.y-g.y)<=TAP_PX && (performance.now()-g.t)<=tapWindow(e);}
 let lastNavTap=0;
-function navOnce(id,opts){if(id==null)return;const n=performance.now();if(n-lastNavTap<120)return;lastNavTap=n;goTo(id,opts||{});}
+function navOnce(id,opts){if(id==null)return;const n=performance.now();if(n-lastNavTap<120)return;lastNavTap=n;goTo(id,opts||{}).catch(()=>{});}
 function sweepInCone(dir,maxAng){
   if(cur<0||!dir)return null;
   const c=S[cur],dxy=norm([dir[0],dir[1],0]);
@@ -915,7 +1007,7 @@ function planSVG(host,opts){
     if(!opts.small){const t=svgEl('text',{x:r.label[0],y:-r.label[1],class:'rl'+(r.scanned?'':' un')},lg);t.textContent=r.name;
       const n=svgEl('tspan',{x:r.label[0],dy:0.6,class:'n'},t);n.textContent=r.number+(r.scanned?'':' · not scanned');}}
   const dots={};const R=opts.small?(IS_TOUCH?0.42:0.28):(IS_TOUCH?1.05:0.8);
-  for(const s of activeScans){const c=svgEl('circle',{cx:s.x,cy:-s.y,r:R,class:'sd'},sg);dots[s.id]=c;c.style.cursor='pointer';c.addEventListener('click',e=>{e.stopPropagation();goTo(s.id,{});});}
+  for(const s of activeScans){const c=svgEl('circle',{cx:s.x,cy:-s.y,r:R,class:'sd'},sg);dots[s.id]=c;c.style.cursor='pointer';c.addEventListener('click',e=>{e.stopPropagation();goTo(s.id,{}).catch(()=>{});});}
   const wedge=svgEl('path',{fill:'rgba(229,57,53,.35)'},me),dot=svgEl('circle',{r:opts.small?0.55:1.5,class:'me'},me);
   return{svg,g,polys,dots,wedge,dot,scan,lg,tg,links,R,floorSeq:null};}
 let mini,fpv,fpVB;
@@ -1020,10 +1112,13 @@ window.navmeOverviewMarkers=markers=>{
 
 function snapshotDh(){if(!dh||!dh.renderer)return false;const gl=dh.renderer.domElement;if(!gl||!gl.width)return false;
   const c=xfCanvas();if(c.width!==gl.width||c.height!==gl.height){c.width=gl.width;c.height=gl.height;}
-  xfx.drawImage(gl,0,0,c.width,c.height);c.style.transition='none';c.style.transform='none';c.style.opacity='1';return true;}
-async function enterWalkthroughFromDollhouse(id,info={}){id=+id;if(!Number.isInteger(id)||!S[id])throw new Error('Unavailable sweep '+id);
-  if(dhEntering)return id;dhEntering=true;
-  try{await ensureDollhouse();const s=S[id];const point=info.point||{x:s.x,y:s.y,z:s.floor};
+  cover(false);heldScan=null;confirmedView=null;xfCss?.replaceChildren();
+  xfx.drawImage(gl,0,0,c.width,c.height);frozenFrame=c;cover(true);return true;}
+async function enterWalkthroughFromDollhouse(id,info={},signal){id=+id;if(!Number.isInteger(id)||!S[id])throw new Error('Unavailable sweep '+id);
+  if(!signal)return goTo(id,{...info,fromDollhouse:false});
+  if(dhEntering)throw new DOMException('Panorama movement already in progress','AbortError');
+  dhEntering=true;
+  try{await ensureDollhouse();signal?.throwIfAborted();const s=S[id];const point=info.point||{x:s.x,y:s.y,z:s.floor};
     emit('dollhouse.pick',{sweep:id,point,source:info.source||'click',hitType:info.hitType||info.type||'sweep',screen:info.screen||null});
     const ms=reduceMotion.matches?0:(info.flyMs!=null?+info.flyMs:800);
     const entryRotation=info.rotation ?? (useVrPoses ? {x:0,y:0} : null);
@@ -1031,15 +1126,17 @@ async function enterWalkthroughFromDollhouse(id,info={}){id=+id;if(!Number.isInt
     // Warm the panorama while the overview is still visible; hand off before entering coarse geometry.
     prefetchView(id,panoYaw(desired?.y??worldYaw(viewer.getYaw()),id),desired?.x??0,viewer.getHfov());
     if(dh.flyToSweep)await dh.flyToSweep(id,{ms:ms*.65,stopProgress:.55,handoff:true,hfov:viewer.getHfov(),worldRotation:desired});
+    signal?.throwIfAborted();
     const dhRot=dh.viewRotation?dh.viewRotation():undefined;
     const rot=dhRot?{...dhRot,y:panoYaw(dhRot.y,id)}:undefined;
     const snap=snapshotDh();
-    return await (info.queued?goTo1:goTo)(id,{...info,transition:'fade',rotation:entryRotation||rot,fromDollhouse:true,dhSnap:snap,transitionTime:info.fadeMs!=null?+info.fadeMs:500});}
+    const options={...info,transition:'fade',rotation:entryRotation||rot,fromDollhouse:true,dhSnap:snap};
+    return await goTo1(id,options,signal);}
   finally{dh?.finishEntry?.();dhEntering=false;}}
 let surfaceTravelLoading=null,surfacePose=null;
 function ensureSurfaceTravel(){
-  if(!surfaceTravelLoading)surfaceTravelLoading=import('./surface-travel.js?v=capture-poses1')
-    .then(mod=>mod.createSurfaceTravel({host:$('#inside'),assetUrl:A,S,mobile:IS_MOBILE,loadScanDepth:loadDepth,preferPanoramaTiles:!!PB,onPose:(point,view)=>{surfacePose=point?{sweep:cur,mode,position:point,rotation:{x:view.pitch,y:panoYaw(view.yaw,cur)},worldRotation:{x:view.pitch,y:view.yaw},hfov:view.hfov}:null;lastPose='';if(!point){const s=S[cur],pose={sweep:cur,mode,position:{x:s.x,y:s.y,z:s.z},rotation:{x:viewer.getPitch(),y:viewer.getYaw()},worldRotation:{x:viewer.getPitch(),y:worldYaw(viewer.getYaw(),cur)},hfov:viewer.getHfov()};OB['camera.pose'].set(pose);emit('camera.move',pose);}}}))
+  if(!surfaceTravelLoading)surfaceTravelLoading=import('./surface-travel.js?v=panorama-handoff1')
+    .then(mod=>mod.createSurfaceTravel({host:$('#inside'),assetUrl:A,S,mobile:IS_MOBILE,loadScanDepth:loadDepth,preferPanoramaTiles:!!PB,onPose:(point,view)=>{surfacePose=point?{sweep:cur,mode,position:point,rotation:{x:view.pitch,y:panoYaw(view.yaw,cur)},worldRotation:{x:view.pitch,y:view.yaw},hfov:view.hfov}:null;lastPose='';}}))
     .catch(error=>{surfaceTravelLoading=null;throw error;});
   return surfaceTravelLoading;
 }
@@ -1084,8 +1181,16 @@ function initTrimButton(){const b=document.createElement('button');b.id='btrim';
   b.onclick=()=>setTrimUI(!trimUI);$('#dh').appendChild(b);}
 
 /* ---------- modes ---------- */
-async function setMode(m,opts={}){if(typeof m==='string'&&MODES[m.toUpperCase()])m=MODES[m.toUpperCase()];if(!Object.values(MODES).includes(m))throw new Error('unknown mode '+m);
-  if(m===mode){syncModeClass(m);return m;}const from=mode;mode=m;syncModeClass(m);
+async function setMode(m,opts={},verifiedPanorama=false){if(typeof m==='string'&&MODES[m.toUpperCase()])m=MODES[m.toUpperCase()];if(!Object.values(MODES).includes(m))throw new Error('unknown mode '+m);
+  if(m===mode){syncModeClass(m);return m;}
+  if(m===MODES.INSIDE&&cur<0&&!verifiedPanorama&&!followingRouteOnMap){
+    if(transitioning)throw panoramaError('movement-in-progress');
+    const id=Number(viewer.getScene().slice(1));
+    await waitDrawn(id);
+    if(transitioning)throw panoramaError('movement-in-progress');
+    if(cur<0)commitScene(id);
+  }
+  const from=mode;mode=m;syncModeClass(m);
   const layers={[MODES.INSIDE]:'#inside',[MODES.DOLLHOUSE]:'#dh',[MODES.FLOORPLAN]:'#fp'};
   for(const k in layers){const el=$(layers[k]);el.style.transition=opts.transition==='instant'?'none':'';el.classList.toggle('off',k!==m && !(followingRouteOnMap && k===MODES.DOLLHOUSE));}
   document.querySelectorAll('#modes [data-m]').forEach(b=>b.classList.toggle('on',b.dataset.m===m));
@@ -1131,7 +1236,7 @@ const API={
   Model:{getData:()=>({sid:'kQBN52JqFE9',panoramaSourceModelId:CFG.panoramaSourceModelId||'kQBN52JqFE9',name:'UNCC Main Campus',
       sweeps:activeScans.map(s=>sweepInfo(s.id)),rooms:ROOMS.map(roomInfo),floors:OB['floor.data'].get(),bounds:M.bounds,
       plan:{alignment:{m_per_pt:PLAN.m_per_pt,rot_deg:PLAN.rot_deg,median_residual_m:PLAN.median_resid_m},source:PLAN.source},units:'metres, z-up'})},
-  Sweep:{moveTo:(id,o)=>goTo(id,o||{}),current:()=>OB['sweep.current'].get(),getData:()=>activeScans.map(s=>sweepInfo(s.id)),
+  Sweep:{moveTo:(id,o)=>goTo(id,o||{}),cancelMove,current:()=>OB['sweep.current'].get(),getData:()=>activeScans.map(s=>sweepInfo(s.id)),
     measureRoute:async (legs,excluded=[])=>{
       for(const leg of legs) {
         if(leg.path.some(id=>!S[id])) throw new Error('Route contains an unavailable sweep');
@@ -1147,7 +1252,7 @@ const API={
   Camera:{getPose:async(options={})=>{
     if(options.thumbnail)return {image:await renderCardPhoto(options.thumbnail)};
     const pose=OB['camera.pose'].get();
-    if(!options.capture || mode!==MODES.INSIDE || transitioning || surfacePose || !viewer.isLoaded())return pose;
+    if(!options.capture || mode!==MODES.INSIDE || transitioning || heldScan!==null || surfacePose || !viewer.isLoaded())return pose;
     const renderer=viewer.getRenderer(),source=renderer?.getCanvas();
     if(!source?.width || !source.height)return pose;
     try{
@@ -1227,7 +1332,14 @@ window.addEventListener('message',async e=>{const m=e.data;if(!m||m.__navme!==1|
   let p=[...peers].find(x=>x.win===e.source);
   if(m.type==='connect'){if(!p){p={win:e.source,origin:e.origin,subs:new Set()};peers.add(p);}
     const send=()=>post(p,{type:'connected',id:m.id,version:'1.1.0',namespaces:Object.fromEntries(Object.entries(API).map(([k,v])=>[k,Object.keys(v).filter(x=>typeof v[x]==='function')])),
-      observables:Object.keys(OB),modes:MODES});ready?send():readyQ.push(send);return;}
+      observables:Object.keys(OB),modes:MODES});
+    if(ready)send();
+    else{
+      if(!p.connectPending)readyQ.push(()=>{const respond=p.connectPending;p.connectPending=null;respond();});
+      p.connectPending=send;
+    }
+    return;
+  }
   if(!p)return;
   if(m.type==='subscribe'){p.subs.add(m.key);if(OB[m.key])post(p,{type:'observe',key:m.key,value:OB[m.key].get()});return;}
   if(m.type==='unsubscribe'){p.subs.delete(m.key);return;}
@@ -1241,6 +1353,7 @@ let lastSurfaceBroadcast=0;
 function loop(){requestAnimationFrame(loop);if(!viewer||cur<0)return;
   if(followingRouteOnMap)dh.overhead.follow(surfacePose?.position||S[cur]);
   if(surfacePose){const now=performance.now();if(now-lastSurfaceBroadcast>=(IS_MOBILE?100:50)){lastSurfaceBroadcast=now;OB['camera.pose'].set(surfacePose);emit('camera.move',surfacePose);}return;}
+  if(viewer.getScene()!=='s'+cur || heldScan!==null)return;
   const key=viewer.getYaw().toFixed(2)+':'+viewer.getPitch().toFixed(2)+':'+viewer.getHfov().toFixed(1)+':'+cur+':'+mode+':'+Boolean(pickingScan())+':'+(pickingScan()?window.frameElement.dataset.replacedScans+':'+window.frameElement.dataset.scanScope:'');
   if(key!==lastPose){lastPose=key;const s=S[cur];const pose={sweep:cur,mode,position:{x:s.x,y:s.y,z:s.z},rotation:{x:+viewer.getPitch().toFixed(2),y:+viewer.getYaw().toFixed(2)},worldRotation:{x:+viewer.getPitch().toFixed(2),y:+worldYaw(viewer.getYaw(),cur).toFixed(2)},hfov:+viewer.getHfov().toFixed(1)};
     OB['camera.pose'].set(pose);emit('camera.move',pose);dirty=true;wedgeUpdate(mini,2.2);if(mode===MODES.FLOORPLAN)wedgeUpdate(fpv,2.5);
@@ -1328,34 +1441,37 @@ Promise.all([...sources.map(readJson),readJson('/triple/catalog.json')]).then(as
   }else void warmInitialGeometry();
   viewer=pannellum.viewer('pano',{default:{firstScene:'s'+first,sceneFadeDuration:400,autoLoad:true,compass:false,keyboardZoom:false,disableKeyboardCtrl:true,mouseZoom:!EMBED,doubleClickZoom:!EMBED&&!IS_MOBILE,showZoomCtrl:!EMBED&&!IS_MOBILE,showFullscreenCtrl:!Q.has('embed')&&!IS_IOS},scenes});
   if(Q.has('debug'))window.__pv=viewer;
-  viewer.on('load',onSceneLoaded);
   if(!EMBED){mini=planSVG($('#map'),{small:true});bindSvgTap(mini,{radius:IS_TOUCH?5.5:4});}
   setTags(tags,false);
   initInput();initTrimButton();initTrims();
   if(window.NavmeVoice&&!Q.has('novoice')){const V=window.NavmeVoice({A,emit,on,roomOf:id=>ROOM_OF[id]||null,currentSweep:()=>cur,
     getTag:id=>OB['tag.data'].get().find(t=>t.id===id),setState:v=>OB['voice.state'].set(v)});API.Voice=V.api;V.ready.then(()=>refreshVoiceStrings());on('voice.language',()=>refreshVoiceStrings());}
-  document.querySelectorAll('#modes [data-m]').forEach(b=>b.onclick=()=>setMode(b.dataset.m,{}));
+  document.querySelectorAll('#modes [data-m]').forEach(b=>b.onclick=()=>setMode(b.dataset.m,{}).catch(error=>emit('transition.error',{reason:error.reason||'load-error',retryable:true})));
   const btour=$('#btour');if(btour)btour.onclick=()=>tourPlaying?tourStop():tourStart(0);
   window.addEventListener('resize',()=>{layoutClass();syncModeClass(mode);dirty=true;if(openTagId)placeTagPop($('#tagpop'),openTagEl);});
   loop();
   const startMode=Q.get('mode');
-  let booting=false;
-  const boot=async()=>{if(ready||booting)return;booting=true;
-    if(startMode&&MODES[startMode.toUpperCase()]){
-      try{await setMode(MODES[startMode.toUpperCase()],{transition:'instant'});}
-      catch(error){
-        if(MODES[startMode.toUpperCase()]!==MODES.DOLLHOUSE || !viewer.isLoaded())throw error;
-        console.warn('Campus overview unavailable; opening the loaded panorama.',error);
-        window.navmeOverviewFirstFrame=undefined;
-        dhLoading=null;
-        await setMode(MODES.INSIDE,{transition:'instant'});
-      }
+  const overviewFirst=EMBED&&startMode==='dollhouse'&&Q.get('basemap')==='esri';
+  const initial=waitDrawn(first,null,18000).then(()=>{
+    if(cur<0&&!transitioning)commitScene(first);
+  });
+  if(overviewFirst)initial.catch(error=>{
+    if(cur<0)window.__xfStats.push({id:first,mode:'initial-panorama',readiness:error.reason||'load-error'});
+  });
+  else await initial;
+
+  if(startMode&&MODES[startMode.toUpperCase()]){
+    try{await setMode(MODES[startMode.toUpperCase()],{transition:'instant'});}
+    catch(error){
+      if(MODES[startMode.toUpperCase()]!==MODES.DOLLHOUSE)throw error;
+      await initial;
+      console.warn('Campus overview unavailable; opening the loaded panorama.');
+      window.navmeOverviewFirstFrame=undefined;
+      dhLoading=null;
+      await setMode(MODES.INSIDE,{transition:'instant'});
     }
-    ready=true;readyQ.splice(0).forEach(f=>f());window.navmeReady=true;};
-  // multires scenes can finish loading synchronously inside pannellum.viewer(), before listeners attach
-  if(viewer.isLoaded()&&cur<0){onSceneLoaded();boot();}
-  else if(EMBED && startMode==='dollhouse' && Q.get('basemap')==='esri')await boot();
-  else viewer.on('load',function once(){viewer.off('load',once);boot();});
+  }
+  ready=true;readyQ.splice(0).forEach(f=>f());window.navmeReady=true;
 }).catch(error=>{
   console.error('Campus viewer startup failed', error);
   const message = document.createElement('p');

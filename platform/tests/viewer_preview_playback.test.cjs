@@ -8,7 +8,7 @@ const read = name => fs.readFileSync(path.join(__dirname, '../viewer', name), 'u
 const plain = value => JSON.parse(JSON.stringify(value));
 const flush = async () => { for (let i = 0; i < 40; i++) await Promise.resolve(); };
 
-function environment({ holdFlights = false, holdRotations = false, dashboard = false } = {}) {
+function environment({ holdFlights = false, holdRotations = false, dashboard = false, cancellable = false } = {}) {
   let now = 0, nextTimer = 0;
   const timers = new Map(), elements = new Map(), frameWrites = [], events = [];
   function element(id) {
@@ -31,6 +31,11 @@ function environment({ holdFlights = false, holdRotations = false, dashboard = f
     const id = ++nextTimer;
     timers.set(id, { callback, at: now + Math.max(0, ms || 0), interval });
     return id;
+  };
+  $("mpRouteGuidance").querySelector = selector => {
+    const child=$(selector);
+    child.querySelector=key=>$(key);
+    return child;
   };
   const c = { window: null, document: { getElementById: $, body: element('body'), querySelector: () => null },
     performance: { now: () => now },
@@ -59,7 +64,7 @@ function environment({ holdFlights = false, holdRotations = false, dashboard = f
       },
       useNavme:()=>{navmeTourUrl="local";}, prepare:prepareRoute, begin:beginPlayback, play:play, pause:pause, start:startRoutePlayback,
       schedule:remainingPlaybackSchedule, moveMs:scheduledMoveMs, dwellMs:scheduledDwellMs,
-      phase:playbackPhase, delay:playbackDelay,
+      phase:playbackPhase, delay:playbackDelay, speed:setPreviewSpeed,
       updateDistance:updateDistHud,
       state:function(){return {playing:playing,stopped:stopped,finished:previewFinished,
         remaining:playbackClock && playbackClock.remainingMs(),sdk:mpSdk,
@@ -69,7 +74,7 @@ function environment({ holdFlights = false, holdRotations = false, dashboard = f
   vm.runInContext(source, c);
 
   const moves = [], rotations = [], pending = [], pendingRotations = [], poseListeners = new Set();
-  let disconnects = 0, poseSubscriptions = 0, moveVersion = 0;
+  let disconnects = 0, poseSubscriptions = 0, moveVersion = 0, cancelMove;
   let pose = { position: { x: -1, y: 1.6, z: -20 }, rotation: { x: 0, y: holdRotations ? 0 : -90 }, sweepId: 'a' };
   const emitPose = patch => { pose = { ...pose, ...patch }; for (const listener of poseListeners) listener(pose); };
   const sweepData = Object.fromEntries(['a', 'b', 'c'].map((id, i) => [id, { position: { x: i * 3, y: 1.6, z: -20 } }]));
@@ -83,9 +88,10 @@ function environment({ holdFlights = false, holdRotations = false, dashboard = f
         const land = () => { if (version === moveVersion) emitPose({ position: sweepData[id].position,
           rotation: holdRotations ? pose.rotation : options.rotation || pose.rotation, sweepId: id }); };
         if (!options.transitionTime) { land(); return Promise.resolve(); }
-        return new Promise(resolve => {
+        return new Promise((resolve,reject) => {
           let progress = null;
           const finish = () => { c.clearInterval(progress); land(); resolve(); };
+          cancelMove=()=>{++moveVersion; c.clearInterval(progress); reject(Error("cancelled"));};
           if (holdFlights) pending.push(finish);
           else {
             const started = now, from = { ...pose.position }, to = sweepData[id].position;
@@ -113,6 +119,7 @@ function environment({ holdFlights = false, holdRotations = false, dashboard = f
     },
     disconnect() { disconnects++; }
   };
+  if(cancellable)sdk.Sweep.cancelMove=()=>cancelMove?.();
   c.__playback.bind(sdk);
   const route = { total_m: 424 * 0.3048, sweep_ids: ['a', 'b', 'c'],
     nodes: ['a', 'b', 'c'].map((id, i) => ({ id, kind: 'sweep', x: i * 3, y: 20, z: 1.6 })) };
@@ -321,4 +328,27 @@ test('NavMe visits every prepared preview stop even when there are no text instr
   await f.advance(20000);
   await task;
   assert.deepEqual(f.moves.filter(move => move.options.transitionTime).map(move => move.id), ['a','b','c']);
+});
+
+test('NavMe pauses an unfinished move and applies a selected rate on the next attempt', async () => {
+  const f=environment({dashboard:true,holdFlights:true,cancellable:true});
+  f.c.__playback.useNavme();
+  const run=f.c.__playback.begin(0);
+  const task=f.c.__playback.play(run);
+  await f.advance(0);
+  assert.equal(f.moves[0].options.playbackRate,1.5);
+  f.c.__playback.speed(.5);
+  assert.equal(f.$('mpSpeedDock').value,'1');
+  f.c.__playback.pause();
+  await f.advance(0);
+  f.pending[0]();
+  assert.equal(f.events.some(event=>event.type==='wf-preview-complete'),false);
+  assert.equal(f.moves.length,1);
+  assert.equal(f.c.__playback.play(),task);
+  await f.advance(0);
+  assert.equal(f.moves[1].id,f.moves[0].id);
+  assert.equal(f.moves[1].options.playbackRate,.75);
+  assert.equal(f.$('mpSpeedDock').value,'0.5');
+  f.c.MpPreview.close();
+  await task;
 });

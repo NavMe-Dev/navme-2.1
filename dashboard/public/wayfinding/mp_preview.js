@@ -63,6 +63,7 @@ function wfDbg(level, source, message, meta) {
   let routeTotalM = null;             // route.total_m when provided (full path, info only)
   let routeWalkingSeconds = null;
   let playbackClock = null, playbackGeneration = 0, playbackTask = null;
+  let nextPlaybackStop = null, activePlaybackPhase = null, pendingPreviewSpeed = null;
   let introductionActive = false, previewFinished = false;
   const LIVE_PREVIEW_RATE = 1.25;
   // The speed selector remains relative (1×, 1.5×, 2×), while the normal
@@ -104,6 +105,16 @@ function wfDbg(level, source, message, meta) {
   function $(id) { return document.getElementById(id); }
 
   function setPreviewSpeed(value) {
+    if (navmeTourUrl && activePlaybackPhase!==null) {
+      pendingPreviewSpeed = value;
+      // Keep the current phase and countdown at the speed that started it.
+      for (const id of ["mpSpeed", "mpSpeedDock"]) {
+        const control = $(id);
+        if (control) control.value = String(previewSpeedChoice);
+      }
+      return;
+    }
+    pendingPreviewSpeed = null;
     const previousSpeed = previewSpeed;
     previewSpeedChoice = Math.max(.5, Math.min(2, Number(value) || 1));
     previewSpeed = PREVIEW_BASE_RATE * previewSpeedChoice;
@@ -669,7 +680,7 @@ function wfDbg(level, source, message, meta) {
       // Use the bridge shipped with this viewer so timing methods stay in sync.
       const viewerScript=document.querySelector('script[src*="mp_preview.js"]');
       const viewerBase=new URL(viewerScript?.src || '/wayfinding/mp_preview.js',location.href);
-      script.src = new URL("navme-campus/navme-tour-sdk.js?v=motion-timing1", viewerBase).toString();
+      script.src = new URL("navme-campus/navme-tour-sdk.js?v=panorama-handoff2", viewerBase).toString();
       script.onload = resolve;
       script.onerror = () => { navmeSdkScriptPromise = null; reject(new Error("NavMe Maps SDK unavailable")); };
       document.head.appendChild(script);
@@ -695,6 +706,7 @@ function wfDbg(level, source, message, meta) {
     const appState = { getLatest:() => state, getSnapshot:() => state,
       subscribe(cb) { queueMicrotask(() => cb(state)); return {cancel(){}}; },
       waitUntil(predicate) { return predicate(state) ? Promise.resolve(state) : new Promise(() => {}); } };
+    let sweepGeneration = 0;
     let navmeSweepMapPromise = null;
     async function navmeSweepId(value) {
       const text = String(value == null ? "" : value);
@@ -715,7 +727,13 @@ function wfDbg(level, source, message, meta) {
       Sweep:{ ...raw.Sweep, data:null,
         current:observe(raw.Sweep.current, value => value && sweep(value)),
         getData:async () => (await raw.Sweep.getData()).map(sweep),
+        cancelMove:raw.Sweep.cancelMove ? () => {
+          sweepGeneration++;
+          return raw.Sweep.cancelMove();
+        } : undefined,
         moveTo:async (id,opts={}) => {
+          const move = sweepGeneration, epoch = openGen, viewer = viewerEpoch;
+          const current = () => move === sweepGeneration && epoch === openGen && viewer === viewerEpoch;
           const mapped = { ...opts, transition:String(opts.transition || "fly").replace(/^transition\./, "") };
           const targetId = await navmeSweepId(id);
           if(opts.nextPhoto!=null)mapped.nextPhoto=await navmeSweepId(opts.nextPhoto);
@@ -725,11 +743,11 @@ function wfDbg(level, source, message, meta) {
             mapped.worldRotation = { ...opts.rotation, y:-90-opts.rotation.y };
             delete mapped.rotation;
           }
+          if(!current()) throw new Error("Panorama movement cancelled");
           if(opts.liftRide){
-            const generation=playbackGeneration,walk=walkGen,epoch=openGen,auto=playing;
-            const current=()=>generation===playbackGeneration && walk===walkGen && epoch===openGen;
-            const lift=await import('/lift-route.js?v=cabin-ride3');
-            return lift.flyLift({...raw,Sweep:{...raw.Sweep,moveTo:(id,options)=>trackedRawMove(raw,id,options)}},opts.liftRide,targetId,current,()=>auto&&!playing,opts.playbackRate||1);
+            const lift=await import('/lift-route.js?v=panorama-handoff1');
+            if(!current()) throw new Error("Panorama movement cancelled");
+            return lift.flyLift(raw,opts.liftRide,targetId,current,opts.playbackRate||1,(id,options)=>trackedRawMove(raw,id,options));
           }
           return trackedRawMove(raw,targetId,mapped);
         },
@@ -2397,7 +2415,7 @@ function wfDbg(level, source, message, meta) {
       removeOpeningBacktrack(nodes,tourGroundPath,window.WFNavmeshRoute);
     }
     if(route._stepFree || route.routing_profile==='step_free'){
-      const lift=await import('/lift-route.js?v=cabin-ride3');lift.markLiftRides(nodes,route,{preserveStops:!!excluded?.authored});
+      const lift=await import('/lift-route.js?v=panorama-handoff1');lift.markLiftRides(nodes,route,{preserveStops:!!excluded?.authored});
     }
     const ids = nodes.map(n => n.id);
     sweepIds = ids;
@@ -2835,10 +2853,7 @@ function wfDbg(level, source, message, meta) {
       performance.now()-(active.guidancePaint||0)>250){
       const target=active.guidanceIndex,from=Math.max(0,target-1);
       const lo=sweepNodes[from]?.routeIndex,hi=sweepNodes[target]?.routeIndex;
-      if(navmeTourUrl){
-        renderRouteGuidance(from,false,null,pose.position,target);
-        active.guidancePaint=performance.now();
-      }else if(Number.isInteger(lo) && Number.isInteger(hi) && hi>lo){
+      if(!navmeTourUrl && Number.isInteger(lo) && Number.isInteger(hi) && hi>lo){
         const p={x:pose.position.x,y:-pose.position.z,z:pose.position.y};
         let distance=0,best=Infinity,progress=0;
         for(let j=1;j<tourGroundPath.length && j<=hi;j++){
@@ -2879,12 +2894,19 @@ function wfDbg(level, source, message, meta) {
     } catch (_) {}
     playbackPoseSub = null;
   }
+  function cancelNavmeMove(sdk) {
+    if (!navmeTourUrl) return;
+    try { Promise.resolve(sdk?.Sweep?.cancelMove?.()).catch(() => {}); } catch (_) {}
+  }
   function interruptPlaybackMove() {
     const active = activeCameraMove;
     activeCameraMove = null;
     if (active) clearInterval(active.watch);
-    // Sweep exposes no cancellation API. Replace an unfinished flight with the
-    // last confirmed scan where possible, keeping the same SDK and iframe.
+    if (active?.started && navmeTourUrl && active.sdk?.Sweep?.cancelMove) {
+      cancelNavmeMove(active.sdk);
+      return;
+    }
+    // Native Matterport replaces the flight with the last confirmed scan.
     if (!active || !active.started || !active.fromSid || !active.sdk || !active.sdk.Sweep) return;
     const options = {transition:(active.sdk.Sweep.Transition || {}).INSTANT || "transition.instant"};
     if (active.rotation) options.rotation = active.rotation;
@@ -2892,6 +2914,7 @@ function wfDbg(level, source, message, meta) {
   }
   function cancelPlayback() {
     playbackGeneration++;
+    activePlaybackPhase = null;
     playing = false; stopped = true; introductionActive = false;
     if (playbackClock) playbackClock.cancel();
     if (playbackDelayState) playbackDelayState.cancel();
@@ -2923,6 +2946,7 @@ function wfDbg(level, source, message, meta) {
   function beginPlayback(from, prefixMs = 0) {
     cancelPlayback();
     const run = playbackGeneration;
+    nextPlaybackStop = from;
     mapProgressActive=true;
     document.body.classList.add("preview-session-active");
     playing = true; stopped = false; previewFinished = false;
@@ -2961,10 +2985,16 @@ function wfDbg(level, source, message, meta) {
     }
     return playbackCurrent(run);
   }
-  async function playbackPhase(duration, action, run) {
+  async function playbackPhase(duration, action, run, preserveBudget = () => false) {
     if (!(await waitForPlayback(run))) return false;
     const clock = ensurePlaybackClock();
-    if (clock) clock.begin(duration);
+    if (pendingPreviewSpeed !== null) {
+      const speed = pendingPreviewSpeed;
+      pendingPreviewSpeed = null;
+      setPreviewSpeed(speed);
+    }
+    activePlaybackPhase = run;
+    if (clock) clock.begin(duration, navmeTourUrl ? previewSpeed : 1);
     let cancel;
     const cancelled = new Promise(resolve => { cancel=()=>resolve({cancelled:true}); playbackCancellers.add(cancel); });
     try {
@@ -2978,9 +3008,15 @@ function wfDbg(level, source, message, meta) {
     } catch (error) {
       // A rejected transition is over. Consume its reserved budget before a
       // retry is added, so failed flights cannot leave phantom time behind.
-      if (playbackCurrent(run) && clock) clock.complete();
+      if (playbackCurrent(run) && clock) {
+        if (preserveBudget()) clock.retry();
+        else clock.complete();
+      }
       throw error;
-    } finally { playbackCancellers.delete(cancel); }
+    } finally {
+      if (activePlaybackPhase===run) activePlaybackPhase=null;
+      playbackCancellers.delete(cancel);
+    }
   }
   function startCameraActivity(active) {
     if (!active) return;
@@ -3012,11 +3048,22 @@ function wfDbg(level, source, message, meta) {
   }
   async function timedCameraMove(id, options, run) {
     if (run == null) { await mpSdk.Sweep.moveTo(id,options); return true; }
-    return withCameraActivity(run, active => playbackPhase((options.transitionTime || 0)+(options.previewTurnMs || 0), () => {
-      active.guidanceIndex=options.guidanceIndex;
-      startCameraActivity(active);
-      return active.sdk.Sweep.moveTo(id, options);
-    }, run));
+    while (await waitForPlayback(run)) {
+      let interrupted=false;
+      try {
+        return await withCameraActivity(run, active => playbackPhase((options.transitionTime || 0)+(options.previewTurnMs || 0), () => {
+          active.guidanceIndex=options.guidanceIndex;
+          active.interrupt=()=>{ interrupted=true; };
+          startCameraActivity(active);
+          if (!navmeTourUrl) return active.sdk.Sweep.moveTo(id, options);
+          const rate=(options.playbackRate ?? 1)*previewSpeed;
+          return active.sdk.Sweep.moveTo(id, {...options,playbackRate:rate,transitionTime:(options.transitionTime||0)/previewSpeed});
+        }, run, () => interrupted));
+      } catch (error) {
+        if (!interrupted) throw error;
+      }
+    }
+    return false;
   }
   function timedFacing(i, run) {
     return withCameraActivity(run, active => playbackPhase(180, () => faceAlongRoute(i, run, active), run));
@@ -3381,7 +3428,11 @@ function wfDbg(level, source, message, meta) {
         try {
           await loadNavmeSdkScript(navmeTourUrl);
           if (!current()) return null;
-          const raw = await window.NavmeTour.connect(iframe);
+          const sameOrigin = new URL(iframe.src, location.href).origin === location.origin;
+          const raw = await window.NavmeTour.connect(iframe, {
+            timeout:sameOrigin ? 60000 : undefined,
+            isCurrent:current
+          });
           if (!current()) { raw.disconnect(); return null; }
           const connected = adaptNavmeTourSdk(raw);
           mpSdk = connected;
@@ -3389,7 +3440,11 @@ function wfDbg(level, source, message, meta) {
           connectError = "";
           return connected;
         } catch (error) {
-          if (current()) { connectError = String(error?.message || error); console.warn("[NavMe Maps] connection failed", error); }
+          if (current()) {
+            connectError = String(error?.message || error);
+            sdkConnection = null;
+            console.warn("[NavMe Maps] connection failed", error);
+          }
           return null;
         }
       }
@@ -3657,8 +3712,7 @@ function wfDbg(level, source, message, meta) {
     const run = async () => {
       let inOverview = !!homeTogglePose;
       try {
-        // Finish the current camera hop before changing mode; the paused loop
-        // cannot launch another hop or spend the remaining preview countdown.
+        // Wait for the paused camera hop to settle before changing mode.
         if(pendingRawMove)await pendingRawMove.catch(()=>{});
         const pose = sdk.Camera && typeof sdk.Camera.getPose === "function" ? await sdk.Camera.getPose() : null;
         if (!current()) return stale();
@@ -3775,7 +3829,7 @@ function wfDbg(level, source, message, meta) {
     return Math.round(base * tourPaceScale);
   }
 
-  async function faceNavmeNextStop(i, run, turnMs=650) {
+  async function faceNavmeNextStop(i, run, turnMs=650, current=() => run==null || playbackCurrent(run)) {
     if (!navmeTourUrl || !mpSdk?.Camera?.setRotation) return true;
     const sdk = mpSdk;
     let to = await sdkSweepPosition(sweepIds[i]) || modelToSdk(sweepNodes[i]);
@@ -3784,7 +3838,7 @@ function wfDbg(level, source, message, meta) {
       to = sweeps.find(row => row.sid === sweepIds[i])?.position || null;
     }
     const pose = await sdk.Camera.getPose().catch(() => null);
-    if (run != null && !playbackCurrent(run)) return false;
+    if (!current()) return false;
     const changesLevel=i>0 && Math.abs(sweepNodes[i]?.z-sweepNodes[i-1]?.z)>1;
     const leg=changesLevel ? navmeLegOptions(i,{fromIndex:i-1}) : {};
     if(pose?.position && (leg.liftRide || leg.elevatorEntry)){
@@ -3796,7 +3850,7 @@ function wfDbg(level, source, message, meta) {
     if (!rotation || sdk!==mpSdk) return true;
     try { await sdk.Camera.setRotation(rotation,{speed:turnMs}); }
     catch (e) { console.warn("NavMe camera turn failed", e); }
-    return run == null || playbackCurrent(run);
+    return current();
   }
 
   async function faceNavmeDestination(i, current = () => true) {
@@ -3832,7 +3886,7 @@ function wfDbg(level, source, message, meta) {
     // During the preview introduction stepI already names the next stop.
     const from = options.fromIndex ?? (i === stepI && i > 0 && lastConfirmedSweep === sweepIds[i-1] ? i-1 : stepI);
     if(playing && previewBudget?.legs[i])options={...options,
-      playbackRate:previewBudget.rate * previewSpeed,plannedVisits:previewBudget.legs[i].visits,nextPhoto:ids[i+1],previewFlightMs:previewBudget.legs[i].moveMs,previewTurnMs:previewBudget.legs[i].turnMs / previewSpeed};
+      playbackRate:previewBudget.rate,plannedVisits:previewBudget.legs[i].visits,nextPhoto:ids[i+1],previewFlightMs:previewBudget.legs[i].moveMs,previewTurnMs:previewBudget.legs[i].turnMs};
     if (from === i) return options;
     if(i>from && !nodes[i+1]?.liftRide)options.nextPhoto=ids[i+1];
     else delete options.nextPhoto;
@@ -3910,7 +3964,8 @@ function wfDbg(level, source, message, meta) {
     if (!mpSdk || i < 0 || i >= sweepIds.length || (run != null && !(await waitForPlayback(run)))) return false;
     const id = sweepIds[i];
     const tr = mpSdk.Sweep.Transition;
-    if (navmeTourUrl && !tourGroundPath.length && matchMedia('(prefers-reduced-motion: reduce)').matches && !(await faceNavmeNextStop(Math.min(stepI+1,i), run))) return false;
+    if (navmeTourUrl && !tourGroundPath.length && matchMedia('(prefers-reduced-motion: reduce)').matches &&
+        !(await faceNavmeNextStop(Math.min(stepI+1,i), run))) return false;
     const elevator = navmeLegOptions(i, {});
     if(elevator.elevatorRide && run!=null){
       if(!(await playbackPhase(1450*(previewBudget?.scale??1),()=>faceElevatorEntry(elevator,()=>playbackCurrent(run),run),run)))return false;
@@ -4007,7 +4062,7 @@ function wfDbg(level, source, message, meta) {
       setStatus("");
       return playbackTask || Promise.resolve();
     }
-    const run = existingRun != null ? existingRun : beginPlayback(stepI);
+    const run = existingRun != null ? existingRun : beginPlayback(nextPlaybackStop ?? stepI);
     if (!playbackCurrent(run)) return Promise.resolve();
     playing = true;
     const task = (async () => {
@@ -4021,16 +4076,17 @@ function wfDbg(level, source, message, meta) {
       setStatus("");
       updateDistHud(stepI);
       // Both renderers visit the same ordered stops selected from the route.
-      for (let i=stepI; i<sweepIds.length; i++) {
+      for (let i=nextPlaybackStop ?? stepI; i<sweepIds.length; i++) {
+        nextPlaybackStop=i;
         if (!(await waitForPlayback(run))) return;
         const ok = await moveTo(i, run);
         if (!playbackCurrent(run)) return;
         if (!ok) {
-          stepI=i;
           pause();
           setStatus("This stop could not load. Press Play to retry this stop; the preview has not skipped ahead.",true);
           return;
         }
+        nextPlaybackStop=i+1;
         const dwell = scheduledDwellMs(i);
         if (!(await playbackPhase(dwell, () => playbackDelay(dwell, run), run))) return;
         if(previewBudget?.countdown && playbackClock)previewBudget.countdown.checkpoint(playbackClock.remainingMs() / previewSpeed);
@@ -4065,12 +4121,18 @@ function wfDbg(level, source, message, meta) {
     playing = false;
     if (playbackClock) playbackClock.freeze();
     if (playbackDelayState) playbackDelayState.freeze();
+    const active=activeCameraMove;
+    if (navmeTourUrl && active?.started && active.interrupt && active.sdk.Sweep.cancelMove) {
+      active.interrupt();
+      cancelNavmeMove(active.sdk);
+    }
     setStatus("Preview paused.");
   }
 
   function stopWalk() {
     hideRouteGuidance();
     cancelPlayback();
+    nextPlaybackStop=null;
     stepI = 0;
     hideDirArrow();
     hideDistHud();
@@ -4111,7 +4173,7 @@ function wfDbg(level, source, message, meta) {
         const options=navmeLegOptions(i,{fromIndex:i-1});
         let moveMs=measured[i-1]?.durationMs ?? scheduledMoveMs(i);
         if(options.liftRide){
-          const {measureLift}=await import('/lift-route.js?v=cabin-ride3');
+          const {measureLift}=await import('/lift-route.js?v=panorama-handoff1');
           moveMs=await measureLift(planningSdk,options.liftRide,sweepIds[i-1],sweepIds[i]);
         }
         rawLegs.push({moveMs,dwellMs:scheduledDwellMs(i),final:i===sweepIds.length-1,
@@ -4147,7 +4209,6 @@ function wfDbg(level, source, message, meta) {
       }
       const heading = headingToward(0);
       if (heading != null && Number.isFinite(heading)) options.rotation = {x:0,y:heading};
-      if (navmeTourUrl) renderRouteGuidance(0,false);
       if (navmeTourUrl && startView?.rotation && String(startView.sweepId)===String(sweepIds[0])) {
         options.rotation={x:startView.rotation.pitch,y:startView.rotation.yaw};
       }
@@ -4161,7 +4222,7 @@ function wfDbg(level, source, message, meta) {
       if (!navmeTourUrl && !startView && !(await timedFacing(0, run))) return;
       if (!playbackCurrent(run)) return;
       renderRouteGuidance(0,false);
-      stepI = 1;
+      stepI = 0;
       const loader = $("mpPreviewLoader");
       if (loader) loader.hidden = true;
       updateStep();
@@ -5067,7 +5128,10 @@ function wfDbg(level, source, message, meta) {
     const url = navmeTourUrl ? (() => {
       const embed = new URL(new URL(navmeTourUrl).pathname === "/maps/uncc-main-campus/"
         ? "navme-campus/index.html" : navmeTourUrl, new URL("./wayfinding/", location.origin));
-      if(embed.pathname.endsWith("/navme-campus/index.html"))embed.searchParams.set("basemap","esri");
+      if(embed.pathname.endsWith("/navme-campus/index.html")){
+        embed.searchParams.set("basemap","esri");
+        if(new URLSearchParams(location.search).get("travelBlur")==="0")embed.searchParams.set("travelBlur","0");
+      }
       embed.searchParams.set("ui", "0");
       embed.searchParams.set("novoice", "1");
       embed.searchParams.set("embed", "1");
@@ -5857,45 +5921,58 @@ function wfDbg(level, source, message, meta) {
   // uses (prepareRoute/fillSweepIdsFromNavPath/alignSweepIds/moveTo — FLY transitions,
   // rotate-toward-next-waypoint mid-flight, faceAlongRoute correction on arrival) driven
   // by ui.js's own Start Preview buttons instead of the Tour overlay's play/pause/stop. ──
-  let walkGen = 0;
+  let walkGen = 0, walkSdk = null;
 
   /** Prepare the module's sweepIds/sweepNodes/distances for `route`, reusing mpSdk
    *  that's already connected in mp background mode (see showBackground()). */
   async function prepareWalk(route) {
     clearMapProgress();previewFinished=false;
-    if (navmeTourUrl && !(await enterMatterportRoute())) return 0;
     if (!document.body.classList.contains("nav")) return 0;
+    const needsBackground = window.UnccScanExclusions?.isCurrentCampus() &&
+      ((backgroundSession && !backgroundSession.ready) || !getLiveConnection(true));
+    const pendingBackground = needsBackground ? showBackground() : null;
+    const session = backgroundSession;
     const generation = ++walkGen;
-    cancelPickOnMap();
-    tourNavSteps = Array.isArray(route && route._navSteps) ? route._navSteps : [];
-    destName = (route && route._destName) || null;
-    fromName = (route && route._fromName) || null;
-    const ids = prepareRoute(route || {});
-    if ((!ids.length || (navmeTourUrl && route?.navPath?.length)) && mpSdk && route && (route.navPath || route.smoothed || route.nodes)) {
-      try { await fillSweepIdsFromNavPath(mpSdk, route); } catch (_) { /* ignore */ }
-    }
-    if (mpSdk && sweepIds.length) {
-      try { await alignSweepIds(mpSdk); } catch (_) { /* ignore */ }
-    }
-    if (generation !== walkGen) return 0;
-    stepI = 0;
-    lastConfirmedSweep = null;
-    if (navmeTourUrl && sweepIds.length) {
-      const pose = await mpSdk.Camera.getPose();
-      if (generation !== walkGen) return 0;
-      if (!/inside|panorama/i.test(String(pose?.mode)) || String(pose?.sweep) !== String(sweepIds[0])) {
-        await mpSdk.Sweep.moveTo(sweepIds[0], {transition:"instant"});
+    cancelNavmeMove(walkSdk);
+    walkSdk=null;
+    const current = () => generation===walkGen && document.body.classList.contains("nav");
+    try {
+      if (pendingBackground && (!(await pendingBackground) || session!==backgroundSession)) return 0;
+      if (!current()) return 0;
+      if (navmeTourUrl && !(await enterMatterportRoute())) return 0;
+      if (!current()) return 0;
+      walkSdk=mpSdk;
+      cancelPickOnMap();
+      tourNavSteps = Array.isArray(route && route._navSteps) ? route._navSteps : [];
+      destName = (route && route._destName) || null;
+      fromName = (route && route._fromName) || null;
+      const ids = prepareRoute(route || {});
+      if ((!ids.length || (navmeTourUrl && route?.navPath?.length)) && mpSdk && route && (route.navPath || route.smoothed || route.nodes)) {
+        try { await fillSweepIdsFromNavPath(mpSdk, route); } catch (_) { /* ignore */ }
       }
-      if (generation !== walkGen) return 0;
-      if (sweepIds.length > 1) await faceNavmeNextStop(1);
-      if (generation !== walkGen) return 0;
-      lastConfirmedSweep = sweepIds[0];
-      renderRouteGuidance(0,false);
-    }
-    mapProgressActive=true;
-    walkthroughBreadcrumbsEnabled=true;
-    updateStep();
-    return sweepIds.length;
+      if (mpSdk && sweepIds.length) {
+        try { await alignSweepIds(mpSdk); } catch (_) { /* ignore */ }
+      }
+      if (!current()) return 0;
+      stepI = 0;
+      lastConfirmedSweep = null;
+      if (navmeTourUrl && sweepIds.length) {
+        const pose = await mpSdk.Camera.getPose();
+        if (!current()) return 0;
+        if (!/inside|panorama/i.test(String(pose?.mode)) || String(pose?.sweep) !== String(sweepIds[0])) {
+          await mpSdk.Sweep.moveTo(sweepIds[0], {transition:"instant"});
+        }
+        if (!current()) return 0;
+        if (sweepIds.length > 1) await faceNavmeNextStop(1, null, 650, current);
+        if (!current()) return 0;
+        lastConfirmedSweep = sweepIds[0];
+        renderRouteGuidance(0,false);
+      }
+      mapProgressActive=true;
+      walkthroughBreadcrumbsEnabled=true;
+      updateStep();
+      return sweepIds.length;
+    } finally { if (generation===walkGen) walkSdk=null; }
   }
 
   /** Nearest prepared sweep-stop index (from prepareWalk) to a model Z-up point. */
@@ -5921,86 +5998,88 @@ function wfDbg(level, source, message, meta) {
    * through every index in between, but normal Next/Prev usage never asks for one.
    *
    * Cancellable — a newer call supersedes an older one still in flight (e.g. the user
-   * tapping Next again before the camera lands). `onStep`, if given, fires on an interval
-   * during the flight with the remaining distance interpolated by elapsed time (so a
-   * caller's distance readout still ticks down live instead of jumping once at the very
-   * end), plus once more with the exact value on arrival.
+   * tapping Next again before the camera lands). NavMe reports confirmed stops.
+   * Native Matterport also reports interpolated remaining distance during flight.
    */
   async function walkToIndex(targetIdx, onStep) {
     if (!mpSdk || targetIdx < 0 || targetIdx >= sweepIds.length) return false;
     const gen = ++walkGen;
-    const fromIdx = stepI;
-    if (fromIdx === targetIdx) return true;
-    const id = sweepIds[targetIdx];
-    const tr = mpSdk.Sweep && mpSdk.Sweep.Transition;
-    const lo = Math.min(fromIdx, targetIdx), hi = Math.max(fromIdx, targetIdx);
-    let hopM = 0;
-    for (let k = lo; k < hi; k++) { if (segDistM[k] != null) hopM += segDistM[k]; }
-    const isLastStop = targetIdx === sweepIds.length - 1;
-    let tFly = flyTransitionMs(hopM);
-    if (!navmeTourUrl && isLastStop && targetIdx > 0) tFly = Math.min(Math.round(tFly * 1.5), 4500);
-    if (navmeTourUrl && !tourGroundPath.length && matchMedia('(prefers-reduced-motion: reduce)').matches && !(await faceNavmeNextStop(targetIdx))) return false;
-    const opts = { transition: (tr && tr.FLY) || "transition.fly", transitionTime: tFly };
-    const h = headingToward(targetIdx);
-    if (!navmeTourUrl && h != null && Number.isFinite(h)) opts.rotation = { x: 0, y: h };
-    const legOptions=navmeLegOptions(targetIdx,opts);
-    if(!(await faceElevatorEntry(legOptions,()=>gen===walkGen)))return false;
-
-    const fromRemaining = remainingDistM(fromIdx);
-    const toRemaining = remainingDistM(targetIdx);
-    let tickTimer = null;
-    if (typeof onStep === "function" && fromRemaining != null && toRemaining != null) {
-      const start = Date.now();
-      tickTimer = setInterval(() => {
-        if (gen !== walkGen) { clearInterval(tickTimer); return; }
-        const frac = Math.min(1, (Date.now() - start) / Math.max(1, tFly));
-        const interp = fromRemaining + (toRemaining - fromRemaining) * frac;
-        try { onStep({ index: targetIdx, remainingM: interp, nextLegM: nextLegDistM(targetIdx), landed: false }); } catch (_) { /* ignore */ }
-      }, 120);
-    }
-    let guidanceSub;
-    if(navmeTourUrl){
-      renderRouteGuidance(fromIdx,false,null,null,targetIdx);
-      let lastPaint=-Infinity;
-      guidanceSub=mpSdk.Camera?.pose?.subscribe(pose=>{
-        if(gen!==walkGen || !pose?.position || performance.now()-lastPaint<250)return;
-        lastPaint=performance.now();
-        renderRouteGuidance(fromIdx,false,null,pose.position,targetIdx);
-      });
-    }
+    const sdk = mpSdk, epoch = openGen;
+    cancelNavmeMove(walkSdk);
+    walkSdk = sdk;
+    const current = () => gen===walkGen && sdk===mpSdk && epoch===openGen;
+    let tickTimer;
     try {
-      try {
-        await mpSdk.Sweep.moveTo(id, legOptions);
-      } catch (e1) {
-        await mpSdk.Sweep.moveTo(id, { transition: (tr && tr.FLY) || "transition.fly", transitionTime: tFly });
+      const fromIdx = stepI;
+      if (fromIdx === targetIdx) return true;
+      const id = sweepIds[targetIdx];
+      const tr = mpSdk.Sweep && mpSdk.Sweep.Transition;
+      const lo = Math.min(fromIdx, targetIdx), hi = Math.max(fromIdx, targetIdx);
+      let hopM = 0;
+      for (let k = lo; k < hi; k++) { if (segDistM[k] != null) hopM += segDistM[k]; }
+      const isLastStop = targetIdx === sweepIds.length - 1;
+      let tFly = flyTransitionMs(hopM);
+      if (!navmeTourUrl && isLastStop && targetIdx > 0) tFly = Math.min(Math.round(tFly * 1.5), 4500);
+      if (navmeTourUrl && !tourGroundPath.length && matchMedia('(prefers-reduced-motion: reduce)').matches &&
+          !(await faceNavmeNextStop(targetIdx, null, 650, current))) return false;
+      const opts = { transition: (tr && tr.FLY) || "transition.fly", transitionTime: tFly };
+      const h = headingToward(targetIdx);
+      if (!navmeTourUrl && h != null && Number.isFinite(h)) opts.rotation = { x: 0, y: h };
+      const legOptions=navmeLegOptions(targetIdx,opts);
+      if(!(await faceElevatorEntry(legOptions,current)))return false;
+
+      const fromRemaining = remainingDistM(fromIdx);
+      const toRemaining = remainingDistM(targetIdx);
+      if (!navmeTourUrl && typeof onStep === "function" && fromRemaining != null && toRemaining != null) {
+        const start = Date.now();
+        tickTimer = setInterval(() => {
+          if (gen !== walkGen) { clearInterval(tickTimer); return; }
+          const frac = Math.min(1, (Date.now() - start) / Math.max(1, tFly));
+          const interp = fromRemaining + (toRemaining - fromRemaining) * frac;
+          try { onStep({ index: targetIdx, remainingM: interp, nextLegM: nextLegDistM(targetIdx), landed: false }); } catch (_) { /* ignore */ }
+        }, 120);
       }
-    } catch (e2) {
-      if (tickTimer) clearInterval(tickTimer);
-      console.warn("Sweep.moveTo failed", id, e2);
+      try {
+        await sdk.Sweep.moveTo(id, legOptions);
+      } catch (error) {
+        if (!current()) return false;
+        // Authored lift sequences resume through the lift controls on the next click.
+        if (legOptions.liftRide) throw error;
+        await sdk.Sweep.moveTo(id, navmeTourUrl ? {...legOptions,transition:"fade"} : opts);
+      }
+      if (!current()) return false;
+      if (!navmeTourUrl) try { await faceAlongRoute(targetIdx); } catch (_) { /* ignore */ }
+      if (!current()) return false;
+      if(navmeTourUrl && targetIdx<sweepIds.length-1 && (targetIdx<fromIdx || legOptions.elevatorRide || legOptions.liftRide || matchMedia('(prefers-reduced-motion: reduce)').matches)){
+        await faceNavmeNextStop(targetIdx+1, null, 650, current);
+      }
+      if (navmeTourUrl) await faceNavmeDestination(targetIdx, current);
+      if (!current()) return false;
+      stepI = targetIdx;
+      lastConfirmedSweep = id;
+      updateStep();
+      try { await updateDirArrow(targetIdx); } catch (_) { /* ignore */ }
+      if (!current()) return false;
+      try { updateDistHud(targetIdx); } catch (_) { /* ignore */ }
+      try { updateTourInstruction(sweepNodes[targetIdx], isLastStop); } catch (_) { /* ignore */ }
+      if (typeof onStep === "function") {
+        try { onStep({ index: targetIdx, remainingM: toRemaining, nextLegM: nextLegDistM(targetIdx), landed: true }); } catch (_) { /* ignore */ }
+      }
+      return true;
+    } catch (error) {
+      if (current()) {
+        if (navmeTourUrl) toast("This stop could not load. Select it again to retry.");
+        console.warn("Sweep.moveTo failed", sweepIds[targetIdx], error);
+      }
       return false;
-    }finally{guidanceSub?.cancel?.();}
-    if (tickTimer) clearInterval(tickTimer);
-    if (gen !== walkGen) return false;
-    if (!navmeTourUrl) try { await faceAlongRoute(targetIdx); } catch (_) { /* ignore */ }
-    if (gen !== walkGen) return false;
-    if(navmeTourUrl && targetIdx<sweepIds.length-1 && (targetIdx<fromIdx || legOptions.elevatorRide || legOptions.liftRide || matchMedia('(prefers-reduced-motion: reduce)').matches)){
-      await faceNavmeNextStop(targetIdx+1);
-      if(gen!==walkGen)return false;
+    } finally {
+      if (tickTimer) clearInterval(tickTimer);
+      if (gen===walkGen) walkSdk=null;
     }
-    if (navmeTourUrl) await faceNavmeDestination(targetIdx, () => gen === walkGen);
-    stepI = targetIdx;
-    updateStep();
-    try { await updateDirArrow(targetIdx); } catch (_) { /* ignore */ }
-    try { updateDistHud(targetIdx); } catch (_) { /* ignore */ }
-    try { updateTourInstruction(sweepNodes[targetIdx], isLastStop); } catch (_) { /* ignore */ }
-    if (typeof onStep === "function") {
-      try { onStep({ index: targetIdx, remainingM: toRemaining, nextLegM: nextLegDistM(targetIdx), landed: true }); } catch (_) { /* ignore */ }
-    }
-    return true;
   }
 
   /** Cancel any in-flight walkToIndex loop (e.g. on exiting Start Preview). */
-  function cancelWalkTo() { clearMapProgress();walkthroughBreadcrumbsEnabled=false;updateStep();walkGen++; hideRouteGuidance(); }
+  function cancelWalkTo() { walkGen++; cancelNavmeMove(walkSdk); walkSdk=null; clearMapProgress();walkthroughBreadcrumbsEnabled=false;updateStep();hideRouteGuidance(); }
 
   /** Where walkToIndex/moveTo last actually landed, and how many stops prepareWalk found —
    *  lets a caller (ui.js's Next/Prev arrows) step exactly one scan point at a time instead
@@ -6033,7 +6112,7 @@ function wfDbg(level, source, message, meta) {
     open, close, showBackground, recoverBackground, focusAt, focusPoi, restoreScanPoint, setFloor, zoomBy, resetView, toggleHomeView, currentScanPoint, setRouteMarkers, clearRouteMarkers,
     prepareWalk, nearestIndexForPoint, walkToIndex, cancelWalkTo, moveTo, replayWalk,
     setRouteContext, ensureSavedPoiView, restoreSavedPoiView,
-    currentSweepIndex, totalSweepStops, sweepPointAt, pickOnMap, getLiveConnection, showDollhouse,
+    usesNavmePanoramas:()=>!!navmeTourUrl, currentSweepIndex, totalSweepStops, sweepPointAt, pickOnMap, getLiveConnection, showDollhouse,
     thumbnailSweepNodes, pauseForPlanNavigation, getStepImageContext, captureStepImage, poiCameraImage, preparePoiCameraImage
   };
 })();

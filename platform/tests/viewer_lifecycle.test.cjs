@@ -29,7 +29,7 @@ function fixture({holdConnections = false, holdConfig = false, holdPlaying = fal
   const configWait = deferred(), playingWait = deferred();
   const c = {window: null, document: {body: element('body'), getElementById: $, querySelector: () => null},
     navigator: {userAgent: 'mobile-test'}, location: {href: 'https://viewer.test/unc-charlotte', search: ''},
-    performance, URL, URLSearchParams, console: {warn() {}, info() {}, error() {}},
+    performance, URL, URLSearchParams, Event, console: {warn() {}, info() {}, error() {}},
     setTimeout: callback => { queueMicrotask(callback); return 1; }, clearTimeout() {}, setInterval: () => 1, clearInterval() {},
     requestAnimationFrame: callback => { queueMicrotask(callback); return 1; }, cancelAnimationFrame() {},
     requestIdleCallback: callback => { idle.push(callback); return idle.length; }, cancelIdleCallback() {},
@@ -50,7 +50,7 @@ function fixture({holdConnections = false, holdConfig = false, holdPlaying = fal
   const hooked = source.replace('  window.MpPreview = {', `
     window.__lifecycleTest = {
       setup: function() {
-        ensureOverlay = function() {};
+        ensureOverlay = function() { return $("mpOverlay"); };
         loadSdkScript = async function() {};
         waitIframeLoad = async function() {};
         waitPlaying = async function() { if (window.__holdPlaying) await window.__playingWait; return true; };
@@ -197,9 +197,9 @@ test('duplicate background script and duplicate DOM-ready callbacks cannot resta
   let calls = 0;
   const callbacks = [];
   const c = {window: null, document: {readyState: 'loading', head: {appendChild() {}},
-    body: {classList: {add() {}}}, createElement: () => ({}), getElementById: () => null,
+    body: {classList: {add() {}, remove() {}, contains:()=>false}}, createElement: () => ({}), getElementById: () => null,
     addEventListener(name, callback) { if (name === 'DOMContentLoaded') callbacks.push(callback); }},
-    localStorage: {getItem: () => null}, URLSearchParams, location: {search: '?mp=1'},
+    localStorage: {getItem: () => null}, navigator: {userAgent: 'browser-test'}, URLSearchParams, location: {search: '?mp=1'},
     MutationObserver: class {observe() {} disconnect() {}}, setTimeout: () => 1, clearTimeout() {}, Event: class {}, dispatchEvent() {}};
   c.window = c;
   c.MpPreview = {showBackground: async () => { calls++; c.WFStartup.begin(calls); return true; }};

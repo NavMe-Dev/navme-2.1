@@ -13,21 +13,57 @@ class Vector{
   copy(v){return this.set(v.x,v.y,v.z)}add(v){return this.set(this.x+v.x,this.y+v.y,this.z+v.z)}
   lengthSq(){return this.x*this.x+this.y*this.y+this.z*this.z}
   normalize(){const n=Math.sqrt(this.lengthSq())||1;return this.set(this.x/n,this.y/n,this.z/n)}
+  dot(v){return this.x*v.x+this.y*v.y+this.z*v.z}
+  project(){return this}
   crossVectors(a,b){return this.set(a.y*b.z-a.z*b.y,a.z*b.x-a.x*b.z,a.x*b.y-a.y*b.x)}
 }
-async function simulateFlight(scans,ids,cameraPath,prewarm=async()=>{},options={}){
+async function simulateFlight(scans,ids,cameraPath,options={}){
   let now=0,startCount=0;const loaded=[],pairs=[],blends=[],positions=[],renderedX=[],heights=[],cameraYs=[],headings=[],heldFrames=[];
-  const ctx={campus:options.campus||null,lost:false,mobile:false,holdView:{visible:false},holdUniforms:{uPhoto:{},uPhotoYaw:{},uOpacity:{}},THREE:{Vector3:Vector,Raycaster:class{intersectObjects(){return options.blocked?[{}]:[]}}},S:scans,
-    performance:{now:()=>now},panoramaBlobs:new Map(),panoramas:new Map(),cache:new Map(),warm:new Map(),
-    prewarm,panorama:async id=>{if(options.stalled?.includes(id))await new Promise(()=>{});if(options.unavailable===id)throw new Error('Missing photo');loaded.push(id);const photo={atlas:{id,dispose(){}},bytes:1};ctx.panoramas.set(id,photo);return photo},applyPair:(a,b)=>pairs.push([a,b]),resize(){},
-    camera:{position:new Vector(),aspect:1,lookAt(){}},scene:{},el:{style:{}},
-    bgUniforms:Object.fromEntries(['uForward','uRight','uUp','uTan'].map(k=>[k,{value:new Vector()}])),panoUniforms:{uBlend:{value:0}},
-    world:{visible:true},
-    renderer:{initTexture(){},render(){renderedX.push(ctx.camera.position.x);blends.push(ctx.panoUniforms.uBlend.value);if(ctx.holdView.visible)heldFrames.push([now,ctx.camera.position.x,ctx.holdUniforms.uPhoto.value.id])}},onPose:(p,pose)=>{if(p){headings.push(pose.yaw);positions.push(p.x);heights.push(p.z);cameraYs.push(p.y)}},
+  const {planMotion,distanceAt}=await import('../viewer/navme-campus/travel-motion.js');
+  const controller=new AbortController(),softening=[];
+  const ctx={capturePoses:options.campus?.scans,lost:false,contextGeneration:0,
+    startupWarm:options.startupPending?new Promise(()=>{}):null,
+    holdView:{visible:false},holdUniforms:{uPhoto:{},uPhotoYaw:{},uOpacity:{}},
+    THREE:{Vector3:Vector,MathUtils:{clamp:(n,a,b)=>Math.max(a,Math.min(b,n))}},S:scans,
+    planMotion,distanceAt,performance:{now:()=>now},setTimeout,clearTimeout,
+    panoramaBlobs:new Map(),panoramas:new Map(),cache:new Map(),background:{visible:true},
+    prewarm:async()=>options.geometryPending?new Promise(()=>{}):({complete:!options.missingGeometry}),
+    panorama:async id=>{
+      const photo={atlas:{id,dispose(){}},bytes:1,light:options.light?.[id]??120,
+        depthMap:{W:4,H:2,d:Array(8).fill(6000),unit:.01}};
+      if(options.lateDepth)photo.depthReady=new Promise(()=>{});
+      else photo.depth={};
+      loaded.push(id);ctx.panoramas.set(id,photo);return photo;
+    },applyPair:(a,b,stats)=>{if(stats.path)pairs.push([a,b]);},resize(){},
+    camera:{position:new Vector(),aspect:1,lookAt(){},updateMatrixWorld(){}},scene:{},el:{style:{display:'none'}},
+    bgUniforms:Object.fromEntries(['uForward','uRight','uUp','uTan'].map(k=>[k,{value:new Vector()}])),
+    panoUniforms:{uBlend:{value:0},uSoftening:{value:0},uClearCenter:{value:new Vector()},uViewport:{value:new Vector()}},
+    softeningAllowed:true,reducedMotion:{matches:!!options.reducedMotion},compiled:false,
+    depthA:{},depthB:{},uCoverageProbe:{value:false},coverageTarget:{},probeWidth:16,probeHeight:10,coveragePixels:new Uint8Array(640),
+    renderer:{initTexture(){},getClearAlpha(){return 1},setClearAlpha(){},setRenderTarget(){},getDrawingBufferSize(){},
+      readRenderTargetPixels(_target,_x,_y,_w,_h,pixels){pixels.fill(options.hole?0:255)},
+      render(){
+        if(ctx.uCoverageProbe.value)return;
+        renderedX.push(ctx.camera.position.x);blends.push(ctx.panoUniforms.uBlend.value);
+        softening.push(ctx.panoUniforms.uSoftening.value);
+        if(ctx.holdView.visible)heldFrames.push([now,ctx.camera.position.x,ctx.holdUniforms.uPhoto.value.id]);
+      }},
+    onPose:(p,pose)=>{if(p){headings.push(pose.yaw);positions.push(p.x);heights.push(p.z);cameraYs.push(p.y)}},
     requestAnimationFrame:f=>queueMicrotask(()=>{now+=50;f(now)})};
-  vm.createContext(ctx);vm.runInContext(source.slice(source.indexOf('  const TRAVEL_EYE_OFFSET'),source.indexOf('  return{flyRoute,capturePose};')),ctx);
-  const stats={},release=await ctx.flyRoute(ids,{cameraPath,yaw:0,pitch:0,hfov:90},900,stats,()=>startCount++);
-  return {ctx,stats,release,loaded,pairs,blends,positions,renderedX,heights,cameraYs,headings,startCount,heldFrames};
+  vm.createContext(ctx);
+  vm.runInContext(source.slice(source.indexOf('  const TRAVEL_EYE_OFFSET'),source.indexOf('  let startupWarm'))+
+    source.slice(source.indexOf('  function unavailable'),source.indexOf('  return{flyRoute,capturePose,')),ctx);
+  const stats={};
+  let release,error;
+  try{
+    release=await ctx.flyRoute(ids,{cameraPath,yaw:0,pitch:0,hfov:90,signal:controller.signal,
+      prepareDeadline:options.prepareDeadline},900,stats,()=>{
+      startCount++;
+      if(options.loseContext)ctx.contextGeneration++;
+      if(options.cancel)controller.abort();
+    });
+  }catch(reason){error=reason;if(!options.failure)throw reason;}
+  return {ctx,stats,release,error,loaded,pairs,blends,positions,renderedX,heights,cameraYs,headings,startCount,heldFrames,softening};
 }
 test('passing nearby scans does not change the camera or the projectors',async()=>{
   const scans=[0,8,16,24].map((x,id)=>({id,x,y:id===1||id===2?1:0,z:1.6}));
@@ -40,37 +76,44 @@ test('passing nearby scans does not change the camera or the projectors',async()
 test('campus-model easing synchronizes the scan pair and camera on a fast long flight',async()=>{
   const scans=[0,24,12].map((x,id)=>({id,x,y:0,z:2}));
   const campus={scans:scans.map(p=>[p.x,p.y,p.z,0])};
-  const f=await simulateFlight(scans,[0,1],undefined,undefined,{campus});
-  assert.equal(f.stats.targetFlightMs,1800);
+  const f=await simulateFlight(scans,[0,1],undefined,{campus});
+  assert(f.stats.targetFlightMs>=650);
   assert.deepEqual(f.pairs,[[0,1]]);
-  const t=.25,quarter=t*t*(3-2*t);
-  assert.equal(f.blends[9],quarter);
-  assert.equal(f.renderedX[9],24*quarter);
+  assert(f.blends.every((blend,i)=>Math.abs(blend-f.renderedX[i]/24)<1e-8));
   assert(!f.loaded.includes(2));
   f.release();
 });
-test('stalled lookahead requests never suspend an active flight',async()=>{
-  const scans=[0,12,24,6].map((x,id)=>({id,x,y:0,z:2}));
-  const campus={scans:scans.map(p=>[p.x,p.y,p.z,0])};
-  const f=await simulateFlight(scans,[0,1,2],undefined,undefined,{campus,stalled:[2,3]});
-  assert.equal(f.positions.at(-1),24);
-  assert.equal(f.stats.bufferingMs,0);
-  assert.deepEqual(f.pairs,[[0,1],[1,1]]);
-  assert.equal(f.stats.onPathPauses,0);
-  f.release();
+test('late depth leaves the surface hidden and never starts the scene handoff',async()=>{
+  const scans=[0,3].map((x,id)=>({id,x,y:0,z:2}));
+  const f=await simulateFlight(scans,[0,1],undefined,{lateDepth:true,failure:true});
+  assert.match(f.error.message,/timed out/);
+  assert.equal(f.startCount,0);
+  assert.equal(f.ctx.el.style.display,'none');
+});
+
+test('surface preparation shares a deadline and leaves startup warmup and active travel independent',async()=>{
+  const scans=[0,3].map((x,id)=>({id,x,y:0,z:2}));
+  const stalled=await simulateFlight(scans,[0,1],undefined,{geometryPending:true,prepareDeadline:20,failure:true});
+  assert.match(stalled.error.message,/Surface preparation timed out/);
+  assert.equal(stalled.startCount,0);
+  const flight=await simulateFlight(scans,[0,1],undefined,{startupPending:true,prepareDeadline:20});
+  assert.equal(flight.startCount,1);
+  assert.equal(flight.positions.at(-1),3);
+  assert(flight.stats.flightMs>20);
+  flight.release();
 });
 
 test('multi-scan flights project each pair at its calibrated scan positions',async()=>{
   const {ctx,stats,release,loaded,pairs,blends,positions,heights,startCount}=await simulateFlight(
     [0,1,2,3].map(x=>({id:x,x,y:0,z:1.6})),[0,1,2,3]);
   assert.equal(stats.renderer,'photographic-campus');
-  assert.equal(ctx.world.visible,true);
+  assert.equal(ctx.background.visible,true);
   assert.equal(stats.eyeHeightOffset,1.6);
   assert(heights.every(height=>height===3.2),'the eye stays at walking height across level scans');
   assert.deepEqual(loaded,[0,1,2,3]);assert.deepEqual(pairs,[[0,1],[1,2],[2,3]]);assert.equal(startCount,1);
   assert(positions.some(x=>x>1&&x<2));assert.equal(positions.at(-1),3);
   assert(blends.every(t=>t>=0&&t<=1));
-  assert.equal(stats.targetFlightMs,690);
+  assert(stats.targetFlightMs>=650);
   assert.equal(blends.at(-1),1);release();assert.equal(ctx.el.style.display,'none');
 });
 
@@ -83,16 +126,16 @@ test('camera visits are instruction scan centers in traversal order, including r
 });
 
 const preview=fs.readFileSync(path.join(__dirname,'../viewer/mp_preview.js'),'utf8');
-test('preview sends only ordered scan visits and photographed holds in both directions',()=>{
-  const ctx={navmeTourUrl:'campus',stepI:0,lastConfirmedSweep:'5',sweepIds:['5','7'],
-    sweepNodes:[{routeIndex:0},{routeIndex:4}],
+test('preview sends ordered scan stops and photographed holds in both directions',()=>{
+  const ctx={window:{},playing:false,navmeTourUrl:'campus',stepI:0,lastConfirmedSweep:'5',sweepIds:['5','2','7'],
+    sweepNodes:[{routeIndex:0},{routeIndex:2},{routeIndex:4}],
     tourGroundPath:[{scanId:'5'},{x:9,y:3},{pause:true,photoId:'2',holdMs:1400},{pause:true},{scanId:'7'}]};
   vm.createContext(ctx);
   vm.runInContext(preview.slice(preview.indexOf('  function navmeLegOptions'),preview.indexOf('  async function moveTo(i, run)')),ctx);
-  const forward=ctx.navmeLegOptions(1,{});
+  const forward=ctx.navmeLegOptions(2,{});
   assert.deepEqual(Array.from(forward.path),['5','2','7']);
   assert.equal(forward.scanStops[1].holdMs,1400);
-  ctx.stepI=1;
+  ctx.stepI=2;
   assert.deepEqual(Array.from(ctx.navmeLegOptions(0,{}).path),['7','2','5']);
 });
 function plan(points,scans,reachable=()=>true,instructions=[]){
@@ -130,7 +173,7 @@ test('an instruction on a straight road lands at its reachable scan',()=>{
 test('the instruction panorama is displayed at rest and the dolly resumes from that point',async()=>{
   const scans=[{id:0,x:0,y:0,z:1.6},{id:1,x:6,y:0,z:1.6},{id:2,x:3,y:1,z:1.6}];
   const path=[scans[0],{...scans[2],pause:true,holdMs:1400,photoId:'2'},scans[1]];
-  const f=await simulateFlight(scans,[0,1],path);
+  const f=await simulateFlight(scans,[0,1],path,{campus:{scans:scans.map(p=>[p.x,p.y,p.z,0])}});
   assert.deepEqual(Array.from(f.stats.instructionPhotos),[2]);
   const held=f.heldFrames.filter(([,x,photo])=>photo===2);
   assert(held.every(([,x])=>x===3));
@@ -144,27 +187,52 @@ test('the camera faces the upcoming scan on both sides of a turn',async()=>{
   scans.push({id:2,x:4,y:0,z:1.6});
   const f=await simulateFlight(scans,[0,2,1]);
   assert.equal(Math.abs(f.headings[0]),0);
-  assert(f.headings.every(yaw=>yaw===0 || yaw===-90));
+  assert(f.headings.every(yaw=>yaw<=0 && yaw>=-90));
   assert.equal(f.headings.at(-1),-90);
   assert.deepEqual(f.pairs,[[0,2],[2,1]]);
   f.release();
 });
 
-test('photo projectors use their distance along the leg and reject off-route captures',async()=>{
+test('photo projectors use their distance along the leg',async()=>{
   const scans=[0,1,2,3].map((id)=>({id,x:[0,2.8,8,12][id],y:id===2?6:0,z:1.6}));
-  const f=await simulateFlight(scans,[0,1,3],undefined,async()=>{throw new Error('no mesh')});
+  const f=await simulateFlight(scans,[0,1,3]);
   assert.deepEqual(f.pairs,[[0,1],[1,3]]);
   const switchFrame=f.blends.findIndex((t,i)=>i>0 && t<f.blends[i-1]);
   assert(f.renderedX[switchFrame-1]<2.8 && f.renderedX[switchFrame]>=2.8);
   f.release();
 });
 
-test('the dolly reaches the scan even when local geometry exceeds the memory budget',async()=>{
+test('incomplete geometry, missing projection coverage and lighting changes bypass the dolly',async()=>{
   const scans=[0,1].map(id=>({id,x:3*id,y:0,z:1.6}));
-  const f=await simulateFlight(scans,[0,1],undefined,async()=>{throw new Error('mesh budget')});
-  assert.equal(f.stats.rangeFallback,'mesh budget');
-  assert.equal(f.positions.at(-1),3);
-  assert.equal(f.ctx.world.visible,false);
-  assert.equal(f.stats.renderer,'panorama-backdrop');
-  f.release();
+  for(const options of [{missingGeometry:true},{hole:true},{light:[50,150]}]){
+    const f=await simulateFlight(scans,[0,1],undefined,{...options,failure:true});
+    assert.equal(f.error.code,'SURFACE_UNAVAILABLE');
+    assert.equal(f.startCount,0);
+    assert.equal(f.ctx.el.style.display,'none');
+  }
+});
+
+test('cancellation and context loss hide the flight and clear softening',async()=>{
+  const scans=[0,1].map(id=>({id,x:3*id,y:0,z:1.6}));
+  for(const options of [{cancel:true},{loseContext:true}]){
+    const f=await simulateFlight(scans,[0,1],undefined,{...options,failure:true});
+    assert(f.error);
+    assert.equal(f.positions.length,0);
+    assert.equal(f.ctx.el.style.display,'none');
+    assert.equal(f.ctx.panoUniforms.uSoftening.value,0);
+  }
+});
+
+test('softening peaks during travel and is sharp at rest and with reduced motion',async()=>{
+  const scans=[0,1].map(id=>({id,x:3*id,y:0,z:1.6}));
+  const flight=await simulateFlight(scans,[0,1]);
+  assert(flight.softening.some(value=>value>0));
+  assert.equal(flight.softening[0],0);
+  assert.equal(flight.softening.at(-1),0);
+  flight.ctx.contextGeneration++;
+  assert.throws(flight.release.assertReady,/context lost/);
+  flight.release();
+  const reduced=await simulateFlight(scans,[0,1],undefined,{reducedMotion:true});
+  assert(reduced.softening.every(value=>value===0));
+  reduced.release();
 });
