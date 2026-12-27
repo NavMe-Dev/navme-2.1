@@ -158,9 +158,7 @@ function wfDbg(level, source, message, meta) {
     const face = p.rotation || (p.expected_x != null
       ? { x: p.expected_x, y: p.expected_y, z: p.expected_z }
       : { x: p.x, y: p.y, z: p.z });
-    if (p.is_scan_point && window.MpPreview.restoreScanPoint) window.MpPreview.restoreScanPoint(p, p.rotation, {instant:true});
-    else if (window.MpPreview.focusPoi) window.MpPreview.focusPoi(p, { legacyFace: face, instant:true });
-    else window.MpPreview.focusAt({ x: p.x, y: p.y, z: p.z }, face, undefined, {instant:true});
+    focusSelectedPlace(p, face, true);
   }
 
   // ---------------- boot ----------------
@@ -1989,7 +1987,7 @@ function wfDbg(level, source, message, meta) {
   }
 
   let poiLoadingRequest = 0;
-  function focusSelectedPlace(p, face, instant) {
+  async function focusSelectedPlace(p, face, instant) {
     const request = ++poiLoadingRequest;
     const wrapper = $("mpFrame")?.parentElement;
     let overlay = $("poiLoading");
@@ -2010,20 +2008,20 @@ function wfDbg(level, source, message, meta) {
       if (request !== poiLoadingRequest || !overlay) return;
       overlay.querySelector(".poi-loading-message").textContent = "Still loading the location…";
     }, 8000);
-    const operation = p.is_scan_point && window.MpPreview.restoreScanPoint
-      ? window.MpPreview.restoreScanPoint(p, p.rotation)
+    try {
+      const success = await (p.is_scan_point && window.MpPreview.restoreScanPoint
+      ? window.MpPreview.restoreScanPoint(p, p.rotation, {instant})
       : window.MpPreview.focusPoi
         ? window.MpPreview.focusPoi(p, {legacyFace:face, instant})
-        : window.MpPreview.focusAt({x:p.x, y:p.y, z:p.z}, face);
-    Promise.resolve(operation).then(success => {
+        : window.MpPreview.focusAt({x:p.x, y:p.y, z:p.z}, face, undefined, {instant}));
       if (success === false && request === poiLoadingRequest) toast("Could not open this location. Please try again.");
-    }).catch(error => {
+    } catch (error) {
       console.warn("[Wayfinding] Could not open location", error);
       if (request === poiLoadingRequest) toast("Could not open this location. Please try again.");
-    }).finally(() => {
+    } finally {
       clearTimeout(timeout);
       if (request === poiLoadingRequest && overlay) overlay.hidden = true;
-    });
+    }
   }
   let overviewDetails=false;
   function selectPlace(p, o = {}) {
@@ -4015,6 +4013,7 @@ function wfDbg(level, source, message, meta) {
     $("accountCountry").value = defaultPhoneCountry();
     const sheet = $("accountSheet"); if (!sheet) return;
     const session = accountSession();
+    $("accountDialogIcon").textContent = session?.phone ? "account_circle" : "login";
     $("accountTitle").textContent = session?.phone ? "Your profile" : (accountCreateMode ? "Create a Wayfinding account" : "Sign in to Wayfinding");
     $("accountHint").textContent = session?.phone ? `Signed in as ${session.fullName || session.phone}. Your location is shared only when you choose Share my location.` : (accountCreateMode ? "Enter your name and phone number." : "Sign in with your phone number.");
     $("accountName").value = session?.fullName || "";
@@ -4448,7 +4447,7 @@ function wfDbg(level, source, message, meta) {
     S.mode = "saved";
     const items = savedPlaces();
     const rows = items.map(item => `<li><button type="button" class="recent-open" data-saved-open="${esc(item.id)}"><span class="ic" style="background:rgba(26,115,232,.12)"><span class="ms fill" aria-hidden="true">bookmark</span></span><span class="recent-text"><span>${esc(item.label || item.name)}</span><span class="muted">${esc(item.name)} · ${esc(item.category || "Place")}</span></span></button><button type="button" class="ib recent-remove" data-saved-remove="${esc(item.id)}" aria-label="Remove ${esc(item.label || item.name)}"><span aria-hidden="true">×</span></button></li>`).join("");
-    setSheet(`<div class="saved-title-row"><h1 class="pname">Saved places${items.length ? ` <span class="muted">(${items.length})</span>` : ""}</h1><button type="button" class="pill primary saved-add-btn" id="savedAddCurrent"><span class="ms">bookmark_add</span> Add</button></div>${items.length ? `<ul class="list recent-list">${rows}</ul>` : `<p class="muted">Go to a place or scan point, open its details, and save it with your own name.</p>`}`, state || "half");
+    setSheet(`<span class="ms saved-heading-icon" aria-hidden="true">bookmarks</span><div class="saved-title-row"><h1 class="pname">Saved places${items.length ? ` <span class="muted">(${items.length})</span>` : ""}</h1><button type="button" class="pill primary saved-add-btn" id="savedAddCurrent"><span class="ms">bookmark_add</span> Add</button></div>${items.length ? `<ul class="list recent-list">${rows}</ul>` : `<p class="muted">Go to a place or scan point, open its details, and save it with your own name.</p>`}`, state || "half");
     $("savedAddCurrent").onclick = async () => {
       const matterportActive = isMpMode() || document.body.classList.contains("mp-bg-mode");
       if (matterportActive && window.MpPreview?.currentScanPoint) {
@@ -4538,6 +4537,7 @@ function wfDbg(level, source, message, meta) {
     $("viewerAccountSignOut").onclick = signOutViewerAccount;
     $("accountProfileClose").onclick = closeAccountSheet;
     $("savePlaceClose").onclick = closeSavePlace;
+    $("savePlaceCancel").onclick = closeSavePlace;
     $("savePlaceSheet").addEventListener("click", event => { if (event.target === $("savePlaceSheet")) closeSavePlace(); });
     $("savePlaceConfirm").onclick = async () => {
       if (!pendingSavePlace) return;

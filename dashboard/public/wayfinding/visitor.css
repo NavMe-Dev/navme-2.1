@@ -189,7 +189,7 @@ body #mpDock:not([hidden]) {display:grid;grid-template-columns:minmax(0,1fr) min
 #mpDock #visitorPlay {grid-column:1/3;order:2;display:flex;gap:8px;align-items:center;justify-content:center;background:var(--accent);color:#fff;border:0;border-radius:14px;font:inherit;font-weight:600;min-height:48px;cursor:pointer}
 #mpDock #visitorPlay:disabled {opacity:.65}
 #mpDock #visitorPlay {min-width:0;overflow-wrap:anywhere}
-#mpDock:has(#mpPreviewLoader:not([hidden])) :is(#visitorPlay,#mpReplay,#mpSpeedDock) {display:none}
+.mp-frame-wrap:has(>#mpPreviewLoader:not([hidden])) #mpDock :is(#visitorPlay,#mpReplay,#mpSpeedDock) {display:none}
 #mpDock #mpPreviewLoader:not([hidden]) {grid-column:1/4}
 #mpDock #mpExit {width:auto}
 .wf-arrived-actions .wf-arrived-explore:only-of-type,.wf-arrived-done+.wf-arrived-explore {grid-column:1/-1}
@@ -711,3 +711,50 @@ body #dirBox .dir-side-btns {gap:0}
   body:not(.large) #mpRouteGuidance .guidance-icon {font-size:28px}
   body:not(.large) #mpRouteGuidance .guidance-action {font-size:16px}
 }
+
+/* The preview preparation status belongs to the panorama it is loading. */
+#mpPreviewLoader.preview-opening:not([hidden]) {
+  display:flex;justify-content:center;align-items:flex-start;padding:0 12px;
+  padding-top:max(14px,env(safe-area-inset-top));font-size:14px;z-index:3;
+}
+#mpPreviewLoader.preview-opening::before {display:none}
+.opening-card {display:flex;align-items:center;gap:12px;padding:12px 16px;max-width:min(100%,390px);
+  box-sizing:border-box;border-radius:16px;background:var(--accent);color:white;box-shadow:var(--sh2);text-shadow:none}
+.opening-card strong,.opening-route {display:block}
+.opening-route {font-size:12px;overflow-wrap:anywhere;margin-top:2px}
+.mp-frame-wrap:has(>#mpPreviewLoader:not([hidden])) #poiLoading {visibility:hidden}
+
+@media(max-width:767px) {
+  #ui #sheet.route-summary[data-state=peek] .route-actions-primary:has(#dTourMp) {
+    display:grid;grid-template-columns:minmax(max-content,1fr) minmax(max-content,1fr) auto;
+  }
+  #ui #sheet.route-summary[data-state=peek] #dTourMp {grid-column:1/-1}
+}
+
+/* The badge straddles the panel edge while the form can scroll underneath it. */
+.loc-modal:has(.dialog-shell) {
+  background:rgba(7,31,43,.42);
+  -webkit-backdrop-filter:blur(4px);backdrop-filter:blur(4px);
+  padding-block:max(36px,env(safe-area-inset-top)) max(12px,env(safe-area-inset-bottom));
+  box-sizing:border-box;
+}
+.dialog-shell {position:relative;width:min(380px,100%);min-width:0}
+body :is(#accountSheet,#savePlaceSheet,#shareSheet,#locateChooser).loc-modal .dialog-shell>.loc-panel {
+  width:100%;max-height:calc(100dvh - 68px);overflow:auto;
+  border:1px solid var(--line);border-radius:24px;
+  padding:35px 18px 16px;background:linear-gradient(160deg,var(--wash),var(--bg) 48%);
+  box-shadow:inset 0 1px 0 #ffffffa6,0 12px 36px #092f4333;
+}
+.dialog-emblem,.saved-heading-icon {
+  display:grid;place-items:center;box-sizing:border-box;width:46px;height:46px;border-radius:50%;
+  color:white;background:linear-gradient(145deg,#147992,var(--accent) 65%);
+  border:3px solid var(--bg);box-shadow:0 2px 8px #123e5036;font-size:22px;
+}
+.dialog-emblem {position:absolute;z-index:1;top:-22px;left:50%;transform:translateX(-50%);pointer-events:none}
+.saved-heading-icon {margin:2px auto 8px}
+.dialog-shell .loc-head {position:relative;display:flex;justify-content:center;min-height:32px;padding-inline:36px;text-align:center}
+.dialog-shell .loc-head .loc-close {position:absolute;inset-inline-end:0;top:50%;transform:translateY(-50%)}
+.dialog-shell .loc-actions {display:flex;gap:8px}
+.dialog-shell .loc-actions>.pill {flex:1;min-width:0;justify-content:center;text-align:center}
+#accountForm #accountCancel {order:-1}
+.dialog-shell .loc-panel :is(input,select) {background:var(--bg)}

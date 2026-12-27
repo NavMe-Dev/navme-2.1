@@ -4906,12 +4906,17 @@ function wfDbg(level, source, message, meta) {
       loader=document.createElement("div");
       loader.id="mpPreviewLoader";
       loader.setAttribute("role","status");
-      loader.textContent=previewLabel("viewer.preparingPreview","Preparing preview…");
-      dock.prepend(loader);
+      loader.className="poi-loading preview-opening";
+      loader.innerHTML='<div class="opening-card"><span class="poi-loading-spinner" aria-hidden="true"></span><div><strong></strong><span class="opening-route"></span></div></div>';
+      $("mpFrame").parentElement.appendChild(loader);
     }
     hideDistHud();
     overlay.hidden=false;
     dock.hidden=false;
+    const origin=route?._fromName, destination=route?._destName;
+    const title=previewLabel("viewer.preparingPreview","Preparing preview");
+    loader.querySelector("strong").textContent=title;
+    loader.querySelector(".opening-route").textContent=[origin,destination].filter(Boolean).join(" \u2192 ");
     loader.hidden=false;
     document.body.classList.add("mp-open");
     try { await openPreview(route,request); }

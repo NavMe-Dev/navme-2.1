@@ -95,7 +95,7 @@ export function createOverheadRoute(host,camera,controls,planeZ){
       ctx.font='600 11px system-ui';ctx.textAlign='center';ctx.textBaseline='middle';
       [['✓ Visited','#087f5b'],['● You are here','#1967da'],['○ Upcoming','#374151']].forEach(([label,color],i)=>{ctx.fillStyle=color;ctx.fillText(label,x+width*(i+.5)/3,y+18);});
       layer.setAttribute('aria-label',`${progress.finished?positions.length:instructionScans.filter(n=>n<=progress.index+1e-6).length} instruction points passed. Current section ${currentInstruction+1} of ${positions.length}.`);
-    }else stops.forEach((s,i)=>dot(s,9,'#1556ac',String(i+1)));
+    }
     if(cursor&&!progress)dot(cursor,7,'#00875a');
   }
   return {set,setProgress,follow,frame,get active(){return !layer.hidden;}};

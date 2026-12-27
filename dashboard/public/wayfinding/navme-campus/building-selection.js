@@ -35,13 +35,21 @@ export async function createBuildingSelection(scene, host, camera, project, z, o
     const points = building.ring.map(([lon, lat]) => project(lon, lat));
     const shape = new THREE.Shape(points.map(p => new THREE.Vector2(p.x, p.y)));
     const fill = new THREE.Mesh(new THREE.ShapeGeometry(shape), new THREE.MeshBasicMaterial({
-      color:0x1976f3, transparent:true, opacity:0.015, depthTest:false, depthWrite:false, side:THREE.DoubleSide,
+      color:0xf4faff, transparent:true, opacity:.88, depthTest:false, depthWrite:false, side:THREE.DoubleSide,
     }));
     fill.position.z = z + .1; fill.renderOrder = 30;
     const outline = new THREE.Line(new THREE.BufferGeometry().setFromPoints(points.map(p => new THREE.Vector3(p.x,p.y,z+.12))),
       new THREE.LineBasicMaterial({color:0xffffff, transparent:true, opacity:.32, depthTest:false, depthWrite:false}));
     outline.renderOrder = 31;
-    const entry = {name:building.name, fill, outline, center:new THREE.Box3().setFromObject(fill).getCenter(new THREE.Vector3())};
+    // A single offset silhouette gives the roof relief at overview scale.
+    // Only the original footprint participates in picking.
+    const shadow = new THREE.Mesh(fill.geometry,new THREE.MeshBasicMaterial({
+      color:0x789bac,transparent:true,opacity:.55,depthTest:false,depthWrite:false,side:THREE.DoubleSide
+    }));
+    shadow.position.set(2,-3,z+.05);
+    shadow.renderOrder=29;
+    group.add(shadow);
+    const entry = {name:building.name, fill, outline, shadow, center:new THREE.Box3().setFromObject(fill).getCenter(new THREE.Vector3())};
     fill.userData.buildingEntry = entry;
     entries.push(entry); group.add(fill,outline);
   }
@@ -50,12 +58,11 @@ export async function createBuildingSelection(scene, host, camera, project, z, o
     const active = hovered || selected;
     for (const entry of entries) {
       const enabled = tags.has(entry.name);
-      entry.fill.visible = entry.outline.visible = enabled;
+      entry.fill.visible = entry.outline.visible = entry.shadow.visible = enabled;
       const highlight = active?.name === entry.name;
-      // Keep the footprint as a quiet focus cue and let the existing marker
-      // label carry the readable highlight. This avoids covering the imagery.
-      entry.fill.material.opacity = highlight ? .08 : .015;
-      entry.outline.material.opacity = highlight ? .85 : .32;
+      entry.fill.material.color.setHex(highlight ? 0x72bdd2 : 0xf4faff);
+      entry.fill.material.opacity = highlight ? .87 : .75;
+      entry.outline.material.opacity = highlight ? 1 : .85;
     }
     dirty = true;
   }

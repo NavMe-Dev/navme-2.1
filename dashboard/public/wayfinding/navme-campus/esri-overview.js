@@ -1,9 +1,7 @@
 import * as THREE from './vendor/three.module.min.js';
-import {createBuildingSelection} from './building-selection.js?v=wayback-20261118';
+import {createBuildingSelection} from './building-selection.js?v=soft1';
 
-const liveWorldImagery = 'https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer';
-// The November release carries the April 22 Vantor capture across UNC Charlotte.
-const campusTileBase = 'https://wayback.maptiles.arcgis.com/arcgis/rest/services/World_Imagery/WMTS/1.0.0/default028mm/MapServer/tile/3692/';
+const worldImagery = 'https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer';
 
 // Keep POIs, scan points and the mesh in their native coordinates. Project the
 // imagery corners back into that space using the saved admin affine transform.
@@ -46,8 +44,7 @@ export async function addEsriOverview(scene,overview,host,cam,onBuildingSelect){
   scene.add(group);
   let worker=null;
   const pending=new Map();
-  // Keep the campus renderer for detailed overlays. Load the global view only
-  // after the user has zoomed well beyond campus.
+  // Raster tiles cover startup and devices where SceneView cannot initialize.
   let globe=null, globeHost=null, globeLoading=false, retryGlobe=0, lastCamera='';
   window.addEventListener('pagehide',event=>{
     if(event.persisted)return;
@@ -60,18 +57,23 @@ export async function addEsriOverview(scene,overview,host,cam,onBuildingSelect){
     try{
       const [EsriMap,Basemap,TileLayer,SceneView]=await new Promise((resolve,reject)=>
         window.parent.require(['esri/Map','esri/Basemap','esri/layers/TileLayer','esri/views/SceneView'],(...modules)=>resolve(modules),reject));
-      // SceneView belongs to the parent ArcGIS document; mount its container
-      // there so its theme and rendering styles apply.
+      // Share the overview viewport so local route overlays stay above the globe.
       const frame=window.frameElement;
       if(!frame)throw Error('Campus map frame unavailable');
-      globeHost=window.parent.document.createElement('div');
+      globeHost=document.createElement('div');
       globeHost.style.cssText='position:absolute;inset:0;pointer-events:none;visibility:hidden;overflow:hidden';
-      frame.after(globeHost);
-      const layer=new TileLayer({url:liveWorldImagery});
+      host.prepend(globeHost);
+      host.querySelector('canvas').style.position='relative';
+      if (!document.querySelector('link[data-globe-theme]')) {
+        const css=window.parent.document.querySelector('link[href*="/themes/"]');
+        if(css){const link=css.cloneNode();link.dataset.globeTheme='';document.head.append(link);}
+      }
+      const layer=new TileLayer({url:worldImagery});
       const view=new SceneView({container:globeHost,map:new EsriMap({basemap:new Basemap({baseLayers:[layer]})}),
         viewingMode:'global',qualityProfile:'low',ui:{components:['attribution']},
         environment:{starsEnabled:false,atmosphereEnabled:true}});
       try{await view.when();}catch(error){view.destroy();throw error;}
+      view.constraints.altitude.min=1;
       globe=view;
     }catch(error){globeHost?.remove();globeHost=null;retryGlobe=performance.now()+30000;}
     finally{globeLoading=false;}
@@ -101,7 +103,7 @@ export async function addEsriOverview(scene,overview,host,cam,onBuildingSelect){
     }catch{}
   }
   function loadTile(key,loaded,failed){
-    key=campusTileBase+key;
+    key=worldImagery+'/tile/'+key;
     if(!worker){legacy(key,{loaded,failed});return;}
     pending.set(key,{loaded,failed});
     worker.postMessage({key,url:key});
@@ -127,9 +129,9 @@ export async function addEsriOverview(scene,overview,host,cam,onBuildingSelect){
       boot.mapTarget={longitude:center.x/6378137*180/Math.PI,latitude,
         z:span*Math.cos(latitude*Math.PI/180)/(2*Math.tan(55*Math.PI/360))};
     }
-    if(altitude>100000)prepareGlobe();
+    prepareGlobe();
     if(globe){
-      const active=altitude>180000 && host.offsetWidth>0 && host.offsetHeight>0;
+      const active=host.offsetWidth>0 && host.offsetHeight>0;
       globeHost.style.visibility=active?'visible':'hidden';
       if(active){
         const center=extent.getCenter(new THREE.Vector2()), radius=6378137;
@@ -143,7 +145,13 @@ export async function addEsriOverview(scene,overview,host,cam,onBuildingSelect){
           lastCamera=key;
           globe.camera={position,heading,tilt:0,fov:2*Math.atan(Math.tan(cam.fov*Math.PI/360)*Math.hypot(1,cam.aspect))*180/Math.PI};
         }
-        if(!globe.updating)return;
+        if(!globe.updating || host.dataset.globe==='ready'){
+          host.dataset.globe='ready';
+          scene.background=null;
+          group.visible=false;
+          tick.ready=true;
+          return;
+        }
       }
     }
     const pixels=Math.min(1600,Math.max(host.clientWidth,host.clientHeight));
@@ -173,7 +181,7 @@ export async function addEsriOverview(scene,overview,host,cam,onBuildingSelect){
         geo.setAttribute('position',new THREE.Float32BufferAttribute(positions,3));
         geo.setAttribute('uv',new THREE.Float32BufferAttribute([0,0,1,0,0,1,1,1],2));
         geo.setIndex([0,1,2,1,3,2]);
-        tile.mesh=new THREE.Mesh(geo,new THREE.MeshBasicMaterial({map:texture,side:THREE.DoubleSide,depthWrite:false}));
+        tile.mesh=new THREE.Mesh(geo,new THREE.MeshBasicMaterial({map:texture,side:THREE.DoubleSide,depthWrite:false,toneMapped:false}));
         tile.mesh.renderOrder=-100+zoom;group.add(tile.mesh);tilesChanged=true;tile.loading=false;active--;
       },()=>{tile.loading=false;tile.retry=performance.now()+5000;active--;});
     }

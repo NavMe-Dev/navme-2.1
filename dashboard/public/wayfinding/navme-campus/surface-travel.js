@@ -164,16 +164,61 @@ export async function createSurfaceTravel({host,assetUrl,S,mobile,onPose,loadSca
       }`
   });
   const bgUniforms={...projectorUniforms,
+    uRideFloors:{value:new THREE.Vector2(-1,-1)},uRideMetres:{value:new THREE.Vector2()},
     uForward:{value:new THREE.Vector3()},uRight:{value:new THREE.Vector3()},uUp:{value:new THREE.Vector3()},uTan:{value:new THREE.Vector2()}};
   const background=new THREE.Mesh(new THREE.PlaneGeometry(2,2),new THREE.ShaderMaterial({
     // Draw last at the far plane so only missing mesh pixels need repair.
     uniforms:bgUniforms,depthWrite:false,depthTest:true,
     vertexShader:'varying vec2 vScreen;void main(){vScreen=position.xy;gl_Position=vec4(position.xy,1.,1.);}',
     fragmentShader:`varying vec2 vScreen;uniform vec3 uForward,uRight,uUp;uniform vec2 uTan;
+      uniform vec2 uRideFloors,uRideMetres;
       ${panoGLSL}
       ${calibratedGLSL}
       ${depthGLSL}
       uniform vec3 eyeA,eyeB;
+      // Door jambs measured in the three cabin photos at a 120-degree
+      // horizontal FOV, facing the entrance at 25.76 degrees world yaw.
+      const vec2 facing=vec2(.90064,-.43468);
+      const vec2 rightward=vec2(-.43468,-.90064);
+      void doorEdges(float floorIndex,out vec4 top,out vec4 bottom){
+        if(floorIndex<.5){top=vec4(420,119,586,78);bottom=vec4(424,383,588,414);}
+        else if(floorIndex<1.5){top=vec4(431,102,631,48);bottom=vec4(433,495,614,541);}
+        else{top=vec4(416,122,586,84);bottom=vec4(418,391,580,423);}
+      }
+      vec3 landingRay(vec4 top,vec4 bottom,float u,float v){
+        vec2 px=mix(mix(top.xy,top.zw,u),mix(bottom.xy,bottom.zw,u),v)-vec2(450,288);
+        return vec3(facing+rightward*px.x/259.808,-px.y/259.808);
+      }
+      vec3 cabinColor(vec3 ray){
+        float progress=smoothstep(0.,1.,uBlend);
+        vec3 cabin=mix(navCube(uNavA,uYawA,tiltA*ray),navCube(uNavB,uYawB,tiltB*ray),progress);
+        float forward=dot(ray.xy,facing);
+        if(forward<=.01)return cabin;
+        vec2 px=vec2(450,288)+259.808*vec2(dot(ray.xy,rightward),-ray.z)/forward;
+        vec4 a,b,c,d;
+        doorEdges(uRideFloors.x,a,b);doorEdges(uRideFloors.y,c,d);
+        vec4 top=mix(a,c,progress),bottom=mix(b,d,progress);
+        float u=(px.x-top.x)/(top.z-top.x),v=0.;
+        for(int j=0;j<3;j++){
+          float head=mix(top.y,top.w,u),foot=mix(bottom.y,bottom.w,u);
+          v=(px.y-head)/(foot-head);
+          vec4 sides=mix(top,bottom,v);
+          u=(px.x-sides.x)/(sides.z-sides.x);
+        }
+        float edge=min(min(u,1.-u)*190.,min(v,1.-v)*390.);
+        if(edge<0.)return cabin;
+        float height=uRideMetres.x+(1.-v)*2.42;
+        float startV=1.-height/2.42,endV=1.-(height-uRideMetres.y)/2.42;
+        vec3 outside;
+        if(startV>=0. && startV<=1.)outside=navCube(uNavA,uYawA,tiltA*landingRay(a,b,u,startV));
+        else if(endV>=0. && endV<=1.)outside=navCube(uNavB,uYawB,tiltB*landingRay(c,d,u,endV));
+        else {
+          float seam=fract(height/.765);
+          float steel=.36+.055*cos(u*6.28)+.028*sin(height*4.)-.12*(1.-smoothstep(0.,.022,seam));
+          outside=vec3(.94,.98,1.)*steel;
+        }
+        return mix(cabin,outside,smoothstep(0.,1.5,edge));
+      }
       // Only uncovered pixels reach this material. Bridge a missing depth
       // texel when the two sides agree, never by extending a single edge.
       float bracket(samplerCube meshMap,vec3 ray,vec3 stepRay){
@@ -216,6 +261,10 @@ export async function createSurfaceTravel({host,assetUrl,S,mobile,onPose,loadSca
       }
       void main(){
         vec3 ray=normalize(uForward+uRight*vScreen.x*uTan.x+uUp*vScreen.y*uTan.y);
+        if(uRideFloors.x>=0.){
+          gl_FragColor=vec4(cabinColor(ray),1.);
+          return;
+        }
         vec3 da=cameraPosition-eyeA,db=cameraPosition-eyeB;
         vec2 a=fillRange(depthA,meshA,useMesh.x,depthUnits.x,da,ray,depthMix.x);
         vec2 b=fillRange(depthB,meshB,useMesh.y,depthUnits.y,db,ray,depthMix.y);
@@ -589,6 +638,11 @@ export async function createSurfaceTravel({host,assetUrl,S,mobile,onPose,loadSca
   // Campus route Z tracks the walkable surface. Use the same eye height
   // for the translated camera and the photos projected onto that surface.
   const TRAVEL_EYE_OFFSET = 1.6;
+  function liftCaptureIndex(id){
+    const scan=S[id];
+    if(scan?.source!=='uncc-lift-ramp')return -1;
+    return [73,94,9].indexOf(scan.tile);
+  }
   function registerProjectors(scans,poses){
     for(const scan of scans){
       const record=scan && poses[scan.matterport_id];
@@ -901,6 +955,11 @@ export async function createSurfaceTravel({host,assetUrl,S,mobile,onPose,loadSca
       const key=index+':'+activeFrom+':'+activeTo;
       if(key!==projectorKey){applyPair(activeFrom,activeTo,stats,index===0,index===photos.length-2);projectorKey=key;}
       const originalAZ=eyeA.z,originalBZ=eyeB.z;
+      const fromFloor=riding ? liftCaptureIndex(previous.id) : -1;
+      const toFloor=riding ? liftCaptureIndex(next.id) : -1;
+      const cabinView=fromFloor>=0 && toFloor>=0 && activeFrom===previous.id && activeTo===next.id;
+      bgUniforms.uRideFloors.value.set(cabinView?fromFloor:-1,toFloor);
+      if(cabinView)bgUniforms.uRideMetres.value.set(cameraZ-previous.z,next.z-previous.z);
       if(riding){
         eyeA.z=renderZ;
         eyeB.z=renderZ;
@@ -939,9 +998,11 @@ export async function createSurfaceTravel({host,assetUrl,S,mobile,onPose,loadSca
       // the camera and pose, but skip the obscured mesh and fill shaders.
       const photoOnly=holdView.visible && holdUniforms.uOpacity.value===1;
       const meshVisible=world.visible;
+      if(cabinView)world.visible=false;
       if(photoOnly){world.visible=false;background.visible=false;}
       try{renderer.render(scene,camera);}
       finally{
+        if(cabinView)world.visible=meshVisible;
         if(riding){eyeA.z=originalAZ;eyeB.z=originalBZ;}
         if(direct)holdView.visible=false;
         if(photoOnly){world.visible=meshVisible;background.visible=true;}

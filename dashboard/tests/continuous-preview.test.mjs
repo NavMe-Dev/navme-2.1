@@ -64,6 +64,9 @@ test('the actual lift scans use one walking dolly in both directions',async t=>{
     for(const p of shaft){
       const anchor=scans.find(s=>s.id===path[p.segment]);
       assert.equal(p.renderZ,anchor.z,'camera stays inside the moving cabin');
+      assert.ok(p.rideFloors.x>=0 && p.rideFloors.y>=0,'draws the photographed landing openings');
+      assert.equal(Math.sign(p.rideMetres.y),Math.sign(to.height-from.height));
+      assert.ok(Math.abs(p.rideMetres.x-(p.z-anchor.z))<.00001);
     }
     const cabin=await planLiftDolly(sdk,{from,to},path[2],path[land]);
     assert.deepEqual(cabin.path,path.slice(2,land+1));
@@ -105,7 +108,7 @@ async function simulate(control,frame,vertical=false,ride=null){
   const noop=()=>{};
   const ctx={bindScan:noop,loadScanDepth:null,warmPanorama:async id=>prepared.push({id,now}),window:{addEventListener:noop},S,panoramas,panoramaBlobs:new Map(),capturePoses:null,detailFaces:null,
     camera:{position:new Vector(),aspect:1,lookAt:noop},THREE:{Vector3:Vector},
-    bgUniforms:Object.fromEntries(['uForward','uRight','uUp','uTan'].map(k=>[k,{value:new Vector()}])),
+    bgUniforms:Object.fromEntries(['uForward','uRight','uUp','uTan','uRideFloors','uRideMetres'].map(k=>[k,{value:new Vector()}])),
     mobile:false,alignedTiles:false,holdUniforms:{uPhoto:{},uPhotoYaw:{},uOpacity:{}},background:{visible:true},eyeA:{},eyeB:{},depthUnits:{value:new Vector()},depthA:{},depthB:{},meshA:{},meshB:{},useMesh:{value:new Vector()},depthMix:{value:new Vector()},
     panoUniforms:{uBlend:{}},holdView:{},world:{},el:{style:{}},scene:{},compiled:true,lost:false,
     renderer:{initTexture:noop,render:noop},resize:noop,prepareRanges:noop,applyPair:noop,
@@ -119,7 +122,8 @@ async function simulate(control,frame,vertical=false,ride=null){
     onPose:(p,view)=>{
       if(!p)return;
       if(vertical)assert.equal(view.pitch,0);
-      samples.push({...p,renderZ:ctx.camera.position.z,yaw:view.yaw*Math.PI/180});
+      samples.push({...p,renderZ:ctx.camera.position.z,yaw:view.yaw*Math.PI/180,
+        rideFloors:{...ctx.bgUniforms.uRideFloors.value},rideMetres:{...ctx.bgUniforms.uRideMetres.value}});
       positions.push(vertical?p.z:p.x);
     },performance:{now:()=>now},
     requestAnimationFrame:f=>queueMicrotask(()=>{

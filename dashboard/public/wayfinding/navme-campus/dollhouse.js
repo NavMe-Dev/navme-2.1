@@ -2,8 +2,8 @@
 // ceiling cut, scan floor texture + architectural plan lines underneath, progressive chunk loading,
 // decluttered room labels, clickable sweep markers and tags. Falls back to legacy dollhouse.bin if dh2.json is missing.
 import * as THREE from './vendor/three.module.min.js';
-import {createOverheadRoute} from './overhead-route.js?v=instruction-progress3';
-import {addEsriOverview} from './esri-overview.js?v=wayback-20261118';
+import {createOverheadRoute} from './overhead-route.js?v=endpoints1';
+import {addEsriOverview} from './esri-overview.js?v=sat3';
 import {frameCampusOverview,frameMarkersInViewport} from './campus-geometry.js';
 import {groupMapPoints} from './marker-groups.js';
 import {loadCampusOverview} from './campus-overview.js';
@@ -25,6 +25,8 @@ const FS=`varying vec3 vC;void main(){vec2 d=gl_PointCoord-0.5;float r=dot(d,d);
 function categoryIcon(key){
   const pin='M20 10c0 6-8 12-8 12S4 16 4 10a8 8 0 1 1 16 0Z M15 10a3 3 0 1 1-6 0 3 3 0 0 1 6 0';
   const paths={
+    landmark:'M2 9l10-6 10 6H2 M5 11v8 M10 11v8 M15 11v8 M19 11v8 M2 22h20',
+    fitness:'M2 9v6 M5 6v12 M8 8v8 M8 12h8 M16 8v8 M19 6v12 M22 9v6',
     building2:'M4 22V2h12v20 M16 8h4v14 M8 6h4 M8 10h4 M8 14h4 M9 22v-4h3v4',
     'book-open':'M12 5v16 M12 5C8 2 4 3 2 4v16c4-2 7-1 10 1 3-2 6-3 10-1V4c-2-1-6-2-10 1',
     coffee:'M3 8h14v7a6 6 0 0 1-6 6H9a6 6 0 0 1-6-6V8Z M17 8h2a3 3 0 0 1 0 6h-2 M6 2v3 M10 2v3 M14 2v3',
@@ -48,7 +50,7 @@ export async function createDollhouse(host,{assetUrl,M,S,ROOMS,PLAN,onSweep,onTa
   const A=assetUrl||(p=>'assets/'+p);const t0=performance.now();const stats={points:0,bytes:0};window.__dhStats=stats;
   const mobileDH=!!mobile;
   const coarse=!!(touch!=null?touch:mobileDH);
-  const renderer=new THREE.WebGLRenderer({antialias:!mobileDH,preserveDrawingBuffer:true,powerPreference:mobileDH?'low-power':'high-performance'});renderer.setPixelRatio(Math.min(mobileDH?1.25:2, window.__navmeDpr||devicePixelRatio));
+  const renderer=new THREE.WebGLRenderer({alpha:true,antialias:!mobileDH,preserveDrawingBuffer:true,powerPreference:mobileDH?'low-power':'high-performance'});renderer.setPixelRatio(Math.min(mobileDH?1.25:2, window.__navmeDpr||devicePixelRatio));
   renderer.domElement.style.touchAction='none';
   host.insertBefore(renderer.domElement,host.firstChild);
   const scene=new THREE.Scene();
@@ -64,7 +66,7 @@ export async function createDollhouse(host,{assetUrl,M,S,ROOMS,PLAN,onSweep,onTa
     const color=/^(#|rgb|hsl|oklch|color\()/i.test(token)?token:(dark?'#000000':'#eef4fb');
     return color;
   };
-  const syncTheme=()=>{try{scene.background=new THREE.Color(themeBackground());}catch(_){scene.background=new THREE.Color(0x000000);}};
+  const syncTheme=()=>{if(host.dataset.globe==="ready"){scene.background=null;return;}try{scene.background=new THREE.Color(themeBackground());}catch(_){scene.background=new THREE.Color(0x000000);}};
   syncTheme();
   window.addEventListener('navme-theme-change',syncTheme);
   const themeObserver=new MutationObserver(syncTheme);
@@ -111,7 +113,7 @@ export async function createDollhouse(host,{assetUrl,M,S,ROOMS,PLAN,onSweep,onTa
     const p=new THREE.Points(g,mat);p.frustumCulled=false;ptsGroup.add(p);stats.points+=n;}
   let rest=Promise.resolve();
   if(overview){
-    stats.file=satellite?'esri-world-imagery-wayback':'campus-overview';stats.firstChunkMs=Math.round(performance.now()-t0);
+    stats.file=satellite?'esri-world-imagery':'campus-overview';stats.firstChunkMs=Math.round(performance.now()-t0);
     bb.copy(overview.bounds);if(overview.ready)rest=overview.ready;
     cam.fov=64;cam.updateProjectionMatrix();
   }else if(info){
@@ -209,7 +211,21 @@ export async function createDollhouse(host,{assetUrl,M,S,ROOMS,PLAN,onSweep,onTa
   let labelsOn=true,visible=false,hovered=-1,current=-1,lastKey='',flying=false;
   // default camera: oblique view from the south fitted to the model
   let markerViewport=null;
+  function endpointFrame() {
+    const points = labels.filter(label => label.endpoint).map(label => label.p);
+    if (!points.length || !markerViewport) return false;
+    const bounds = new THREE.Box3().setFromPoints(points);
+    const z = points[0].z;
+    for (const point of routeFramePoints) bounds.expandByPoint(new THREE.Vector3(point.x,point.y,z));
+    // Keep the surrounding building and paths visible for a single destination.
+    const margin = points.length === 1 ? 55 : 9;
+    const corners = [new THREE.Vector3(bounds.min.x-margin,bounds.min.y-margin,z),
+      new THREE.Vector3(bounds.max.x+margin,bounds.max.y+margin,z)];
+    return frameMarkersInViewport(cam,ctl,corners.map(p => ({p})),markerViewport,host.clientWidth,host.clientHeight);
+  }
+  let routeFramePoints = [];
   function snapHome(){
+    if (endpointFrame()) return;
     const poiLabels=labels.filter(label=>label.directoryPlace);
     if(poiLabels.length){
       if(markerViewport && frameMarkersInViewport(cam,ctl,poiLabels,markerViewport,host.clientWidth,host.clientHeight))return;
@@ -371,8 +387,19 @@ export async function createDollhouse(host,{assetUrl,M,S,ROOMS,PLAN,onSweep,onTa
     }
     const camD=cam.position.distanceTo(ctl.target);
     const dark=document.documentElement.dataset.theme==='dark'||document.body.classList.contains('dark');
+    const endpoints = labels.some(label => label.endpoint);
     for(const label of labels){
       const el=label.el;
+      if (label.endpoint) {
+        tmp.copy(label.p).project(cam);
+        const x = (tmp.x + 1) * w / 2, y = (1 - tmp.y) * h / 2;
+        el.hidden = tmp.z < -1 || tmp.z > 1 || x < 0 || y < 0 || x > w || y > h;
+        el.style.left = x + 'px';
+        el.style.top = y + 'px';
+        el.classList.toggle('name-left', x > w / 2);
+        continue;
+      }
+      if (endpoints) { el.style.display='none'; continue; }
       if(!labelsOn || overhead?.active ||
           (!label.r.scanned && cam.position.distanceTo(label.p)>Math.max(22,camD*0.45))){
         el.style.display='none';
@@ -476,14 +503,14 @@ export async function createDollhouse(host,{assetUrl,M,S,ROOMS,PLAN,onSweep,onTa
         continue;
       }
       if(label.category){
-        el.style.color=dark?'#edf3ee':'#20302a';
-        el.style.background=dark?'#23332e':'#f7faf8';
-        el.style.border=dark?'1px solid #8aa498':'1px solid #91a99d';
+        el.style.color=dark?'#effaff':'#12374a';
+        el.style.background=dark?'linear-gradient(145deg,#294e60,#183541)':'linear-gradient(145deg,#fff,#edf5f9)';
+        el.style.border=dark?'1px solid #598298':'1px solid #d4e6ec';
         el.style.textShadow='none';
         el.style.transform='translate(-50%, -50%)';
         label.name.hidden=!full;
         el.style.padding=full?'6px 8px':'2px';
-        el.style.borderRadius=full?'9px':'7px';
+        el.style.borderRadius=full?'18px':'50%';
       }
       if(full && !item.bounds)placed.push(bounds);
       el.style.display=label.category?'flex':'block';
@@ -514,7 +541,7 @@ export async function createDollhouse(host,{assetUrl,M,S,ROOMS,PLAN,onSweep,onTa
       if(boot?.wantsMapFrame && !homeMotion && !viewportMotion && (!satellite || updateSatellite?.ready)){
         boot.setMapFrame();
       }
-      if(finishFirstFrame && (!satellite || tilesChanged)){
+      if(finishFirstFrame && (!satellite || tilesChanged || updateSatellite?.ready)){
         finishFirstFrame(true);finishFirstFrame=null;
       }
     }
@@ -655,14 +682,23 @@ export async function createDollhouse(host,{assetUrl,M,S,ROOMS,PLAN,onSweep,onTa
   }
   let viewportBounds='';
   return{
-    setOverheadRoute(route,steps){if(!overhead)return;homeMotion=null;overhead.set(route,steps);lastKey='';},
+    setOverheadRoute(route,steps){
+      if(!overhead)return;
+      homeMotion=null;
+      routeFramePoints=route?.navPath?.length ? route.navPath : (route?.smoothed || []);
+      overhead.set(route,steps);
+      if (overhead.active) endpointFrame();
+      lastKey='';
+    },
     overhead,
     fitViewport(rect){
       if(satellite){
         const key=[rect.left,rect.top,rect.width,rect.height,host.clientWidth,host.clientHeight].map(Math.round).join(',');
         if(viewportBounds===key)return;
         viewportBounds=key;markerViewport=rect;lastKey='';
-        if(visible&&!flying&&!overhead?.active&&labels.some(label=>label.directoryPlace))home(true,220);
+        if(visible&&!flying && labels.some(label=>label.directoryPlace)) {
+          if(overhead?.active) endpointFrame(); else home(true,220);
+        }
         return;
       }
       const key=[rect.left,rect.top,rect.width,rect.height].map(Math.round).join(',');
@@ -690,10 +726,23 @@ export async function createDollhouse(host,{assetUrl,M,S,ROOMS,PLAN,onSweep,onTa
       tooltip.hidden=true;
       for(let i=labels.length-1;i>=0;i--)if(labels[i].category){labels[i].el.remove();labels.splice(i,1);}
       for(const t of tags.filter(t=>String(t.id).startsWith('category:'))){
-        const a=t.anchorPosition,el=document.createElement('button');el.className='dhl';el.type='button';el.setAttribute('aria-label',t.label);
-        const icon=categoryIcon(t.icon);icon.style.color=t.directoryPlace || t.campusLandmark ? '#538472' : (t.color||'#8ab4f8');el.appendChild(icon);
+        const a=t.anchorPosition;
+        if (t.endpoint) {
+          const el=document.createElement('div');
+          el.className='endpoint-pin '+t.endpoint;
+          const name=document.createElement('span');
+          name.textContent=t.label;
+          el.append(name);
+          lh.append(el);
+          labels.push({el, category:true, directoryPlace:true, endpoint:t.endpoint,
+            p:new THREE.Vector3(a.x,a.y,overview.bounds.min.z-.25)});
+          continue;
+        }
+        const el=document.createElement('button');el.className='dhl';el.type='button';el.setAttribute('aria-label',t.label);
+        const icon=categoryIcon(t.icon);icon.style.color='currentColor';el.appendChild(icon);
         const name=document.createElement('span');name.textContent=t.label;el.appendChild(name);
         el.classList.add('building-map-label');
+        if(t.campusLandmark && t.sourceLabel==='Student Union')el.classList.add('union-landmark');
         if(t.directoryPlace || t.campusLandmark){
           const show=()=>{
             activeTooltip=el;
@@ -720,7 +769,9 @@ export async function createDollhouse(host,{assetUrl,M,S,ROOMS,PLAN,onSweep,onTa
         el.onclick=e=>{e.stopPropagation();activeTooltip=null;tooltip.hidden=true;if(updateSatellite?.tapBuildingTag?.(t.id,e))return;updateSatellite?.selectBuildingTag?.(t.id);onTag(t.id);};lh.appendChild(el);
         labels.unshift({el,r:{scanned:true},category:true,id:t.id,name,directoryPlace:!!t.directoryPlace,campusLandmark:!!t.campusLandmark,preferName:!!t.preferName,p:new THREE.Vector3(a.x,a.y,a.z),w:0,h:0});
       }
-      if(visible&&!flying&&!overhead?.active)home(true);
+      if(visible&&!flying) {
+        if(overhead?.active) endpointFrame(); else home(true);
+      }
       lastKey='';for(const m of tagGroup.children){m.geometry.dispose();m.material.dispose();}tagGroup.clear();for(const t of tags){if(t.directoryPlace || t.campusLandmark)continue;const a=t.anchorPosition;const m=new THREE.Mesh(new THREE.SphereGeometry(0.18,16,12),new THREE.MeshBasicMaterial({color:t.color||'#1e88e5'}));
       m.position.set(a.x,a.y,a.z);m.userData.id=t.id;tagGroup.add(m);}},
     setLabelsVisible(v){labelsOn=!!v;lastKey='';},
