@@ -65,12 +65,15 @@ function wfDbg(level, source, message, meta) {
   let playbackClock = null, playbackGeneration = 0, playbackTask = null;
   let introductionActive = false, previewFinished = false;
   const LIVE_PREVIEW_RATE = 1.25;
-  // The speed selector remains relative (1×, 1.5×, 2×), while the normal
-  // 1× experience now uses the faster 1.5× playback baseline requested for
-  // live preview. All options are scaled from that same baseline.
-  const PREVIEW_BASE_RATE = 1.5;
+  // 2x now plays at the former 1x pace.
+  const PREVIEW_BASE_RATE = 0.75;
   let previewSpeedChoice = 1;
   let previewSpeed = PREVIEW_BASE_RATE;
+  // Measure active phases in route time, including speed changes mid-flight.
+  let speedEpoch=performance.now(), elapsedRouteMs=0;
+  function routeTime(now=performance.now()){
+    return elapsedRouteMs+(now-speedEpoch)*previewSpeed;
+  }
   let previewBudget = null;
   let journeyPreview = null;
   let previewPreparing=false;
@@ -105,6 +108,9 @@ function wfDbg(level, source, message, meta) {
 
   function setPreviewSpeed(value) {
     const previousSpeed = previewSpeed;
+    const now=performance.now();
+    elapsedRouteMs=routeTime(now);
+    speedEpoch=now;
     previewSpeedChoice = Math.max(.5, Math.min(2, Number(value) || 1));
     previewSpeed = PREVIEW_BASE_RATE * previewSpeedChoice;
     if (previousSpeed !== previewSpeed && previewBudget?.countdown && playbackClock && !previewFinished) {
@@ -2811,7 +2817,7 @@ function wfDbg(level, source, message, meta) {
   }
   function ensurePlaybackClock() {
     if (!playbackClock && window.WFPreviewTiming) {
-      playbackClock = WFPreviewTiming.create({onUpdate: () => updateTravelTime()});
+      playbackClock = WFPreviewTiming.create({now:routeTime,onUpdate: () => updateTravelTime()});
       const {freeze,resume}=playbackClock;
       playbackClock.freeze=()=>{previewBudget?.countdown?.freeze();freeze();};
       playbackClock.resume=()=>{previewBudget?.countdown?.resume();resume();};
