@@ -36,6 +36,35 @@ if(CFG.panoramaBase){try{const u=new URL(CFG.panoramaBase,location.href);
   if(u.origin===location.origin||(u.protocol==='https:'&&(CFG.allowedAssetHosts||[]).includes(u.hostname)))PB=u.href.replace(/\/?$/,'/');
 }catch(_){}}
 const useVrPoses = CFG.panoramaSourceModelId === '4Lo8wcNHtxM';
+const hdBase=!Q.has('assets') && Q.get('hd')!=='0' &&
+  !navigator.connection?.saveData && window.NAVME_HD_BASE;
+function detailPath(scan){
+  if(!hdBase || !scan?.matterport_id)return null;
+  return hdBase+(scan.source||'uncc-main-campus')+'/'+scan.matterport_id+'/'+(scan.tile??scan.id);
+}
+// Prepare only a settled view and a likely destination. Never wait on HD
+// imagery when starting a move or swap an active projector mid-flight.
+let detailScan=-1;
+const detailedFaces=new Map();
+function prepareDetail(id){
+  const base=detailPath(S[id]);
+  if(!base || LOW_MEM || detailedFaces.has(id))return;
+  const controller=new AbortController();
+  const entry={controller};
+  detailedFaces.set(id,entry);
+  while(detailedFaces.size>2){
+    const oldest=detailedFaces.keys().next().value;
+    detailedFaces.get(oldest).controller.abort();detailedFaces.delete(oldest);
+  }
+  Promise.all([...'frblud'].map(async face=>{
+    const response=await fetch(base+'/full/'+face+'0_0.webp',{signal:controller.signal,priority:'low'});
+    if(!response.ok)throw Error('HD unavailable');
+    return response.blob();
+  })).then(blobs=>{entry.blobs=blobs;}).catch(()=>{
+    controller.abort();
+    if(detailedFaces.get(id)===entry)detailedFaces.delete(id);
+  });
+}
 const vrTiles = new Map();
 function A(path) {
   if (!path.startsWith('tiles/')) return AB + path;
@@ -43,6 +72,7 @@ function A(path) {
   if (!S?.[Number(scan)]) throw new Error('Unavailable panorama ' + scan);
   const supplemental=S[Number(scan)];
   if(supplemental.source)return 'https://kzpvhzyefdtrtidrbuxb.supabase.co/storage/v1/object/public/navme-maps-assets/mapsets/uncc-kit/v1/'+supplemental.source+'/tiles/'+pad(supplemental.tile)+suffix;
+  if(hdBase)return AB+path;
   if (!useVrPoses) return (PB || AB) + path;
   const tile = vrTiles.get(Number(scan));
   if (!PB || tile === undefined) throw new Error('Missing VR panorama for scan ' + scan);
@@ -80,16 +110,16 @@ const cam=()=>{const s=S[cur];return[s.x,s.y,s.z]};
 
 /* ---------- depth maps (deflate-compressed, row-delta uint16) ---------- */
 const depthLo=new Map(), depthHi=new Map(), depthPending=new Map();
-async function inflate(buf){const ds=new DecompressionStream('deflate');return new Uint8Array(await new Response(new Blob([buf]).stream().pipeThrough(ds)).arrayBuffer());}
 function loadDepth(id,hi){
   const cache=hi?depthHi:depthLo,key=(hi?'h':'l')+id;
   if(cache.has(id))return Promise.resolve(cache.get(id));
   if(depthPending.has(key))return depthPending.get(key);
   const W=hi?1024:512,H=W/2,unit=hi?0.001:0.01;
-  const p=fetch(A(`depth/${pad(id)}_${hi?'hi':'lo'}.bin`)).then(r=>{if(!r.ok)throw new Error('depth '+r.status);return r.arrayBuffer()}).then(inflate).then(u8=>{
-    const d=new Uint16Array(u8.buffer,u8.byteOffset,W*H);
-    for(let r=0;r<H;r++){let acc=0;const o=r*W;for(let c=0;c<W;c++){acc=(acc+d[o+c])&0xffff;d[o+c]=acc;}}
-    const D={W,H,d,unit};cache.set(id,D);depthPending.delete(key);
+  const p=Promise.all([
+    fetch(A(`depth/${pad(id)}_${hi?'hi':'lo'}.bin`)).then(r=>{if(!r.ok)throw new Error('depth '+r.status);return r.blob();}),
+    import('./media-decode.js?v=depthhq1')
+  ]).then(([blob,decoder])=>decoder.decodeDepth(blob,W,H)).then(({d,hasDepth,hasHoles})=>{
+    const D={W,H,d,unit,hasDepth,hasHoles};cache.set(id,D);depthPending.delete(key);
     if(cache.size>(hi?4:20)){for(const k of cache.keys()){if(k!==cur){cache.delete(k);break;}}}
     return D;}).catch(error=>{depthPending.delete(key);throw error;});
   depthPending.set(key,p);return p;}
@@ -172,9 +202,19 @@ function drawFloorBreadcrumb(point,forward,right,half,B){
   }
 }
 
+const ringSamples=Array.from({length:41},(_,i)=>{
+  const t=i/40*2*Math.PI;return [Math.cos(t),Math.sin(t)];
+});
 function ring(P,n,r,B,style){
   let a=Math.abs(n[2])<0.9?norm(cross(n,[0,0,1])):[1,0,0];const b=cross(n,a);const pts=[];
-  for(let i=0;i<=40;i++){const t=i/40*2*Math.PI;const q=project(add(P,add(mul(a,r*Math.cos(t)),mul(b,r*Math.sin(t)))),B);if(!q)return;pts.push(q);}
+  const origin=sub(P,cam());
+  const projectAxis=v=>[dot(v,B.R),dot(v,B.U),dot(v,B.F)];
+  const o=projectAxis(origin),x=projectAxis(a),y=projectAxis(b);
+  for(const [cos,sin] of ringSamples){
+    const u=r*cos,v=r*sin,z=o[2]+x[2]*u+y[2]*v;
+    if(z<.05)return;
+    pts.push([B.W/2+B.f*(o[0]+x[0]*u+y[0]*v)/z,B.H/2-B.f*(o[1]+x[1]*u+y[1]*v)/z]);
+  }
   ctx.beginPath();pts.forEach((q,i)=>i?ctx.lineTo(q[0],q[1]):ctx.moveTo(q[0],q[1]));ctx.closePath();
   if(style.fill){ctx.fillStyle=style.fill;ctx.fill();}
   ctx.lineWidth=style.w||2;ctx.strokeStyle=style.stroke;ctx.stroke();}
@@ -316,16 +356,40 @@ async function bestViewSweep(P){ // nearest sweep with clear line of sight to P
 let moving=null;
 function visibleFromCur(s){if(NB[cur]&&NB[cur].includes(s.id))return true;const D=depthLo.get(cur);if(!D)return false;
   const v=sub([s.x,s.y,s.z],cam()),d=len(v);if(d>25)return false;const dd=sampleDepth(D,norm(v));return dd>0&&dd>d-0.5;}
+let visibilityScan=-1,visibilityDepth,visibleScans=[];
+function visibleCandidates(){
+  const depth=depthLo.get(cur);
+  if(visibilityScan!==cur || visibilityDepth!==depth){
+    visibilityScan=cur;visibilityDepth=depth;
+    // Keep the same scan order for tied picks. Only the pointer changes
+    // between events at a fixed capture, so reuse the line-of-sight tests.
+    const neighbors=new Set(NB[cur]);
+    visibleScans=activeScans.filter(s=>s.id!==cur && (neighbors.has(s.id) ||
+      (depth && depth.hasDepth!==false && visibleFromCur(s))));
+  }
+  return visibleScans;
+}
 function sweepForPoint(P){const c=S[cur],dc=Math.hypot(c.x-P[0],c.y-P[1]);let best=null,bs=1e9;
-  for(const s of activeScans){if(s.id===cur)continue;const d=Math.hypot(s.x-P[0],s.y-P[1]);if(d>dc-0.25)continue;
-    if(!visibleFromCur(s))continue;const score=d+0.08*Math.hypot(s.x-c.x,s.y-c.y);if(score<bs){bs=score;best=s.id;}}
+  for(const s of visibleCandidates()){const d=Math.hypot(s.x-P[0],s.y-P[1]);if(d>dc-0.25)continue;
+    const score=d+0.08*Math.hypot(s.x-c.x,s.y-c.y);if(score<bs){bs=score;best=s.id;}}
   if(best==null){ // click between camera and the next sweep: step to the visible neighbour best aligned with the click direction
     const dir=norm([P[0]-c.x,P[1]-c.y,0]);let ba=40;
     for(const n of NB[cur]){const s=S[n],v=norm([s.x-c.x,s.y-c.y,0]);const ang=Math.acos(Math.max(-1,Math.min(1,dot(v,dir))))*R2D;if(ang<ba){ba=ang;best=n;}}}
   return best;}
 let goChain=Promise.resolve();
 let goPending=0;
-function goTo(id,opts={}){goPending++;const p=goChain.then(()=>goTo1(id,opts)).finally(()=>{goPending--;});goChain=p.catch(()=>{});return p;}
+const flights=new Map();
+function goTo(id,opts={}){
+  const control=opts.flightId?{rate:opts.playbackRate}:null;
+  if(control)flights.set(opts.flightId,control);
+  goPending++;
+  const p=goChain.then(()=>control?.cancel?cur:goTo1(id,{...opts,control})).finally(()=>{
+    if(control)flights.delete(opts.flightId);
+    goPending--;
+  });
+  goChain=p.catch(()=>{});
+  return p;
+}
 /* Panorama-only scan changes: retain the old image while the next loads,
    then glide toward the target and blend into the loaded destination. One panorama renderer, no travel mesh. */
 const reduceMotion=window.matchMedia?matchMedia('(prefers-reduced-motion: reduce)'):{matches:false};
@@ -410,7 +474,9 @@ const tileWarm=new Map();
 function prefetchView(id,yaw,pitch,hfov){const {urls}=viewTiles(id,yaw,pitch,hfov);let n=0;
   for(const u of urls){if(tileWarm.has(u)){const im=tileWarm.get(u);tileWarm.delete(u);tileWarm.set(u,im);continue;}
     const im=new Image();im.crossOrigin='anonymous';im.decoding='async';im.src=u;tileWarm.set(u,im);n++;}
-  while(tileWarm.size>600){const k=tileWarm.keys().next().value;tileWarm.delete(k);}
+  // Each decoded 512px tile can pin 1 MiB. Keep the next views hot,
+  // and let the browser's HTTP cache handle older scans.
+  while(tileWarm.size>(LOW_MEM?12:36)){const k=tileWarm.keys().next().value;tileWarm.delete(k);}
   return n;}
 window.__navmeViewTiles=viewTiles;
 let transitioning=false;window.__xfStats=[];
@@ -533,7 +599,8 @@ async function goTo1(id,opts={}){
       const flightPitch=opts.levelLift?0:(opts.elevatorRide||opts.lockHeading)?p0:Math.atan2(scanEye(b)-scanEye(a),Math.hypot(b.x-a.x,b.y-a.y))*180/Math.PI;
       const first=cameraPath[0],second=cameraPath[1];
       const flat=Math.hypot(second.x-first.x,second.y-first.y);
-      const initialYaw=opts.lockHeading||opts.elevatorRide||flat<.12?worldYaw(yaw0,prev):
+      const vertical=opts.levelLift && Math.abs(second.z-first.z)>flat*1.5;
+      const initialYaw=opts.lockHeading||opts.elevatorRide||vertical||flat<.12?worldYaw(yaw0,prev):
         Math.atan2(first.y-second.y,second.x-first.x)*180/Math.PI;
       const initialPitch=opts.lockHeading||opts.elevatorRide?p0:opts.levelLift?0:
         Math.max(-.32,Math.min(.32,Math.atan2(Math.sign(second.z-first.z)*Math.max(0,Math.abs(second.z-first.z)-.09),flat)))*180/Math.PI;
@@ -545,15 +612,21 @@ async function goTo1(id,opts={}){
       let destinationReady;
       const departureView=()=>({yaw:worldYaw(viewer.getYaw(),prev),
         pitch:viewer.getPitch(),hfov:viewer.getHfov()});
-      releaseSurface=await surface.flyRoute(path,{yaw:flightYaw,pitch:flightPitch,hfov:h0,cameraPath,turn,departureView,nextPhoto:opts.nextPhoto,playbackRate:opts.playbackRate,glideMs:opts.scanPick?Math.max(950,opts.glideMs||0):opts.glideMs,levelLift:opts.levelLift,lockHeading:!!(opts.scanPick||opts.elevatorRide||opts.lockHeading)},T,st,shown=>{
+      releaseSurface=await surface.flyRoute(path,{yaw:flightYaw,pitch:flightPitch,hfov:h0,cameraPath,turn,departureView,flightId:opts.flightId,control:opts.control,scanTiming:opts.scanTiming,scanHoldMs:opts.scanHoldMs,cabin:opts.cabin,nextPhoto:opts.nextPhoto,playbackRate:opts.playbackRate,glideMs:opts.scanPick?Math.max(950,opts.glideMs||0):opts.glideMs,levelLift:opts.levelLift,lockHeading:!!(opts.scanPick||opts.elevatorRide||opts.lockHeading)},T,st,shown=>{
         const localYaw=panoYaw(shown.yaw,id);
         const localPitch=shown.pitch;
         // Prepare the destination behind the opaque mesh while the flight is moving.
         destinationReady=new Promise(res=>{moving={id,res};setTimeout(()=>{if(moving&&moving.id===id){moving=null;res(id);}},15000);viewer.loadScene('s'+id,localPitch,localYaw,routeLeg?shown.hfov:h0);})
           .then(()=>waitDrawn(0,10000)).then(()=>raf2());
       });
-      const arrivalWait=performance.now();await destinationReady;st.arrivalWaitMs=Math.round(performance.now()-arrivalWait);done=true;st.surfaceFlight=true;
-    }catch(error){if(turn)await turn.catch(()=>{});st.pathError=String(error.message||error);}
+      const arrivalWait=performance.now();if(!opts.control?.cancel)await destinationReady;st.arrivalWaitMs=Math.round(performance.now()-arrivalWait);done=true;st.surfaceFlight=true;
+    }catch(error){if(turn)await turn.catch(()=>{});st.pathError=String(error.message||error);
+      if(opts.flightId){
+        // Never replace a failed walking stretch with a jump to its end.
+        transitioning=false;dirty=true;$('#tags').style.visibility='';
+        throw error;
+      }
+    }
     finally{if(releaseSurface)releaseSurface();}}
   }
 
@@ -625,7 +698,7 @@ function prefetchNeighbors(id){
 /* warm the exact tiles of the sweep under the cursor, so a click usually finds them cached */
 let hpTimer=null,hpLast=-1;
 function hoverPrefetch(){if(!hover||transitioning||mode!==MODES.INSIDE)return;const id=sweepForPoint(hover.position);if(id==null||id===hpLast||id===cur)return;
-  clearTimeout(hpTimer);hpTimer=setTimeout(()=>{hpLast=id;prefetchView(id,panoYaw(worldYaw(viewer.getYaw()),id),viewer.getPitch(),viewer.getHfov());},120);}
+  clearTimeout(hpTimer);hpTimer=setTimeout(()=>{hpLast=id;prefetchView(id,panoYaw(worldYaw(viewer.getYaw()),id),viewer.getPitch(),viewer.getHfov());prepareDetail(id);},250);}
 /* ---------- input on the panorama ---------- */
 let measureMode=false;
 /* Tap detection: do not depend on a synthetic click (iOS Safari suppresses click after
@@ -650,10 +723,7 @@ function sweepInCone(dir,maxAng){
   if(!dxy||(Math.abs(dxy[0])+Math.abs(dxy[1])<1e-6))return null;
   const maxA=(maxAng!=null?maxAng:40)*D2R;
   let best=null,bs=1e9;
-  const neigh=new Set(NB[cur]||[]);
-  for(const s of activeScans){
-    if(s.id===cur)continue;
-    if(!neigh.has(s.id)&&!visibleFromCur(s))continue;
+  for(const s of visibleCandidates()){
     const v=norm([s.x-c.x,s.y-c.y,0]);
     const ang=Math.acos(Math.max(-1,Math.min(1,dot(v,dxy))));
     if(ang>maxA)continue;
@@ -843,8 +913,13 @@ function initInput(){
   document.addEventListener('touchmove',e=>{if(!e.cancelable)return;if(e.target.closest('#trimpanel,#tagpop,select,input,textarea,a'))return;if(e.target.closest('#pano,#dh,#fp,#map,canvas,svg'))return;e.preventDefault();},{passive:false});
   let lastTap=0;document.addEventListener('touchend',e=>{const t=Date.now();if(t-lastTap<300&&!e.target.closest('input,select,textarea,button,a,#tagpop')){e.preventDefault();}lastTap=t;},{passive:false});
 
-  const el=$('#inside');let g=null;
+  const el=$('#inside');let g=null,hoverFrame=0;
+  function cancelHover(){
+    if(hoverFrame)cancelAnimationFrame(hoverFrame);
+    hoverFrame=0;
+  }
   const down=e=>{
+    cancelHover();
     if(e.pointerType==='mouse'&&e.button!==0)return;
     if(e.touches&&e.touches.length>1){if(g)g.pinch=true;dragging=true;return;}
     const p=eventXY(e);
@@ -855,16 +930,20 @@ function initInput(){
     const p=eventXY(e);setMouseAt(p.x,p.y,el);
     if(e.touches&&e.touches.length>1){if(g)g.pinch=true;dragging=true;return;}
     if(g&&Math.hypot(p.x-g.x,p.y-g.y)>TAP_PX){g.drag=true;dragging=true;}
-    if(!dragging){updateHover();hoverPrefetch();}
+    if(!dragging && !hoverFrame)hoverFrame=requestAnimationFrame(()=>{
+      hoverFrame=0;
+      if(mouse && !dragging && !transitioning && mode===MODES.INSIDE){updateHover();hoverPrefetch();}
+    });
   };
   const up=e=>{
+    cancelHover();
     const ok=isShortTap(g,e);const origin=g;g=null;dragging=false;
     if(!ok){const p=eventXY(e);setMouseAt(p.x,p.y,el);updateHover();return;}
     if(e.target&&e.target.closest&&e.target.closest('.tagpin,.pnlm-controls-container,.pnlm-control'))return;
     setMouseAt(origin.x,origin.y,el);
     handlePanoTap(mouse[0],mouse[1]);
   };
-  const cancel=()=>{g=null;dragging=false;};
+  const cancel=()=>{cancelHover();g=null;dragging=false;};
   el.addEventListener('pointerdown',down,true);
   el.addEventListener('pointermove',move,true);
   el.addEventListener('pointerup',up,true);
@@ -1038,8 +1117,8 @@ async function enterWalkthroughFromDollhouse(id,info={}){id=+id;if(!Number.isInt
   finally{dh?.finishEntry?.();dhEntering=false;}}
 let surfaceTravelLoading=null,surfacePose=null;
 function ensureSurfaceTravel(){
-  if(!surfaceTravelLoading)surfaceTravelLoading=import('./surface-travel.js?v=capture-poses1')
-    .then(mod=>mod.createSurfaceTravel({host:$('#inside'),assetUrl:A,S,mobile:IS_MOBILE,loadScanDepth:loadDepth,preferPanoramaTiles:!!PB,onPose:(point,view)=>{surfacePose=point?{sweep:cur,mode,position:point,rotation:{x:view.pitch,y:panoYaw(view.yaw,cur)},worldRotation:{x:view.pitch,y:view.yaw},hfov:view.hfov}:null;lastPose='';if(!point){const s=S[cur],pose={sweep:cur,mode,position:{x:s.x,y:s.y,z:s.z},rotation:{x:viewer.getPitch(),y:viewer.getYaw()},worldRotation:{x:viewer.getPitch(),y:worldYaw(viewer.getYaw(),cur)},hfov:viewer.getHfov()};OB['camera.pose'].set(pose);emit('camera.move',pose);}}}))
+  if(!surfaceTravelLoading)surfaceTravelLoading=import('./surface-travel.js?v=depthhq1')
+    .then(mod=>mod.createSurfaceTravel({host:$('#inside'),assetUrl:A,S,mobile:IS_MOBILE,loadScanDepth:loadDepth,detailFaces:id=>detailedFaces.get(id)?.blobs,preferPanoramaTiles:!!PB||!!hdBase,alignedTiles:!!hdBase,onPose:(point,view)=>{surfacePose=point?{flightId:view.flightId,segment:point.segment,sweep:view.flightId?point.scanId:cur,mode,position:point,rotation:{x:view.pitch,y:panoYaw(view.yaw,cur)},worldRotation:{x:view.pitch,y:view.yaw},hfov:view.hfov}:null;lastPose='';if(!point){const s=S[cur],pose={sweep:cur,mode,position:{x:s.x,y:s.y,z:s.z},rotation:{x:viewer.getPitch(),y:viewer.getYaw()},worldRotation:{x:viewer.getPitch(),y:worldYaw(viewer.getYaw(),cur)},hfov:viewer.getHfov()};OB['camera.pose'].set(pose);emit('camera.move',pose);}}}))
     .catch(error=>{surfaceTravelLoading=null;throw error;});
   return surfaceTravelLoading;
 }
@@ -1128,10 +1207,17 @@ function renderCardPhoto(request){
   });
 }
 const API={
-  Model:{getData:()=>({sid:'kQBN52JqFE9',panoramaSourceModelId:CFG.panoramaSourceModelId||'kQBN52JqFE9',name:'UNC Charlotte',
+  Model:{getData:()=>({sid:'kQBN52JqFE9',panoramaSourceModelId:hdBase?'kQBN52JqFE9':CFG.panoramaSourceModelId||'kQBN52JqFE9',name:'UNC Charlotte',
       sweeps:activeScans.map(s=>sweepInfo(s.id)),rooms:ROOMS.map(roomInfo),floors:OB['floor.data'].get(),bounds:M.bounds,
       plan:{alignment:{m_per_pt:PLAN.m_per_pt,rot_deg:PLAN.rot_deg,median_residual_m:PLAN.median_resid_m},source:PLAN.source},units:'metres, z-up'})},
-  Sweep:{moveTo:(id,o)=>goTo(id,o||{}),current:()=>OB['sweep.current'].get(),getData:()=>activeScans.map(s=>sweepInfo(s.id)),
+  Sweep:{controlFlight:(id,command)=>{
+      const state=flights.get(id);
+      if(!state)return false;
+      if(command.cancel)state.cancel=true;
+      if(typeof command.paused==='boolean')state.paused=command.paused;
+      if(Number.isFinite(command.rate)&&command.rate>0)state.rate=command.rate;
+      return true;
+    },moveTo:(id,o)=>goTo(id,o||{}),current:()=>OB['sweep.current'].get(),getData:()=>activeScans.map(s=>sweepInfo(s.id)),
     measureRoute:async (legs,excluded=[])=>{
       for(const leg of legs) {
         if(leg.path.some(id=>!S[id])) throw new Error('Route contains an unavailable sweep');
@@ -1239,6 +1325,11 @@ window.addEventListener('message',async e=>{const m=e.data;if(!m||m.__navme!==1|
 let lastPose='';
 let lastSurfaceBroadcast=0;
 function loop(){requestAnimationFrame(loop);if(!viewer||cur<0)return;
+  if(hdBase && !LOW_MEM && mode===MODES.INSIDE && !transitioning && cur!==detailScan){
+    detailScan=cur;
+    const id=cur;
+    setTimeout(()=>{if(cur===id && mode===MODES.INSIDE && !transitioning)prepareDetail(id);},400);
+  }
   if(followingRouteOnMap)dh.overhead.follow(surfacePose?.position||S[cur]);
   if(surfacePose){const now=performance.now();if(now-lastSurfaceBroadcast>=(IS_MOBILE?100:50)){lastSurfaceBroadcast=now;OB['camera.pose'].set(surfacePose);emit('camera.move',surfacePose);}return;}
   const key=viewer.getYaw().toFixed(2)+':'+viewer.getPitch().toFixed(2)+':'+viewer.getHfov().toFixed(1)+':'+cur+':'+mode+':'+Boolean(pickingScan())+':'+(pickingScan()?window.frameElement.dataset.replacedScans+':'+window.frameElement.dataset.scanScope:'');
@@ -1267,7 +1358,7 @@ function registerVrPoses(meta, registry) {
       throw new Error('Missing VR pose for scan ' + scan.id);
     if (window.UnccScanExclusions.has(scan.matterport_id)) continue;
     vrTiles.set(scan.id, pose.id);
-    Object.assign(scan, {z:pose.z, panoYaw:pose.panoYaw, hasCapturePose:true,
+    Object.assign(scan, {z:pose.z, panoYaw:hdBase?scan.panoYaw:pose.panoYaw, hasCapturePose:true,
       floor:levels.get(plan.id), floorId:plan.id, floorSequence:plan.sequence});
   }
 }
@@ -1287,6 +1378,19 @@ Promise.all([...sources.map(readJson),readJson('/triple/catalog.json')]).then(as
   // Saved links, tile folders and SDK callers use the original numeric IDs.
   S=new Array(meta.sweeps.length);
   for(const scan of activeScans) S[scan.id]=scan;
+  if(hdBase){
+    // Keep the already aligned campus coordinates and heading for each model.
+    // Pair calibration is optional and never blocks scene startup.
+    for(const source of new Set(activeScans.map(s=>s.source||'uncc-main-campus'))){
+      readJson(hdBase+source+'/rotations.json').then(rotations=>{
+        for(const s of activeScans){
+          if((s.source||'uncc-main-campus')!==source)continue;
+          const q=rotations[s.matterport_id];
+          if(q && Math.abs(Math.hypot(q.x,q.y,q.z,q.w)-1)<.001)s.captureRotation=q;
+        }
+      }).catch(()=>{});
+    }
+  }
   ROOMS=rooms.map(room=>({...room,sweeps:room.sweeps.filter(id=>S[id])}));
   TOUR=Array.isArray(tour)?tour.filter(stop=>S[stop.sweep]):tour;
   for(const floor of meta.floorplans) floor.scanCount=activeScans.filter(scan=>scan.floorId===floor.id).length;
@@ -1304,7 +1408,16 @@ Promise.all([...sources.map(readJson),readJson('/triple/catalog.json')]).then(as
   activeScans.forEach(a=>{const n0=NB[a.id].length?S[NB[a.id][0]]:null;
     scenes['s'+a.id]={type:'multires',multiRes:Object.assign({basePath:A('tiles/'+pad(a.id))},TILE),hfov:EMBED?((IS_TOUCH && Math.min(screen.width,screen.height)<700)?81.7867892982618:120):105,minHfov:EMBED?((IS_TOUCH && Math.min(screen.width,screen.height)<700)?81.7867892982618:120):25,maxHfov:EMBED?((IS_TOUCH && Math.min(screen.width,screen.height)<700)?81.7867892982618:120):120,pitch:-5,northOffset:0,
       yaw:n0?panoYaw(yawOf([n0.x-a.x,n0.y-a.y,0]),a.id):0,hotSpots:[]};
-    if (useVrPoses || a.source) {
+    const detail=detailPath(a);
+    if(detail){
+      const scene=scenes['s'+a.id];
+      Object.assign(scene.multiRes,{basePath:detail,maxLevel:3,cubeResolution:2048});
+      if(useVrPoses || a.source){
+        scene.pitch=0;
+        scene.yaw=0;
+        if(!EMBED)scene.hfov=100;
+      }
+    }else if (useVrPoses || a.source) {
       const scene = scenes['s'+a.id];
       delete scene.multiRes;
       Object.assign(scene, {type:'cubemap', pitch:0, yaw:0, hfov:EMBED?((IS_TOUCH && Math.min(screen.width,screen.height)<700)?81.7867892982618:120):100,

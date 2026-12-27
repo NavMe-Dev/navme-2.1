@@ -1,10 +1,14 @@
 // Flight measurements come from the same motion planner that renders each scan leg.
+export function dollyOverhead(final) {
+  return final ? 350 : 700;
+}
+
 export function planPreview(legs, fixedMs, baseRate, boostLongRoutes = true) {
   let motionMs = 0;
   for (const leg of legs) {
-    const departureTurn = leg.liftRide ? 0 : 350;
-    leg.turnMs = departureTurn;
-    leg.overheadMs = departureTurn + (leg.final ? 0 : 350) + (leg.elevator ? 1450 : 0);
+    // A measured lift path already includes each scan's turn budget.
+    leg.turnMs = leg.liftPlan ? 0 : 350;
+    leg.overheadMs = leg.liftPlan ? 0 : dollyOverhead(leg.final);
     motionMs += leg.moveMs + leg.dwellMs + leg.overheadMs;
   }
   const rate = boostLongRoutes && fixedMs + motionMs / baseRate > 90000 ? baseRate + 0.25 : baseRate;
@@ -13,7 +17,7 @@ export function planPreview(legs, fixedMs, baseRate, boostLongRoutes = true) {
     leg.turnMs /= rate;
     leg.dwellMs /= rate;
     leg.overheadMs /= rate;
-    leg.arrivalTurnMs = leg.final ? 0 : 350 / rate;
+    leg.arrivalTurnMs = leg.final || leg.liftPlan ? 0 : 350 / rate;
   }
   return {legs: [null, ...legs], rate, scale: 1 / rate, totalMs: fixedMs + motionMs / rate};
 }
@@ -40,4 +44,19 @@ export function previewCountdown(total, now = () => performance.now()) {
       return last;
     }
   };
+}
+
+// Keep lifts, repeated scans and large routes separate. The time bound leaves
+// room for loading and slower playback within the viewer RPC timeout.
+export function walkEnd(legs, ids, first) {
+  const seen = new Set([String(ids[first - 1])]);
+  let last = first, duration = 0;
+  for (let i = first; i < ids.length; i++) {
+    const leg = legs[i], id = String(ids[i]);
+    if (!leg || leg.liftRide || leg.elevator || seen.has(id) || duration + leg.moveMs > 90000) break;
+    seen.add(id);
+    duration += leg.moveMs;
+    last = i;
+  }
+  return last;
 }

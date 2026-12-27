@@ -1,0 +1,175 @@
+import {test} from 'node:test';
+import assert from 'node:assert/strict';
+import {readFileSync} from 'node:fs';
+import vm from 'node:vm';
+import {walkEnd,planPreview} from '../public/preview-schedule.mjs';
+import {planLiftDolly} from '../public/lift-route.js';
+
+test('an elevator link uses the same timing as a walking segment',()=>{
+  const moves=[true,false].map(elevator=>({moveMs:1000,dwellMs:0,elevator,final:false}));
+  const {legs}=planPreview(moves,0,1);
+  assert.equal(legs[1].overheadMs,legs[2].overheadMs);
+  assert.equal(legs[1].moveMs,legs[2].moveMs);
+});
+
+test('the actual lift scans use one walking dolly in both directions',async t=>{
+  const catalog=JSON.parse(readFileSync(new URL('../public/triple/catalog.json',import.meta.url),'utf8'));
+  t.mock.method(globalThis,'fetch',async()=>({ok:true,json:async()=>catalog}));
+  const sdk={Sweep:{measureRoute:async legs=>legs.map(()=>({durationMs:650}))}};
+  const low={lobby:50,door:3,cabin:73,height:.5};
+  const high={lobby:43,door:7,cabin:9,height:12.7};
+  const middle={lobby:0,door:86,cabin:94,height:7.2};
+  const route=[4245,4198,4268,4289,4204,4202,4238];
+  const routes=[
+    [low,high,route],
+    [low,middle,[4245,4198,4268,4289,4281,4195]],
+    [middle,high,[4195,4281,4289,4204,4202,4238]]
+  ];
+  const src=readFileSync(new URL('../public/wayfinding/mp_preview.js',import.meta.url),'utf8');
+  const fn=src.slice(src.indexOf('  async function glideThrough('),src.indexOf('  function play(existingRun)'));
+  for(const [from,to,path] of routes.flatMap(([a,b,ids])=>[[a,b,ids],[b,a,ids.slice().reverse()]])){
+    const land=path.length-3;
+    const liftPlan=await planLiftDolly(sdk,{from,to},path[0],path.at(-1),true);
+    assert.deepEqual(liftPlan.path,path);
+    assert.deepEqual(liftPlan.scanTiming,[...Array(path.length-2).fill(1350),1000]);
+    const previewBudget=planPreview([{moveMs:liftPlan.glideMs,liftPlan,dwellMs:0,liftRide:true,final:true}],0,1);
+    assert.equal(previewBudget.totalMs,liftPlan.glideMs);
+    const calls=[],noop=()=>{};
+    const glide=vm.runInNewContext('('+fn+')',{previewBudget,sweepIds:[path[0],path.at(-1)],
+      sweepNodes:[{},{}],previewSpeed:0.75,PREVIEW_BASE_RATE:0.75,
+      timedCameraMove:async(id,options)=>{calls.push(options);return id===path.at(-1);},
+      finishArrivalFacing:async()=>true,updateStep:noop,updateDistHud:noop,updateDirArrow:noop,updateTourInstruction:noop});
+    assert.equal(await glide(1,1,10),true);
+    assert.equal(calls.length,1);
+    assert.equal(calls[0].transition,'fly');
+    assert.equal(calls[0].levelLift,true);
+    assert.equal(calls[0].scanHoldMs/calls[0].playbackRate,200);
+    assert.deepEqual(calls[0].path,path);
+    assert.equal(calls[0].glideMs,liftPlan.glideMs);
+    assert.deepEqual(calls[0].cabin,{board:2,land,door:path[1],turnMs:750});
+    const scans=catalog.scans.filter(s=>path.includes(s.id));
+    const {samples}=await simulate({rate:1},null,true,{scans,...calls[0]});
+    const entry=scans.find(s=>s.id===path[2]),door=scans.find(s=>s.id===path[1]);
+    const expected=Math.atan2(entry.y-door.y,door.x-entry.x);
+    const error=yaw=>Math.abs(Math.atan2(Math.sin(yaw-expected),Math.cos(yaw-expected)));
+    const turn=samples.filter(s=>s.segment===2 && s.segmentProgress===0);
+    assert.ok(turn.length>=30);
+    assert.ok(error(turn[0].yaw)>3);
+    assert.ok(error(turn.at(-1).yaw)<1e-6);
+    const moving=samples.filter(s=>s.segment>=2 && s.segment<=land && s.segmentProgress>0);
+    assert.ok(moving.length>50);
+    assert.ok(moving.every(s=>error(s.yaw)<1e-6));
+    const shaft=moving.filter(s=>s.segment<land);
+    assert.ok(shaft.some(p=>Math.abs(p.z-p.renderZ)>1));
+    for(const p of shaft){
+      const anchor=scans.find(s=>s.id===path[p.segment]);
+      assert.equal(p.renderZ,anchor.z,'camera stays inside the moving cabin');
+    }
+    const cabin=await planLiftDolly(sdk,{from,to},path[2],path[land]);
+    assert.deepEqual(cabin.path,path.slice(2,land+1));
+    const inside=await simulate({rate:1},null,true,{scans,...cabin});
+    assert.ok(inside.samples.filter(p=>p.segmentProgress>0).every(p=>error(p.yaw)<1e-6));
+  }
+});
+
+test('walking runs preserve lift boundaries and repeated visits',()=>{
+  const ids=[0,1,2,3,4,5,4,7];
+  const legs=ids.map(()=>({moveMs:1200}));
+  legs[3].liftRide=true;
+  assert.equal(walkEnd(legs,ids,1),2);
+  assert.equal(walkEnd(legs,ids,3),3);
+  assert.equal(walkEnd(legs,ids,4),5);
+  assert.equal(walkEnd(legs,ids,6),7);
+  legs[2].elevator=true;
+  assert.equal(walkEnd(legs,ids,1),1);
+});
+
+// Exercise the player frame loop without WebGL or a network connection.
+const read=name=>readFileSync(new URL('../public/wayfinding/navme-campus/'+name,import.meta.url),'utf8');
+const surface=read('surface-travel.js');
+const flight=read('travel-motion.js').replaceAll('export ','')+
+  surface.slice(surface.indexOf('  const TRAVEL_EYE_OFFSET'),surface.indexOf('  return{flyRoute,capturePose,'))
+    .replaceAll('import.meta.url','"file:///"');
+class Vector {
+  set(x,y,z){Object.assign(this,{x,y,z});return this;}
+  copy(v){return this.set(v.x,v.y,v.z);}
+  add(v){return this.set(this.x+v.x,this.y+v.y,this.z+v.z);}
+  crossVectors(){return this;}
+  normalize(){return this;}
+}
+async function simulate(control,frame,vertical=false,ride=null){
+  const samples=[];
+  const S=ride?Object.fromEntries(ride.scans.map(s=>[s.id,s])):Array.from({length:9},(_,id)=>({id,x:vertical?0:3*id,y:0,z:vertical?1+3*id:1}));
+  const positions=[],windows=[],arrivals=[],panoramas=new Map();
+  let now=0;
+  const noop=()=>{};
+  const ctx={window:{addEventListener:noop},S,panoramas,panoramaBlobs:new Map(),capturePoses:null,detailFaces:null,
+    camera:{position:new Vector(),aspect:1,lookAt:noop},THREE:{Vector3:Vector},
+    bgUniforms:Object.fromEntries(['uForward','uRight','uUp','uTan'].map(k=>[k,{value:new Vector()}])),
+    mobile:false,alignedTiles:false,holdUniforms:{uPhoto:{},uPhotoYaw:{},uOpacity:{}},background:{visible:true},eyeA:{},eyeB:{},depthUnits:{value:new Vector()},depthA:{},depthB:{},meshA:{},meshB:{},useMesh:{value:new Vector()},depthMix:{value:new Vector()},
+    panoUniforms:{uBlend:{}},holdView:{},world:{},el:{style:{}},scene:{},compiled:true,lost:false,
+    renderer:{initTexture:noop,render:noop},resize:noop,prepareRanges:noop,applyPair:noop,
+    prewarm:async points=>{windows.push(points.map(p=>p.id));},
+    panorama:async id=>{
+      if(id===3)await new Promise(()=>{});
+      const photo={faceSize:512,atlas:{dispose:noop},bytes:1};
+      panoramas.set(id,photo);
+      return photo;
+    },
+    onPose:(p,view)=>{
+      if(!p)return;
+      if(vertical)assert.equal(view.pitch,0);
+      samples.push({...p,renderZ:ctx.camera.position.z,yaw:view.yaw*Math.PI/180});
+      positions.push(vertical?p.z:p.x);
+    },performance:{now:()=>now},
+    requestAnimationFrame:f=>queueMicrotask(()=>{
+      now+=25;
+      if(now>15000)throw Error('flight stalled');
+      frame?.(now,positions);
+      f(now);
+    })};
+  vm.runInNewContext(flight,ctx);
+  const release=await ctx.flyRoute(ride?.path??S.map(s=>s.id),{flightId:'test',control,levelLift:vertical,yaw:0,pitch:0,
+    scanTiming:Array(8).fill(1000),scanHoldMs:200,glideMs:8000,hfov:90,...ride},8000,{},()=>arrivals.push(now));
+  release();
+  return {positions,windows,arrivals,now,samples};
+}
+test('each scan holds for 200 ms even when its photo stalls',async()=>{
+  const {positions,windows,arrivals,now}=await simulate({rate:1});
+  assert.equal(positions.at(-1),24);
+  assert.ok(positions.slice(1).every((x,i)=>x>=positions[i]));
+  for(let x=3;x<=21;x+=3){
+    const first=positions.indexOf(x);
+    assert.ok(first>0);
+    assert.equal((positions.lastIndexOf(x)-first)*25,200);
+    assert.ok(positions[first+9]>x);
+  }
+  assert.equal(arrivals.length,1);
+  assert.ok(arrivals[0]>6000);
+  assert.ok(now<=8100);
+  assert.ok(windows.every(window=>window.length<=5));
+  assert.equal(windows.at(-1).at(-1),8);
+});
+test('double speed shortens the stop to 100 ms',async()=>{
+  const {positions}=await simulate({rate:2});
+  assert.equal((positions.lastIndexOf(9)-positions.indexOf(9))*25,100);
+  assert.equal(positions.at(-1),24);
+});
+test('pause, resume, speed and cancel act inside the flight',async()=>{
+  const control={rate:1};
+  let count;
+  const {positions,arrivals}=await simulate(control,(t,points)=>{
+    if(t===500){control.paused=true;count=points.length;}
+    if(t===1500){assert.equal(points.length,count);control.paused=false;control.rate=2;}
+    if(t===3000)control.cancel=true;
+  });
+  assert.ok(positions.at(-1)>9 && positions.at(-1)<12);
+  assert.equal(arrivals.length,0);
+});
+test('vertical dolly tracks the walking profile while keeping a level camera',async()=>{
+  const walking=await simulate({rate:1});
+  const lift=await simulate({rate:1},null,true);
+  assert.equal(lift.arrivals.length,1);
+  assert.equal(lift.positions.length,walking.positions.length);
+  lift.positions.forEach((z,i)=>assert.ok(Math.abs(z-2.6-walking.positions[i])<1e-8));
+});

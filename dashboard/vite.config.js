@@ -1,8 +1,9 @@
 import path from 'node:path';
 import {localMeshSave} from './scripts/local-mesh-save.mjs';
+import {campusImagery} from './server/campus-imagery.js';
 import fs from 'node:fs';
 import { fileURLToPath, pathToFileURL } from 'node:url';
-import { defineConfig } from 'vite';
+import { defineConfig, loadEnv } from 'vite';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 
@@ -177,6 +178,7 @@ function spaWayfindingDevFallbackPlugin() {
   return {
     name: 'spa-wayfinding-dev-fallback',
     configureServer(server) {
+      server.middlewares.use(campusImagery);
       // Vite's public middleware serves files, not directory indexes. Resolve
       // this standalone page before the dashboard SPA fallback handles it.
       server.middlewares.use((req, res, next) => {
@@ -215,35 +217,26 @@ function spaWayfindingDevFallbackPlugin() {
         res.statusCode = 200; res.setHeader('Content-Type', mime[path.extname(file).toLowerCase()] || 'application/octet-stream');
         let body = fs.readFileSync(file);
         if (suffix === 'index.html') {
-          // The public Matterport viewer expects the platform API's published
-          // manifest/config endpoints. Keep those requests on the local platform
-          // API, backed by the dev Supabase project, when mounted in Studio.
-          const bootstrap = '<script>window.WF_CONFIG={apiBase:"http://127.0.0.1:8780/api/v1/public/",venue:"all",building:"uncc-main-campus"};(function(){var u=new URL(location.href);if(u.pathname!=="/uncc"&&u.pathname!=="/uncc/"&&u.pathname!=="/unc-charlotte"&&u.pathname!=="/unc-charlotte/"&&!u.searchParams.has("mp")){u.searchParams.set("mp","1");u.searchParams.set("b","uncc-main-campus");history.replaceState(null,"",u.toString());}})();</script>';
+          // Keep all viewer requests on the same origin. The public API proxy
+          // below selects the hosted publication or an explicitly configured API.
+          const bootstrap = '<script>window.WF_CONFIG={apiBase:"/api/v1/public/",venue:"all",building:"uncc-main-campus"};(function(){var u=new URL(location.href);if(u.pathname!=="/uncc"&&u.pathname!=="/uncc/"&&u.pathname!=="/unc-charlotte"&&u.pathname!=="/unc-charlotte/"&&!u.searchParams.has("mp")){u.searchParams.set("mp","1");u.searchParams.set("b","uncc-main-campus");history.replaceState(null,"",u.toString());}})();</script>';
           body = Buffer.from(body.toString()
             .replace('<base href="/">', '<base href="/wayfinding/">')
             .replace('<head>', '<head>' + bootstrap));
         }
         if(suffix==='navme-campus/index.html'){
           const data=replacement();
+          if(!data && process.env.MATTERPORT_TOKEN_ID && process.env.MATTERPORT_TOKEN_SECRET &&
+              ['127.0.0.1','::1','::ffff:127.0.0.1'].includes(req.socket.remoteAddress)){
+            body=Buffer.from(body.toString().replace('<script src="./player.js',
+              '<script>window.NAVME_HD_BASE="/__campus-hd/";</script><script src="./player.js'));
+          }
           if(data){
             const config=JSON.stringify({panoramaBase:'/__navme-panoramas/',panoramaSourceModelId:data.modelId}).replace(/</g,'\\u003c');
             body=Buffer.from(body.toString().replace('<script src="./player.js', '<script>Object.assign(window.NAVME_TOUR_CONFIG,'+config+');</script><script src="./player.js'));
           }
         }
         res.end(home ? publicHome(body.toString()) : body);
-      });
-      // The copied viewer contains a few same-origin public API requests. Proxy
-      // those to the local Wayfinding API so viewer-data, categories and route
-      // metadata come from the same dev project as the Matterport manifest.
-      server.middlewares.use(async (req, res, next) => {
-        const pathOnly = (req.url || '').split('?')[0];
-        if (!pathOnly.startsWith('/api/v1/public/')) return next();
-        try {
-          const upstream = await fetch(`http://127.0.0.1:8780${req.url}`, { method: req.method, headers: { accept: req.headers.accept || '*/*' } });
-          res.statusCode = upstream.status;
-          const type = upstream.headers.get('content-type'); if (type) res.setHeader('Content-Type', type);
-          res.end(Buffer.from(await upstream.arrayBuffer()));
-        } catch (error) { res.statusCode = 502; res.end(JSON.stringify({ error: String(error?.message || error) })); }
       });
     },
   };
@@ -299,7 +292,17 @@ function matterportTagsProxyPlugin() {
   };
 }
 
-export default defineConfig({
+export default defineConfig(({ mode }) => {
+  const env = loadEnv(mode, __dirname, '');
+  // Frontend-only development uses the same public publication as the hosted
+  // viewer. Backend developers can opt into their own API without mixed sources.
+  const publicApiOrigin = env.WAYFINDING_API_ORIGIN || 'https://wayfinding.navme.space';
+  const target = new URL(publicApiOrigin);
+  if (!['http:', 'https:'].includes(target.protocol) || target.username || target.password ||
+      target.pathname !== '/' || target.search || target.hash) {
+    throw new Error('WAYFINDING_API_ORIGIN must be an HTTP(S) origin, e.g. http://127.0.0.1:8780');
+  }
+  return {
   worker: { format: 'es' },
   plugins: [
     localMeshSave(),
@@ -368,6 +371,10 @@ export default defineConfig({
     strictPort: true,
     https: false,
     proxy: {
+      '/api/v1/public/': {
+        target: target.origin,
+        changeOrigin: true,
+      },
       '/api/photo-localize': {target:'http://127.0.0.1:8793',rewrite:()=>'/localize'},
       '/2d': {
         target: 'http://127.0.0.1:5173',
@@ -400,4 +407,5 @@ export default defineConfig({
       output:{entryFileNames:chunk=>chunk.name==='scanpointSave'?'scanpoint-save.js':'assets/[name]-[hash].js'}
     },
   },
+  };
 });

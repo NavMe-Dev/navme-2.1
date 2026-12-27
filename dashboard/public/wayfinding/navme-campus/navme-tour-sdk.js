@@ -32,7 +32,7 @@
         const m=(ns,name)=>(...a)=>call(ns,name,a);
         const sdk={version:info.version,info,
           Model:{getData:m('Model','getData')},
-          Sweep:{measureRoute:m('Sweep','measureRoute'),moveTo:m('Sweep','moveTo'),getData:m('Sweep','getData'),current:observable('sweep.current'),data:observable('sweep.data'),
+          Sweep:{controlFlight:m('Sweep','controlFlight'),measureRoute:m('Sweep','measureRoute'),moveTo:m('Sweep','moveTo'),getData:m('Sweep','getData'),current:observable('sweep.current'),data:observable('sweep.data'),
             Transition:{FLY:'fly',FADE:'fade',INSTANT:'instant'}},
           Camera:{TransitionType:{FLY:'transition.fly',FADEOUT:'transition.fade',INSTANT:'transition.instant'},pose:observable('camera.pose'),getPose:m('Camera','getPose'),rotateTo:m('Camera','rotateTo'),rotateToWorld:m('Camera','rotateToWorld'),rotate:m('Camera','rotate'),
             zoomTo:m('Camera','zoomTo'),zoomBy:m('Camera','zoomBy'),lookAt:m('Camera','lookAt')},

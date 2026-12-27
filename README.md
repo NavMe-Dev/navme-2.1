@@ -26,6 +26,12 @@ Or `make dev` to start both (background processes, Ctrl-C stops both).
 
 ## Shared config
 
+For frontend-only development (including Windows), run `cd dashboard` and
+`npm run dev:dashboard`, then open **http://localhost:3001/**. The campus viewer
+uses the hosted public map API through Vite; an internet connection is required.
+To use your own running platform API, set
+`WAYFINDING_API_ORIGIN=http://127.0.0.1:8780` in `dashboard/.env` and restart Vite.
+
 All secrets live in the root `.env`. Both subdirectories symlink to it:
 
 - `platform/.env → ../.env` — read by the FastAPI settings loader

@@ -1,9 +1,9 @@
-import {meshResponse} from './mesh-cache.js';
+import {decodeFaces} from './media-decode.js?v=depthhq1';
 import * as THREE from './vendor/three.module.min.js';
 import {planMotion,distanceAt} from './travel-motion.js';
 
 // Render the captured surfaces at their original world positions during travel.
-export async function createSurfaceTravel({host,assetUrl,S,mobile,onPose,loadScanDepth,preferPanoramaTiles=false}){
+export async function createSurfaceTravel({host,assetUrl,S,mobile,onPose,loadScanDepth,detailFaces,preferPanoramaTiles=false,alignedTiles=false}){
   const modelBase='/campus-model/model.local/';
   const campus=await fetch(modelBase+'model.json').then(async response=>{
     if(!response.ok||!response.headers.get('content-type')?.includes('json'))return null;
@@ -16,7 +16,7 @@ export async function createSurfaceTravel({host,assetUrl,S,mobile,onPose,loadSca
   let sequence=0;
   const requests=new Map();
   const packBase='/campus-model/overview/';
-  if((!campus) && typeof Worker==='function'){
+  if(!campus){
     try{
       const manifest=await fetch(packBase+'manifest.json?v=capture-poses1').then(r=>r.json());
       const first=S[0];
@@ -29,18 +29,6 @@ export async function createSurfaceTravel({host,assetUrl,S,mobile,onPose,loadSca
             return entry;
           });
         });
-        tileWorker=new Worker(new URL('./surface-worker.js',import.meta.url),{type:'module'});
-        tileWorker.onmessage=({data})=>{
-          const job=requests.get(data.request);
-          if(!job)return;
-          requests.delete(data.request);
-          if(data.error)job.reject(Error(data.error));else job.resolve(data);
-        };
-        tileWorker.onerror=()=>{
-          for(const job of requests.values())job.reject(Error('Campus geometry worker stopped'));
-          requests.clear();
-          tileWorker.terminate();tileWorker=null;
-        };
         capturePoses=manifest.capturePoses ?? capturePoses;
         sections=tiles;
       }
@@ -54,6 +42,21 @@ export async function createSurfaceTravel({host,assetUrl,S,mobile,onPose,loadSca
       id:tile.id+'-'+i,min:batch.min||tile.min,max:batch.max||tile.max,batches:[batch]
     })));
   }
+  if(typeof Worker==='function')try{
+    tileWorker=new Worker(new URL('./surface-worker.js?v=route2',import.meta.url),{type:'module'});
+    tileWorker.onmessage=({data})=>{
+      const job=requests.get(data.request);
+      if(!job)return;
+      requests.delete(data.request);
+      if(data.error)job.reject(Error(data.error));else job.resolve(data);
+    };
+    tileWorker.onerror=tileWorker.onmessageerror=()=>{
+      if(!tileWorker)return;
+      for(const job of requests.values())job.reject(Error('Campus geometry worker stopped'));
+      requests.clear();
+      tileWorker.terminate();tileWorker=null;
+    };
+  }catch{/* The portable decoder also runs without a worker. */}
   const renderer=new THREE.WebGLRenderer({antialias:!mobile,powerPreference:mobile?'low-power':'high-performance'});
   renderer.setPixelRatio(Math.min(devicePixelRatio,mobile?1.35:2));
   const el=renderer.domElement;el.id='surface-travel';
@@ -63,72 +66,145 @@ export async function createSurfaceTravel({host,assetUrl,S,mobile,onPose,loadSca
   const camera=new THREE.PerspectiveCamera(60,1,.03,1500);camera.up.set(0,0,1);
   const panoramaBlobs=new Map(),panoramas=new Map(),faceNames=['f','r','b','l','u','d'];
   const panoUniforms={uNavA:{value:null},uNavB:{value:null},uYawA:{value:0},uYawB:{value:0},uBlend:{value:0}};
-  const cubeCoordinates=`
-    vec2 cubeUV(float yaw,vec3 d){
-      float c=cos(yaw),s=sin(yaw);d=vec3(c*d.x-s*d.y,s*d.x+c*d.y,d.z);
-      vec3 a=abs(d);float face,z;vec2 p;
-      if(a.x>=a.y&&a.x>=a.z){if(d.x>0.){face=0.;z=d.x;p=vec2(-d.y,d.z);}else{face=2.;z=-d.x;p=vec2(d.y,d.z);}}
-      else if(a.y>=a.z){if(d.y<0.){face=1.;z=-d.y;p=vec2(-d.x,d.z);}else{face=3.;z=d.y;p=vec2(d.x,d.z);}}
-      else{if(d.z>0.){face=4.;z=d.z;p=vec2(-d.y,-d.x);}else{face=5.;z=-d.z;p=vec2(-d.y,d.x);}}
-      p/=max(z,.00001);vec2 uv=clamp(vec2((p.x+1.)*.5,(1.-p.y)*.5),vec2(.001),vec2(.999));
-      return (vec2(mod(face,3.),floor(face/3.))+uv)/vec2(3.,2.);
+  // Sample a continuous direction across face boundaries. WebGL cube order
+  // is right, left, up, down, front, back with the image rows unflipped.
+  const panoGLSL=`
+    uniform samplerCube uNavA,uNavB;
+    uniform float uYawA,uYawB,uBlend;
+    vec3 navCube(samplerCube photo,float yaw,vec3 d){
+      float c=cos(yaw),s=sin(yaw);
+      return textureCube(photo,vec3(-s*d.x-c*d.y,d.z,c*d.x-s*d.y)).rgb;
     }
   `;
-  const panoGLSL=`
-    uniform sampler2D uNavA,uNavB;uniform float uYawA,uYawB,uBlend;
-    ${cubeCoordinates}
-    vec3 navCube(sampler2D atlas,float yaw,vec3 d){return texture2D(atlas,cubeUV(yaw,d)).rgb;}
+  const depthGLSL=`
+    uniform sampler2D depthA,depthB;
+    uniform samplerCube meshA,meshB;
+    uniform vec2 useMesh;
+    uniform vec2 depthMix,depthUnits;
+    float scanRange(sampler2D depthMap,samplerCube meshMap,float generated,float unit,vec3 ray){
+      if(unit<=0.)return generated>.5?dot(textureCube(meshMap,ray).rgb,vec3(255.,65280.,16711680.))*.001:0.;
+      vec2 uv=vec2(fract(.5+atan(-ray.y,ray.x)/6.2831853),acos(clamp(ray.z,-1.,1.))/3.14159265);
+      float measured=dot(texture2D(depthMap,uv).rg,vec2(255.,65280.))*unit;
+      if(measured>0. || generated<.5)return measured;
+      return dot(textureCube(meshMap,ray).rgb,vec3(255.,65280.,16711680.))*.001;
+    }
   `;
   const eyeA=new THREE.Vector3(),eyeB=new THREE.Vector3();
   const depthA={value:null},depthB={value:null};
-  const projectorUniforms={...panoUniforms,depthA,depthB,eyeA:{value:eyeA},eyeB:{value:eyeB}};
+  const depthMix={value:new THREE.Vector2()},depthUnits={value:new THREE.Vector2()};
+  const meshA={value:null},meshB={value:null},useMesh={value:new THREE.Vector2()};
+  const relativeTilt={value:new THREE.Matrix3()};
+  const projectorUniforms={...panoUniforms,depthA,depthB,depthMix,depthUnits,meshA,meshB,useMesh,relativeTilt,eyeA:{value:eyeA},eyeB:{value:eyeB}};
+  const calibratedGLSL=`
+    uniform mat3 relativeTilt;
+    vec3 fromA(vec3 ray,float t){return mix(ray,relativeTilt*ray,t);}
+    vec3 fromB(vec3 ray,float t){return mix(ray,transpose(relativeTilt)*ray,1.-t);}
+  `;
   const flightMaterial=new THREE.ShaderMaterial({
     uniforms:projectorUniforms,side:THREE.DoubleSide,
     vertexShader:`varying vec3 point;void main(){
       point=position;gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.);
     }`,
-    fragmentShader:`${panoGLSL} uniform vec3 eyeA,eyeB;varying vec3 point;
+    fragmentShader:`${panoGLSL} ${calibratedGLSL} uniform vec3 eyeA,eyeB;varying vec3 point;
 
-      uniform sampler2D depthA,depthB;
-      float confidence(sampler2D depthMap, vec3 delta, vec3 normal){
+      ${depthGLSL}
+      float confidence(sampler2D depthMap,samplerCube meshMap,float generated,float unit,vec3 delta,vec3 normal,float ready){
         float distanceToScan=max(length(delta),0.001);
         vec3 ray=delta/distanceToScan;
-        vec2 uv=vec2(fract(0.5+atan(-ray.y,ray.x)/6.2831853),acos(clamp(ray.z,-1.,1.))/3.14159265);
-        vec2 packedDepth=texture2D(depthMap,uv).rg;
-        float measured=dot(packedDepth,vec2(255.,65280.))*.01;
         float incidence=abs(dot(normal,ray));
-        float facing=smoothstep(.015,.10,incidence);
+        float facing=mix(.08,1.,smoothstep(.015,.22,incidence));
+        if(ready<=0.)return facing;
+        float measured=scanRange(depthMap,meshMap,generated,unit,ray);
         if(measured<.01)return facing;
-        float tolerance=.16+.035*distanceToScan;
-        return facing*(1.-smoothstep(tolerance,2.*tolerance,abs(measured-distanceToScan)));
+        // Compare perpendicular separation on sloped walls. One angular
+        // sample of uncertainty is allowed, capped at 5 cm at onset.
+        float footprint=distanceToScan*(unit<=0.?1./float(textureSize(meshMap,0).x):3.141593/float(textureSize(depthMap,0).x));
+        float tolerance=clamp(.008+footprint,.015,.05);
+        // A nearer measured surface occludes this point. A farther sample
+        // can also mean the low-resolution depth map missed a thin edge.
+        float error=(distanceToScan-measured)*max(.2,incidence);
+        float visibility=1.-smoothstep(min(tolerance,.035),.05,error);
+        float agreement=1.-smoothstep(min(tolerance,.035),.05,-error);
+        float reliability=mix(.025,1.,visibility*mix(.3,1.,agreement));
+        return facing*mix(1.,reliability,smoothstep(0.,1.,ready));
       }
       void main(){
-        vec3 normal=normalize(cross(dFdx(point),dFdy(point)));
-        float a=confidence(depthA,point-eyeA,normal)*(1.-uBlend);
-        float b=confidence(depthB,point-eyeB,normal)*uBlend;
-        if(a+b<.09 || distance(cameraPosition,point)<.25)discard;
-        gl_FragColor=vec4((a*navCube(uNavA,uYawA,point-eyeA)+b*navCube(uNavB,uYawB,point-eyeB))/(a+b),1.);
+        vec3 n=cross(dFdx(point),dFdy(point));
+        vec3 normal=n/max(length(n),1.e-10);
+        vec3 da=point-eyeA,db=point-eyeB;
+        float a=confidence(depthA,meshA,useMesh.x,depthUnits.x,da,normal,depthMix.x);
+        float b=confidence(depthB,meshB,useMesh.y,depthUnits.y,db,normal,depthMix.y);
+        // Reliability selects the texture, never the wall's coverage.
+        // Ease the handoff to shorten double edges while preserving both
+        // exact capture views and the independently timed camera track.
+        float t=smoothstep(0.,1.,uBlend);
+        float weight=t*b/((1.-t)*a+t*b);
+        vec3 color=mix(navCube(uNavA,uYawA,fromA(da,t)),navCube(uNavB,uYawB,fromB(db,t)),weight);
+        if(distance(cameraPosition,point)<.25)discard;
+        gl_FragColor=vec4(color,1.);
       }`
   });
   const bgUniforms={...projectorUniforms,
     uForward:{value:new THREE.Vector3()},uRight:{value:new THREE.Vector3()},uUp:{value:new THREE.Vector3()},uTan:{value:new THREE.Vector2()}};
   const background=new THREE.Mesh(new THREE.PlaneGeometry(2,2),new THREE.ShaderMaterial({
-    uniforms:bgUniforms,depthWrite:false,depthTest:false,
+    // Draw last at the far plane so only missing mesh pixels need repair.
+    uniforms:bgUniforms,depthWrite:false,depthTest:true,
     vertexShader:'varying vec2 vScreen;void main(){vScreen=position.xy;gl_Position=vec4(position.xy,1.,1.);}',
     fragmentShader:`varying vec2 vScreen;uniform vec3 uForward,uRight,uUp;uniform vec2 uTan;
       ${panoGLSL}
+      ${calibratedGLSL}
+      ${depthGLSL}
+      uniform vec3 eyeA,eyeB;
+      // Estimate distance along the moving camera ray from a scan's radial
+      // depth. Refine the intersection and reject silhouette jumps.
+      vec2 fillRange(sampler2D mapDepth,samplerCube meshMap,float generated,float unit,vec3 offset,vec3 ray,float ready){
+        if(ready<=0.)return vec2(0.);
+        float r=scanRange(mapDepth,meshMap,generated,unit,ray);
+        float alongRay=dot(offset,ray);
+        float lateral2=max(0.,dot(offset,offset)-alongRay*alongRay);
+        float t=sqrt(max(0.,r*r-lateral2))-alongRay;
+        if(r<=0. || t<.25)return vec2(0.);
+        float residual=0.;
+        for(int i=0;i<3;i++){
+          vec3 v=offset+ray*t;
+          float refined=scanRange(mapDepth,meshMap,generated,unit,v/max(length(v),.001));
+          if(refined*refined<=lateral2)return vec2(0.);
+          float hit=sqrt(refined*refined-lateral2)-alongRay;
+          if(hit<.25)return vec2(0.);
+          residual=abs(hit-t);
+          t=hit;
+          if(residual<.005)break;
+        }
+        return vec2(t,(1.-smoothstep(.015,.05,residual))*smoothstep(0.,1.,ready));
+      }
       void main(){
         vec3 ray=normalize(uForward+uRight*vScreen.x*uTan.x+uUp*vScreen.y*uTan.y);
-        gl_FragColor=vec4(mix(navCube(uNavA,uYawA,ray),navCube(uNavB,uYawB,ray),uBlend),1.);
+        vec3 da=cameraPosition-eyeA,db=cameraPosition-eyeB;
+        vec2 a=fillRange(depthA,meshA,useMesh.x,depthUnits.x,da,ray,depthMix.x);
+        vec2 b=fillRange(depthB,meshB,useMesh.y,depthUnits.y,db,ray,depthMix.y);
+        float t=smoothstep(0.,1.,uBlend);
+        vec2 w=vec2(a.y*(1.-t),b.y*t);
+        // If rays hit separate surfaces, averaging would invent a third
+        // wall between them. Prefer the nearer supported surface.
+        float split=smoothstep(.02,.05,abs(a.x-b.x));
+        if(a.x<b.x)w.y*=1.-split*smoothstep(.0,.12,w.x);
+        else w.x*=1.-split*smoothstep(.0,.12,w.y);
+        // Both photos must project onto the same estimated world point.
+        // With no reliable depth, fall back continuously to distant scenery.
+        float invRange=dot(w,vec2(1.))/max(dot(w,vec2(a.x,b.x)),.001);
+        invRange*=smoothstep(0.,.45,w.x+w.y);
+        vec3 ca=navCube(uNavA,uYawA,fromA(ray+da*invRange,t));
+        vec3 cb=navCube(uNavB,uYawB,fromB(ray+db*invRange,t));
+        gl_FragColor=vec4(mix(ca,cb,(w.y+.1*t)/(w.x+w.y+.1)),1.);
       }`
   }));
-  background.frustumCulled=false;background.renderOrder=-1000;scene.add(background);
+  background.frustumCulled=false;background.renderOrder=1000;scene.add(background);
   // Show an instruction photo at rest even when its scanner was beside the path.
   const holdUniforms={...bgUniforms,uPhoto:{value:null},uPhotoYaw:{value:0},uOpacity:{value:0}};
   const holdView=new THREE.Mesh(background.geometry,new THREE.ShaderMaterial({
     uniforms:holdUniforms,transparent:true,depthTest:false,depthWrite:false,
     vertexShader:background.material.vertexShader,
-    fragmentShader:`varying vec2 vScreen;uniform sampler2D uPhoto;uniform float uPhotoYaw,uOpacity;
+    fragmentShader:`varying vec2 vScreen;uniform samplerCube uPhoto;uniform float uPhotoYaw,uOpacity;
       uniform vec3 uForward,uRight,uUp;uniform vec2 uTan;${panoGLSL}
       void main(){
         vec3 ray=uForward+uRight*vScreen.x*uTan.x+uUp*vScreen.y*uTan.y;
@@ -136,6 +212,70 @@ export async function createSurfaceTravel({host,assetUrl,S,mobile,onPose,loadSca
       }`
   }));
   holdView.frustumCulled=false;holdView.renderOrder=1000;holdView.visible=false;scene.add(holdView);
+  // Build radial depth from the aligned route mesh before the dolly starts.
+  // Pack millimetres into RGB. Black denotes no surface.
+  const rangeMaterial=new THREE.ShaderMaterial({
+    side:THREE.DoubleSide,
+    vertexShader:`varying vec3 relative;
+      void main(){
+        vec4 p=modelViewMatrix*vec4(position,1.);
+        relative=p.xyz;
+        gl_Position=projectionMatrix*p;
+      }`,
+    fragmentShader:`varying vec3 relative;
+      void main(){
+        float mm=floor(length(relative)*1000.+.5);
+        gl_FragColor=vec4(mod(mm,256.),mod(floor(mm/256.),256.),floor(mm/65536.),255.)/255.;
+      }`
+  });
+  function prepareRanges(photos,stats,incremental=false){
+    if(!world.visible || lost)return;
+    const previous=renderer.getRenderTarget();
+    const oldMaterial=scene.overrideMaterial;
+    const oldBackground=background.visible;
+    const oldHold=holdView.visible;
+    try{
+      background.visible=holdView.visible=false;
+      scene.overrideMaterial=rangeMaterial;
+      for(const {id} of photos){
+        const photo=panoramas.get(id);
+        if(!photo || photo.completeDepth || photo.range || photo.rangeFailed)continue;
+        if(!photo.probe){
+          const target=new THREE.WebGLCubeRenderTarget(mobile?256:512,{
+            minFilter:THREE.NearestFilter,magFilter:THREE.NearestFilter,generateMipmaps:false
+          });
+          photo.atlas.addEventListener('dispose',()=>target.dispose());
+          photo.probe=new THREE.CubeCamera(.08,80,target);
+          photo.nextFace=0;
+        }
+        const probe=photo.probe,target=probe.renderTarget;
+        try{
+          const eye=capturePose(S[id]);
+          probe.position.set(eye.x,eye.y,eye.z);
+          if(incremental){
+            // Spread lookahead over six frames. Never expose a partial cube.
+            if(probe.coordinateSystem!==renderer.coordinateSystem){
+              probe.coordinateSystem=renderer.coordinateSystem;
+              probe.updateCoordinateSystem();
+            }
+            probe.updateMatrixWorld(true);
+            renderer.setRenderTarget(target,photo.nextFace);
+            renderer.render(scene,probe.children[photo.nextFace++]);
+            if(photo.nextFace<6)return;
+          }else probe.update(renderer,scene);
+          photo.range=target;
+          photo.rangeReadyAt=incremental?performance.now():-Infinity;
+          stats.meshDepthScans=(stats.meshDepthScans||[]).concat(id);
+          if(incremental)return;
+        }catch(error){photo.rangeFailed=true;target.dispose();stats.meshDepthError=error.message;break;}
+      }
+    }finally{
+      scene.overrideMaterial=oldMaterial;
+      background.visible=oldBackground;
+      holdView.visible=oldHold;
+      renderer.setRenderTarget(previous);
+    }
+  }
   async function drawFace(ctx, blob, x, y, size){
     if(typeof createImageBitmap==='function'){
       try{
@@ -161,11 +301,24 @@ export async function createSurfaceTravel({host,assetUrl,S,mobile,onPose,loadSca
   }
   async function downloadFaces(id,stats){
     const faces=await Promise.all(faceNames.map(async f=>{const r=await fetch(assetUrl('tiles/'+String(id).padStart(3,'0')+'/1/'+f+'0_0.webp'),{signal:AbortSignal.timeout(30000)});if(!r.ok)throw new Error('Panorama face unavailable');return r.blob();}));
-    stats.panoramaDownloadBytes=(stats.panoramaDownloadBytes||0)+faces.reduce((n,b)=>n+b.size,0);panoramaBlobs.set(id,faces);return faces;
+    stats.panoramaDownloadBytes=(stats.panoramaDownloadBytes||0)+faces.reduce((n,b)=>n+b.size,0);
+    panoramaBlobs.set(id,faces);
+    while(panoramaBlobs.size>(mobile?4:8))panoramaBlobs.delete(panoramaBlobs.keys().next().value);
+    return faces;
   }
   async function panorama(id,stats,faceSize=512){const existing=panoramas.get(id);
     if(existing && existing.faceSize>=faceSize)return existing;
-    if(existing){existing.atlas.dispose();panoramas.delete(id);}
+    const detail=detailFaces?.(id);
+    if(detail && faceSize>512){
+      try{
+        const faces=await prepareFaces(detail,faceSize);
+        existing?.atlas.dispose();
+        return cachePanorama(id,faces,faceSize);
+      }catch{
+        if(existing)return existing;
+        faceSize=512;
+      }
+    }
     if(campus&&!preferPanoramaTiles&&!S[id]?.source){
       const response=await fetch(modelBase+'photos/'+id+'.jpg',{signal:AbortSignal.timeout(30000)});
       if(response.ok){
@@ -173,30 +326,69 @@ export async function createSurfaceTravel({host,assetUrl,S,mobile,onPose,loadSca
         const image=await createImageBitmap(blob,{resizeWidth:3*faceSize,resizeHeight:2*faceSize});
 
         stats.panoramaDownloadBytes=(stats.panoramaDownloadBytes||0)+blob.size;
-        const photo=cachePanorama(id,image,faceSize);
-        photo.atlas.addEventListener('dispose',()=>image.close());
-        return photo;
+        const faces=makeFaces(faceSize);
+        try{
+          faces.forEach((face,i)=>face.getContext('2d').drawImage(image,
+            i%3*faceSize,Math.floor(i/3)*faceSize,faceSize,faceSize,0,0,faceSize,faceSize));
+        }finally{image.close();}
+        return cachePanorama(id,faces,faceSize);
       }
     }
     const blobs=await warmPanorama(id,stats);
-    const canvas=document.createElement('canvas');canvas.width=3*faceSize;canvas.height=2*faceSize;const ctx=canvas.getContext('2d');
-    for(let i=0;i<6;i++){await drawFace(ctx,blobs[i],(i%3)*faceSize,Math.floor(i/3)*faceSize,faceSize);}
-    return cachePanorama(id,canvas,faceSize);
+    return cachePanorama(id,await prepareFaces(blobs,faceSize),faceSize);
   }
-  function cachePanorama(id,image,faceSize){
-    const atlas=new THREE.Texture(image);atlas.needsUpdate=true;atlas.flipY=false;atlas.anisotropy=Math.min(4,renderer.capabilities.getMaxAnisotropy());
-    const result={atlas,faceSize,bytes:Math.ceil(image.width*image.height*4*4/3)};panoramas.set(id,result);
-    if(loadScanDepth && !S[id]?.source)loadScanDepth(id,false).then(({d,W,H})=>{
-      if(panoramas.get(id)!==result)return;
-      const bytes=new Uint8Array(d.length*2);
-      for(let i=0;i<d.length;i++){bytes[2*i]=d[i]&255;bytes[2*i+1]=d[i]>>>8;}
+  async function prepareFaces(blobs,size){
+    const bitmaps=await decodeFaces(blobs,size);
+    if(bitmaps)return bitmaps;
+    const faces=makeFaces(size);
+    for(let i=0;i<6;i++)await drawFace(faces[i].getContext('2d'),blobs[i],0,0,size);
+    return faces;
+  }
+  function makeFaces(size){
+    return faceNames.map(()=>{const face=document.createElement('canvas');face.width=face.height=size;return face;});
+  }
+  function cachePanorama(id,faces,faceSize){
+    const [front,right,back,left,up,down]=faces;
+    const atlas=new THREE.CubeTexture([right,left,up,down,front,back]);
+    atlas.addEventListener('dispose',()=>{for(const face of faces)face.close?.();});
+    atlas.flipY=false;atlas.generateMipmaps=true;atlas.minFilter=THREE.LinearMipmapLinearFilter;
+    atlas.anisotropy=Math.min(4,renderer.capabilities.getMaxAnisotropy());
+    atlas.needsUpdate=true;
+    const result={atlas,faceSize,bytes:6*faceSize*faceSize*4*4/3};panoramas.set(id,result);
+    if(loadScanDepth && !S[id]?.source)loadScanDepth(id,true)
+      .catch(()=>loadScanDepth(id,false)).then(({d,W,H,hasDepth,hasHoles,unit=.01})=>{
+      // Some exported scans contain correctly sized all-zero placeholders.
+      // They must not prevent the mesh probe from supplying real distances.
+      if(panoramas.get(id)!==result || !(hasDepth??d.some(value=>value!==0)))return;
+      result.completeDepth=!(hasHoles??d.includes(0));
+      if(result.completeDepth && result.probe && !result.range){
+        result.probe.renderTarget.dispose();
+        result.probe=null;
+      }
+      const bytes=new Uint8Array(d.buffer,d.byteOffset,d.byteLength);
       const depth=new THREE.DataTexture(bytes,W,H,THREE.RGFormat,THREE.UnsignedByteType);
-      depth.needsUpdate=true;result.depth=depth;
+      depth.needsUpdate=true;result.depthUnit=unit;result.depth=depth;result.depthReadyAt=performance.now();
       atlas.addEventListener('dispose',()=>depth.dispose());
     }).catch(()=>{});
     return result;
   }
+  function worldTilt(id){
+    const {x,y,z,w}=S[id].captureRotation;
+    const yaw=Math.atan2(2*(w*z+x*y),1-2*(y*y+z*z));
+    const axis=new THREE.Vector3(0,0,1);
+    const spin=angle=>new THREE.Quaternion().setFromAxisAngle(axis,angle);
+    // Remove native model yaw, then express the residual pitch/roll in
+    // the aligned campus frame. The camera itself stays on its old track.
+    return spin(-captureYaw(id)-yaw).multiply(new THREE.Quaternion(x,y,z,w).normalize())
+      .multiply(spin(captureYaw(id)));
+  }
   function applyPair(a,b,stats){const pa=panoramas.get(a),pb=panoramas.get(b);if(!pa||!pb)return false;
+    relativeTilt.value.identity();
+    if(S[a].captureRotation && S[b].captureRotation){
+      const difference=worldTilt(a).invert().multiply(worldTilt(b));
+      relativeTilt.value.setFromMatrix4(new THREE.Matrix4().makeRotationFromQuaternion(difference));
+      stats.calibratedPairs=(stats.calibratedPairs||0)+1;
+    }
     stats.panoramaPairs=(stats.panoramaPairs||[]).concat([[a,b]]);
     const first=capturePose(S[a]),second=capturePose(S[b]);
     eyeA.set(first.x,first.y,first.z);eyeB.set(second.x,second.y,second.z);
@@ -210,47 +402,27 @@ export async function createSurfaceTravel({host,assetUrl,S,mobile,onPose,loadSca
   const distance=(t,p)=>Math.hypot(Math.max(t.min[0]-p.x,0,p.x-t.max[0]),Math.max(t.min[1]-p.y,0,p.y-t.max[1]),Math.max(t.min[2]-p.z,0,p.z-t.max[2]));
   const gpu=tile=>tile.file?tile.lod*12+tile.indices*4:(tile.n??tile.batches[0].vertices)*12;
   async function loadGeometry(tile,stats,current){
-    let geometry;
-    if(tile.file){
-      if(!tileWorker)throw Error('Campus geometry worker unavailable');
-      const request=++sequence;
-      const data=await new Promise((resolve,reject)=>{
-        requests.set(request,{resolve,reject});
-        tileWorker.postMessage({request,tile,url:packBase+tile.file});
-      });
-      if(!current())return;
-      geometry=new THREE.BufferGeometry();
-      geometry.setAttribute('position',new THREE.BufferAttribute(new Float32Array(data.positions),3));
-      geometry.setIndex(new THREE.BufferAttribute(new Uint32Array(data.indices),1));
-    }else{
-      const url=tile.supplemental?'/triple/travel/'+tile.id+'.bin.gz':campus?modelBase+tile.id+'.bin.gz':assetUrl('surface-v1/'+tile.batches[0].geometry);
-      const response=await meshResponse(url);
-      if(!response.ok)throw new Error('Campus tile unavailable');
-      let buffer=await response.arrayBuffer();
-      stats.downloadBytes=(stats.downloadBytes||0)+buffer.byteLength;
-      const bytes=new Uint8Array(buffer);
-      if(bytes[0]===31&&bytes[1]===139){
-        buffer=await new Response(new Blob([bytes]).stream().pipeThrough(new DecompressionStream('gzip'))).arrayBuffer();
-      }
-      if (!current()) return;
-      const positions=new Float32Array(gpu(tile)/4);
-      if(campus || tile.supplemental){
-        if(buffer.byteLength!==tile.n*(tile.supplemental?6:9))throw new Error('Invalid campus tile '+tile.id);
-        const packed=new Uint16Array(buffer,0,positions.length);
-        for(let axis=0;axis<3;axis++){
-          const scale=(tile.max[axis]-tile.min[axis])/65535;
-          for(let i=axis;i<positions.length;i+=3){positions[i]=tile.min[axis]+scale*packed[i];if(i>axis&&(i-axis)%49152===0){await new Promise(resolve=>setTimeout(resolve,0));if(!current())return;}}
-        }
-      }else{
-        const raw=new Float32Array(buffer);
-        for(let i=0,j=0;i<positions.length;i+=3,j+=5){
-          positions[i]=raw[j];positions[i+1]=raw[j+1];positions[i+2]=raw[j+2];
-          if(i>0&&i%49152===0){await new Promise(resolve=>setTimeout(resolve,0));if(!current())return;}
-        }
-      }
-      geometry=new THREE.BufferGeometry();
-      geometry.setAttribute('position',new THREE.BufferAttribute(positions,3));
+    const url=tile.file?packBase+tile.file:tile.supplemental?'/triple/travel/'+tile.id+'.bin.gz':
+      campus?modelBase+tile.id+'.bin.gz':assetUrl('surface-v1/'+tile.batches[0].geometry);
+    const request=++sequence;
+    const input={request,tile,url};
+    let data;
+    if(tileWorker){
+      try{
+        data=await new Promise((resolve,reject)=>{
+          requests.set(request,{resolve,reject});
+          try{tileWorker.postMessage(input);}catch(error){requests.delete(request);reject(error);}
+        });
+      }catch(error){if(tileWorker)throw error;}
     }
+    if(!data){
+      const {decodeTile}=await import('./surface-worker.js?v=route2');
+      data=await decodeTile(input);
+    }
+    if(!current())return;
+    const geometry=new THREE.BufferGeometry();
+    geometry.setAttribute('position',new THREE.BufferAttribute(new Float32Array(data.positions),3));
+    if(data.indices)geometry.setIndex(new THREE.BufferAttribute(new Uint32Array(data.indices),1));
     geometry.boundingBox=new THREE.Box3(new THREE.Vector3(...tile.min),new THREE.Vector3(...tile.max));
     geometry.boundingSphere=geometry.boundingBox.getBoundingSphere(new THREE.Sphere());
     const mesh=new THREE.Mesh(geometry,flightMaterial);
@@ -298,6 +470,11 @@ export async function createSurfaceTravel({host,assetUrl,S,mobile,onPose,loadSca
     if (!current()) return;
     // Fetch the geometry around the departing camera first on mobile.
     if (mobile) queue.sort((a,b)=>distance(a,points[0])-distance(b,points[0]));
+    // Group package reads after selection to avoid evicting and inflating
+    // the same package repeatedly. Keep the closest tile first.
+    const order=new Map();
+    for(const tile of queue)if(!order.has(tile.file))order.set(tile.file,order.size);
+    queue.sort((a,b)=>order.get(a.file)-order.get(b.file));
     const keep=new Set(queue.map(tile=>tile.id));
     // Retain recently used tiles when the existing budget permits it. A turn
     // should not dispose and redownload the corridor we just came through.
@@ -363,16 +540,21 @@ export async function createSurfaceTravel({host,assetUrl,S,mobile,onPose,loadSca
     return {...scan,x:capture?.[0]??scan.x,y:capture?.[1]??scan.y,
       z:capture?.[2]??(S[scan.id]?.hasCapturePose?scan.z:(scan.z??scan.floor??0)+TRAVEL_EYE_OFFSET)};
   }
-  const captureYaw=id=>capturePoses?.[id]?.[3]??((S[id].panoYaw||0)*Math.PI/180);
+  // HD tile headings come from the same aligned scans as the stationary
+  // viewer. The overview manifest's yaw belongs to the VR photo set.
+  const captureYaw=id=>(alignedTiles?null:capturePoses?.[id]?.[3])??((S[id].panoYaw||0)*Math.PI/180);
   // Shared across flights so a late prefetch cannot dispose a new flight's photo.
   let meshGeneration=0;
   let wantedPhotos=new Set();
   const pendingPhotos=new Map();
-  function requestPhoto(id,stats){
+  function requestPhoto(id,stats,upgrade=false){
     if(!S[id])throw new Error('Unavailable panorama '+id);
-    if(panoramas.has(id))return Promise.resolve();
+    // Two 1024px projectors use 64 MiB including mipmaps. Leave distant
+    // lookahead scans at base resolution until the next stationary stop.
+    const size=upgrade && detailFaces?.(id) ? 1024 : 512;
+    if(panoramas.get(id)?.faceSize>=size)return Promise.resolve();
     if(!pendingPhotos.has(id)){
-      const task=panorama(id,stats).then(photo=>{
+      const task=panorama(id,stats,size).then(photo=>{
         if(!wantedPhotos.has(id)){photo.atlas.dispose();panoramas.delete(id);panoramaBlobs.delete(id);}
         else renderer.initTexture(photo.atlas);
       }).finally(()=>pendingPhotos.delete(id));
@@ -383,7 +565,10 @@ export async function createSurfaceTravel({host,assetUrl,S,mobile,onPose,loadSca
   function measureRoute(points,warm=false){
     // Begin downloading the first route photos during timing preparation.
     // No GPU allocation or camera changes until playback starts.
-    for(const point of (warm?points.slice(0,2):[]))if(point.id!=null)void warmPanorama(point.id,{}).catch(()=>{});
+    for(const point of (warm?points.slice(0,2):[]))if(point.id!=null){
+      void warmPanorama(point.id,{}).catch(()=>{});
+      if(loadScanDepth && !S[point.id]?.source)void loadScanDepth(point.id,true).catch(()=>{});
+    }
     const plan=planMotion(points);
     return {metres:plan.metres,durationMs:plan.durationMs};
   }
@@ -403,7 +588,7 @@ export async function createSurfaceTravel({host,assetUrl,S,mobile,onPose,loadSca
     if(!startupWarm && S[id]){
       const stats={};
       startupWarm=prewarm([capturePose(S[id])],stats,undefined,()=>true,8)
-        .then(()=>{window.navmeGeometryWarmup={ready:true,tiles:stats.cachedTiles};void downloadCampus().catch(()=>{});})
+        .then(()=>{window.navmeGeometryWarmup={ready:true,tiles:stats.cachedTiles};if(window.NAVME_TOUR_CONFIG?.preloadEntireCampus)void downloadCampus().catch(()=>{});})
         .catch(error=>{window.navmeGeometryWarmup={ready:false,error:String(error.message||error)};});
     }
     return startupWarm;
@@ -411,11 +596,33 @@ export async function createSurfaceTravel({host,assetUrl,S,mobile,onPose,loadSca
   async function flyRoute(ids,pose,T,stats,onStart){await startupWarm;if(lost)throw new Error('Surface renderer context lost');
     const centers=pose.cameraPath||ids.map(id=>capturePose(S[id]));
     const points=centers;
-    const plan=planMotion(points),{legs,lengths}=plan;
+    // Keep the mesh active across stops. A timed stop has no required
+    // photoId, so a slow image cannot extend it or trigger a scene swap.
+    const timedStops=pose.flightId && pose.scanHoldMs>0 && pose.scanTiming?.length===points.length-1;
+    const plan=planMotion(timedStops?points.map(p=>({...p,pause:true,photoId:null})):points);
+    const {legs,lengths}=plan;
+    const cabin=pose.levelLift && pose.cabin && pose.cabin.board>=0 && pose.cabin.land<points.length &&
+      pose.cabin.land>pose.cabin.board && (timedStops || points.length===2) ? pose.cabin : null;
+    if(timedStops){
+      plan.durationMs=0;
+      legs.forEach((leg,i)=>{
+        const budget=pose.scanTiming[i];
+        leg.start=plan.durationMs;
+        leg.holdMs=i===legs.length-1 || i+1===cabin?.board?0:Math.min(pose.scanHoldMs,budget/2);
+        leg.moveMs=budget-leg.holdMs;
+        plan.durationMs+=budget;
+      });
+    }
+    // Shift vertical travel later by just the turn duration. The preceding
+    // leg stays at its endpoint while the camera turns, with no idle hold.
+    if(cabin){
+      for(let i=cabin.board;i<legs.length;i++)legs[i].start+=cabin.turnMs;
+      plan.durationMs+=cabin.turnMs;
+    }
     const total=plan.metres,duration=plan.durationMs;
     const playbackRate=pose.playbackRate||1;
     const visibleDuration=Math.max(650,duration,pose.glideMs||0);
-    const motionRate=playbackRate*duration/visibleDuration;
+    const timeScale=duration/visibleDuration;
     if(!legs.length)return ()=>{};
     // Never rescale individual legs: that changes acceleration from stop to stop.
     stats.onPathPauses=legs.length-1;
@@ -429,7 +636,28 @@ export async function createSurfaceTravel({host,assetUrl,S,mobile,onPose,loadSca
     const startId=centers[0].id;
     const photos=centers.map((scan,i)=>({id:scan.id,d:lengths[i]})).filter(photo=>photo.id!=null);
     let activeFrom=startId,activeTo=startId,pairIndex=-1,projectorKey='';
+    const needsRange=({id})=>{
+      const photo=panoramas.get(id);
+      return photo && !photo.completeDepth && !photo.range && !photo.rangeFailed;
+    };
+    let rangeWindow=[],geometryPending=false;
+    // Stream overlapping stretches, keeping the current corridor visible
+    // while the next one loads. Never await a new tile in the frame loop.
+    const windowSize=pose.flightId?5:points.length;
+    let geometryEnd=Math.min(windowSize,points.length);
+    function advanceGeometry(i){
+      if(geometryEnd===points.length || i+3<geometryEnd)return;
+      geometryEnd=Math.min(points.length,i+windowSize);
+      const generation=++meshGeneration;
+      geometryPending=true;
+      prewarm(points.slice(i,geometryEnd),stats,undefined,()=>generation===meshGeneration)
+        .then(()=>{if(generation===meshGeneration)world.visible=true;})
+        .catch(error=>{stats.tileError=String(error.message||error);})
+        .finally(()=>{if(generation===meshGeneration)geometryPending=false;});
+    }
     function advanceWindow(i){
+      advanceGeometry(i);
+      rangeWindow=photos.slice(i,i+3);
       const windowIds=photos.slice(i,i+3).map(p=>p.id);
       if(windowIds.length<3 && pose.nextPhoto!=null && S[pose.nextPhoto])windowIds.push(S[pose.nextPhoto].id);
       wantedPhotos=new Set([activeFrom,activeTo,...windowIds]);
@@ -441,17 +669,30 @@ export async function createSurfaceTravel({host,assetUrl,S,mobile,onPose,loadSca
       for(const id of windowIds)requestPhoto(id,stats).catch(()=>{});
     }
     wantedPhotos=new Set(photos.slice(0,3).map(p=>p.id));
-    const firstPair=Promise.all(photos.slice(0,2).map(p=>requestPhoto(p.id,stats)));
+    const firstPair=Promise.all(photos.slice(0,2).map(p=>requestPhoto(p.id,stats,true)));
     advanceWindow(0);
     const generation=++meshGeneration;
     // Keep the departure panorama visible until the selected route geometry is ready.
-    const geometryReady=prewarm(points,stats,undefined,()=>generation===meshGeneration)
+    const geometryReady=prewarm(points.slice(0,geometryEnd),stats,undefined,()=>generation===meshGeneration)
       .then(()=>true,error=>{
         stats.rangeFallback=String(error.message||error);
         return false;
       });
     const [hasGeometry]=await Promise.all([geometryReady,firstPair]);
     world.visible=hasGeometry;
+    // Avoid submitting twelve full depth passes in a single frame on phones.
+    const initialPhotos=photos.slice(0,2);
+    if(mobile && hasGeometry){
+      for(let face=0;face<12 && initialPhotos.some(needsRange);face++){
+        if(pose.control?.cancel)return ()=>{};
+        prepareRanges(initialPhotos,stats,true);
+        if(initialPhotos.some(needsRange))await new Promise(resolve=>requestAnimationFrame(resolve));
+      }
+      for(const {id} of initialPhotos){
+        const photo=panoramas.get(id);
+        if(photo?.range)photo.rangeReadyAt=-Infinity;
+      }
+    }else prepareRanges(initialPhotos,stats);
     stats.renderer=hasGeometry?'photographic-campus':'panorama-backdrop';
     holdView.visible=false;stats.instructionPhotos=[];
     stats.photoScans=photos.map(a=>a.id);
@@ -479,8 +720,18 @@ export async function createSurfaceTravel({host,assetUrl,S,mobile,onPose,loadSca
   for (let i = 1; i < points.length; i++) {
     headings.push(bearing(points[i-1], points[i], headings.at(-1) || start));
   }
+  if(cabin){
+    const {board,land,door}=cabin;
+    const entrance=S[door]?capturePose(S[door]):points[board-1];
+    const entry=points[board],exit=points[land];
+    const fallback={yaw:start.yaw+Math.PI,pitch:0};
+    const facing=entrance?bearing(entry,entrance,fallback):bearing(exit,points[land+1]||next,fallback);
+    // Keep the doorway centered despite offsets between floor captures.
+    // Look through the threshold before turning toward the lobby.
+    headings.fill(facing,board,land+2);
+  }
   const last = headings.at(-1);
-  const onward = bearing(points.at(-1), next, last);
+  const onward = cabin && cabin.land>=points.length-2 ? last : bearing(points.at(-1), next, last);
   // Finish facing the following scan before arrival. Its first frame inherits
   // this exact view, including when the path crosses the +/-180 degree seam.
   const end = {
@@ -499,8 +750,23 @@ export async function createSurfaceTravel({host,assetUrl,S,mobile,onPose,loadSca
   // Each scan-to-scan leg turns for its entire movement and arrives
   // facing the next leg. Preserve the exact rendered departure orientation.
   let previousTime=0,previousHeading=start;
+  if(cabin?.board===0){
+    add(start,headings[0],0,cabin.turnMs);
+    previousTime=cabin.turnMs;
+    previousHeading=headings[0];
+  }
   let legIndex = 0;
   for (let i = 1; i < headings.length; i++) {
+    if(timedStops){
+      // Finish the turn on arrival and hold the heading until departure.
+      const leg=legs[i-1];
+      if(i===cabin?.board){
+        add(previousHeading,headings[i],legs[i].start-cabin.turnMs,legs[i].start);
+      }else add(previousHeading,headings[i],leg.start,leg.start+leg.moveMs);
+      previousTime=legs[i].start;
+      previousHeading=headings[i];
+      continue;
+    }
     const d = lengths[i];
     while (legIndex + 1 < legs.length && d > legs[legIndex].to) legIndex++;
     const leg = legs[legIndex], profile = leg.profile;
@@ -533,8 +799,13 @@ export async function createSurfaceTravel({host,assetUrl,S,mobile,onPose,loadSca
 }
     const draw=(point,reportPose=true,ms=0)=>{
       resize(pose.hfov);
+      // The cabin travels with the passenger. Project both captures in the
+      // same cabin frame rather than crossing stationary ceilings and slabs.
+      // Navigation still receives the true interpolated world position.
       const cameraZ=point.z;
-      camera.position.set(point.x,point.y,cameraZ);
+      const riding=cabin && point.segment>=cabin.board && point.segment<cabin.land;
+      const renderZ=riding?points[point.segment].z:cameraZ;
+      camera.position.set(point.x,point.y,renderZ);
       const nextIndex=point.nextIndex||1,next=points[nextIndex],previous=points[nextIndex-1];
       const {yaw,pitch}=track.sample(ms);
       direction.set(Math.cos(yaw)*Math.cos(pitch),-Math.sin(yaw)*Math.cos(pitch),Math.sin(pitch));
@@ -560,17 +831,53 @@ export async function createSurfaceTravel({host,assetUrl,S,mobile,onPose,loadSca
       }
       const key=activeFrom+':'+activeTo;
       if(key!==projectorKey){applyPair(activeFrom,activeTo,stats);projectorKey=key;}
-      depthA.value=panoramas.get(activeFrom)?.depth||null;
-      depthB.value=panoramas.get(activeTo)?.depth||null;
+      const originalAZ=eyeA.z,originalBZ=eyeB.z;
+      if(riding){
+        eyeA.z=renderZ;
+        eyeB.z=renderZ;
+      }
+      if(!geometryPending && rangeWindow.some(needsRange))prepareRanges(rangeWindow,stats,true);
+      // A depth download can finish mid-flight. Introduce it gradually
+      // without holding the camera or restarting the photo transition.
+      const pa=panoramas.get(activeFrom),pb=panoramas.get(activeTo),now=performance.now();
+      depthUnits.value.set(pa?.depthUnit||0,pb?.depthUnit||0);
+      depthA.value=pa?.depth||null;
+      depthB.value=pb?.depth||null;
+      meshA.value=pa?.range?.texture||null;
+      meshB.value=pb?.range?.texture||null;
+      useMesh.value.set(meshA.value?1:0,meshB.value?1:0);
+      depthMix.value.set(meshA.value?Math.min(1,(now-pa.rangeReadyAt)/120):pa?.depth?(now-pa.depthReadyAt)/180:0,
+        meshB.value?Math.min(1,(now-pb.rangeReadyAt)/120):pb?.depth?(now-pb.depthReadyAt)/180:0);
       panoUniforms.uBlend.value=photoProgress===1?1:(photoProgress-blendStart)/(1-blendStart);
-      renderer.render(scene,camera);
+      // At a capture center this projector is the exact camera image. Use
+      // one cube lookup for the stationary turn instead of shading hidden walls.
+      const direct=cabin && point.segment===cabin.board && point.segmentProgress===0 &&
+        activeFrom===previous.id && !holdView.visible;
+      if(direct){
+        holdView.visible=true;
+        holdUniforms.uPhoto.value=pa.atlas;
+        holdUniforms.uPhotoYaw.value=captureYaw(activeFrom);
+        holdUniforms.uOpacity.value=1;
+      }
+      // A fully opaque instruction photo covers every pixel. Keep updating
+      // the camera and pose, but skip the obscured mesh and fill shaders.
+      const photoOnly=holdView.visible && holdUniforms.uOpacity.value===1;
+      const meshVisible=world.visible;
+      if(photoOnly){world.visible=false;background.visible=false;}
+      try{renderer.render(scene,camera);}
+      finally{
+        if(riding){eyeA.z=originalAZ;eyeB.z=originalBZ;}
+        if(direct)holdView.visible=false;
+        if(photoOnly){world.visible=meshVisible;background.visible=true;}
+      }
       if(stats.segmentHeadings.at(-1)?.vertex!==nextIndex)stats.segmentHeadings.push({vertex:nextIndex,yaw:flightPose.yaw,pitch:flightPose.pitch});
-      if(reportPose && onPose)onPose({...point,z:cameraZ},flightPose);
+      if(reportPose && onPose)onPose({...point,z:cameraZ,scanId:previous.id},flightPose);
     };
     // Compile and upload every route geometry while the stationary panorama still covers us.
     if(!compiled && renderer.compileAsync){await renderer.compileAsync(scene,camera);compiled=true;}
     stats.prepareMs=Math.round(performance.now()-begin);
     if(pose.turn)await pose.turn;
+    if(pose.control?.cancel)return ()=>{};
     // Match the panorama's rendered pose after its stationary turn. Even a
     // sub-degree difference looks like a kick when swapping full-screen views.
     const shown=pose.departureView?.();
@@ -586,17 +893,29 @@ export async function createSurfaceTravel({host,assetUrl,S,mobile,onPose,loadSca
     stats.targetFlightMs=track.duration/playbackRate;
     draw(at(0),false);
     el.style.display='block';
-    if(onStart)onStart({hfov:pose.hfov,
-      yaw:track.end.yaw*180/Math.PI,pitch:track.end.pitch*180/Math.PI});
+    // Loading the stationary scene changes the viewer's current scan.
+    // Reserve that work for the approach and give nearer photos priority.
+    let destinationStarted=false;
+    function prepareArrival(){
+      if(destinationStarted || !onStart)return;
+      destinationStarted=true;
+      onStart({hfov:pose.hfov,yaw:track.end.yaw*180/Math.PI,pitch:track.end.pitch*180/Math.PI});
+    }
+    if(!pose.flightId)prepareArrival();
     try{await new Promise((resolve,reject)=>{const animationStart=performance.now();let frames=0,elapsed=0,lastFrame=null,legIndex=0;
       const tick=now=>{try{if(lost)throw new Error('Surface renderer context lost');// A decode or GPU stall must not consume unseen camera travel on mobile.
         // Begin at rest even if loading the next panorama delayed the first frame.
-        if(lastFrame!==null)elapsed+=Math.min(50,Math.max(0,now-lastFrame))*motionRate;
+        if(pose.control?.cancel){resolve();return;}
+        if(pose.control?.paused){lastFrame=null;requestAnimationFrame(tick);return;}
+        if(lastFrame!==null)elapsed+=Math.min(50,Math.max(0,now-lastFrame))*(pose.control?.rate||playbackRate)*timeScale;
         lastFrame=now;
         const t=Math.min(1,elapsed/duration);
+        if(!destinationStarted && (1-t)*visibleDuration <= 1800*(pose.control?.rate||playbackRate))prepareArrival();
         while(legIndex+1<legs.length && legs[legIndex+1].start<=elapsed)legIndex++;
         const leg=legs[legIndex];
-        const point=at(leg.from+distanceAt(leg.profile,elapsed-leg.start));
+        const localMs=elapsed-leg.start;
+        const motionMs=timedStops?localMs*leg.profile.durationMs/leg.moveMs:localMs;
+        const point=at(localMs>=leg.moveMs?leg.to:leg.from+distanceAt(leg.profile,motionMs));
 
         const held=elapsed-leg.start-leg.moveMs;
         if(leg.holdMs>0 && held>=0 && leg.photoId!=null && !panoramas.has(leg.photoId)){
@@ -618,7 +937,7 @@ export async function createSurfaceTravel({host,assetUrl,S,mobile,onPose,loadSca
         }
         draw(point,true,t*track.duration);frames++;if(t<1)requestAnimationFrame(tick);else{stats.frames=frames;stats.flightMs=Math.round(now-animationStart);resolve();}
       }catch(error){reject(error);}};requestAnimationFrame(tick);});
-      return ()=>{el.style.display='none';panoramaBlobs.clear();if(onPose)onPose(null);};
+      return ()=>{if(pose.flightId)meshGeneration++;el.style.display='none';panoramaBlobs.clear();if(onPose)onPose(null);};
     }catch(error){el.style.display='none';if(onPose)onPose(null);throw error;}
   }
   return{flyRoute,capturePose,measureRoute,warmStart};

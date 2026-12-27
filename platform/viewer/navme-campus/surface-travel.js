@@ -63,25 +63,28 @@ export async function createSurfaceTravel({host,assetUrl,S,mobile,onPose,loadSca
   const camera=new THREE.PerspectiveCamera(60,1,.03,1500);camera.up.set(0,0,1);
   const panoramaBlobs=new Map(),panoramas=new Map(),faceNames=['f','r','b','l','u','d'];
   const panoUniforms={uNavA:{value:null},uNavB:{value:null},uYawA:{value:0},uYawB:{value:0},uBlend:{value:0}};
-  const cubeCoordinates=`
-    vec2 cubeUV(float yaw,vec3 d){
-      float c=cos(yaw),s=sin(yaw);d=vec3(c*d.x-s*d.y,s*d.x+c*d.y,d.z);
-      vec3 a=abs(d);float face,z;vec2 p;
-      if(a.x>=a.y&&a.x>=a.z){if(d.x>0.){face=0.;z=d.x;p=vec2(-d.y,d.z);}else{face=2.;z=-d.x;p=vec2(d.y,d.z);}}
-      else if(a.y>=a.z){if(d.y<0.){face=1.;z=-d.y;p=vec2(-d.x,d.z);}else{face=3.;z=d.y;p=vec2(d.x,d.z);}}
-      else{if(d.z>0.){face=4.;z=d.z;p=vec2(-d.y,-d.x);}else{face=5.;z=-d.z;p=vec2(-d.y,d.x);}}
-      p/=max(z,.00001);vec2 uv=clamp(vec2((p.x+1.)*.5,(1.-p.y)*.5),vec2(.001),vec2(.999));
-      return (vec2(mod(face,3.),floor(face/3.))+uv)/vec2(3.,2.);
+  // Sample a continuous direction across face boundaries. WebGL cube order
+  // is right, left, up, down, front, back with the image rows unflipped.
+  const panoGLSL=`
+    uniform samplerCube uNavA,uNavB;
+    uniform float uYawA,uYawB,uBlend;
+    vec3 navCube(samplerCube photo,float yaw,vec3 d){
+      float c=cos(yaw),s=sin(yaw);
+      return textureCube(photo,vec3(-s*d.x-c*d.y,d.z,c*d.x-s*d.y)).rgb;
     }
   `;
-  const panoGLSL=`
-    uniform sampler2D uNavA,uNavB;uniform float uYawA,uYawB,uBlend;
-    ${cubeCoordinates}
-    vec3 navCube(sampler2D atlas,float yaw,vec3 d){return texture2D(atlas,cubeUV(yaw,d)).rgb;}
+  const depthGLSL=`
+    uniform sampler2D depthA,depthB;
+    uniform vec2 depthMix;
+    float scanRange(sampler2D depthMap,vec3 ray){
+      vec2 uv=vec2(fract(.5+atan(-ray.y,ray.x)/6.2831853),acos(clamp(ray.z,-1.,1.))/3.14159265);
+      return dot(texture2D(depthMap,uv).rg,vec2(255.,65280.))*.01;
+    }
   `;
   const eyeA=new THREE.Vector3(),eyeB=new THREE.Vector3();
   const depthA={value:null},depthB={value:null};
-  const projectorUniforms={...panoUniforms,depthA,depthB,eyeA:{value:eyeA},eyeB:{value:eyeB}};
+  const depthMix={value:new THREE.Vector2()};
+  const projectorUniforms={...panoUniforms,depthA,depthB,depthMix,eyeA:{value:eyeA},eyeB:{value:eyeB}};
   const flightMaterial=new THREE.ShaderMaterial({
     uniforms:projectorUniforms,side:THREE.DoubleSide,
     vertexShader:`varying vec3 point;void main(){
@@ -89,46 +92,88 @@ export async function createSurfaceTravel({host,assetUrl,S,mobile,onPose,loadSca
     }`,
     fragmentShader:`${panoGLSL} uniform vec3 eyeA,eyeB;varying vec3 point;
 
-      uniform sampler2D depthA,depthB;
-      float confidence(sampler2D depthMap, vec3 delta, vec3 normal){
+      ${depthGLSL}
+      float confidence(sampler2D depthMap, vec3 delta, vec3 normal, float ready){
         float distanceToScan=max(length(delta),0.001);
         vec3 ray=delta/distanceToScan;
-        vec2 uv=vec2(fract(0.5+atan(-ray.y,ray.x)/6.2831853),acos(clamp(ray.z,-1.,1.))/3.14159265);
-        vec2 packedDepth=texture2D(depthMap,uv).rg;
-        float measured=dot(packedDepth,vec2(255.,65280.))*.01;
+        float measured=scanRange(depthMap,ray);
         float incidence=abs(dot(normal,ray));
-        float facing=smoothstep(.015,.10,incidence);
-        if(measured<.01)return facing;
+        float facing=mix(.08,1.,smoothstep(.015,.22,incidence));
+        if(measured<.01 || ready<=0.)return facing;
         float tolerance=.16+.035*distanceToScan;
-        return facing*(1.-smoothstep(tolerance,2.*tolerance,abs(measured-distanceToScan)));
+        // A nearer measured surface occludes this point. A farther sample
+        // can also mean the low-resolution depth map missed a thin edge.
+        float error=distanceToScan-measured;
+        float visibility=1.-smoothstep(tolerance,2.*tolerance,error);
+        float agreement=1.-smoothstep(tolerance,3.*tolerance,-error);
+        float reliability=mix(.025,1.,visibility*mix(.3,1.,agreement));
+        return facing*mix(1.,reliability,smoothstep(0.,1.,ready));
       }
       void main(){
-        vec3 normal=normalize(cross(dFdx(point),dFdy(point)));
-        float a=confidence(depthA,point-eyeA,normal)*(1.-uBlend);
-        float b=confidence(depthB,point-eyeB,normal)*uBlend;
-        if(a+b<.09 || distance(cameraPosition,point)<.25)discard;
-        gl_FragColor=vec4((a*navCube(uNavA,uYawA,point-eyeA)+b*navCube(uNavB,uYawB,point-eyeB))/(a+b),1.);
+        vec3 n=cross(dFdx(point),dFdy(point));
+        vec3 normal=n/max(length(n),1.e-10);
+        vec3 da=point-eyeA,db=point-eyeB;
+        float a=confidence(depthA,da,normal,depthMix.x);
+        float b=confidence(depthB,db,normal,depthMix.y);
+        // Reliability selects the texture, never the wall's coverage.
+        // Ease the handoff to shorten double edges while preserving both
+        // exact capture views and the independently timed camera track.
+        float t=smoothstep(0.,1.,uBlend);
+        float weight=t*b/((1.-t)*a+t*b);
+        vec3 color=mix(navCube(uNavA,uYawA,da),navCube(uNavB,uYawB,db),weight);
+        if(distance(cameraPosition,point)<.25)discard;
+        gl_FragColor=vec4(color,1.);
       }`
   });
   const bgUniforms={...projectorUniforms,
     uForward:{value:new THREE.Vector3()},uRight:{value:new THREE.Vector3()},uUp:{value:new THREE.Vector3()},uTan:{value:new THREE.Vector2()}};
   const background=new THREE.Mesh(new THREE.PlaneGeometry(2,2),new THREE.ShaderMaterial({
-    uniforms:bgUniforms,depthWrite:false,depthTest:false,
+    // Draw last at the far plane so only missing mesh pixels need repair.
+    uniforms:bgUniforms,depthWrite:false,depthTest:true,
     vertexShader:'varying vec2 vScreen;void main(){vScreen=position.xy;gl_Position=vec4(position.xy,1.,1.);}',
     fragmentShader:`varying vec2 vScreen;uniform vec3 uForward,uRight,uUp;uniform vec2 uTan;
       ${panoGLSL}
+      ${depthGLSL}
+      uniform vec3 eyeA,eyeB;
+      // Estimate distance along the moving camera ray from a scan's radial
+      // depth. Reject silhouettes where the second sample disagrees.
+      vec2 fillRange(sampler2D mapDepth,vec3 offset,vec3 ray,float ready){
+        if(ready<=0.)return vec2(0.);
+        float r=scanRange(mapDepth,ray);
+        float alongRay=dot(offset,ray);
+        float lateral2=max(0.,dot(offset,offset)-alongRay*alongRay);
+        float t=sqrt(max(0.,r*r-lateral2))-alongRay;
+        if(r<=0. || t<.25)return vec2(0.);
+        vec3 v=offset+ray*t;
+        float refined=scanRange(mapDepth,v/max(length(v),.001));
+        float hit=sqrt(max(0.,refined*refined-lateral2))-alongRay;
+        if(hit<.25 || refined*refined<=lateral2)return vec2(0.);
+        float stable=1.-smoothstep(.08,.35,abs(refined-r)/max(r,.01));
+        return vec2(hit,stable*smoothstep(0.,1.,ready));
+      }
       void main(){
         vec3 ray=normalize(uForward+uRight*vScreen.x*uTan.x+uUp*vScreen.y*uTan.y);
-        gl_FragColor=vec4(mix(navCube(uNavA,uYawA,ray),navCube(uNavB,uYawB,ray),uBlend),1.);
+        vec3 da=cameraPosition-eyeA,db=cameraPosition-eyeB;
+        vec2 a=fillRange(depthA,da,ray,depthMix.x);
+        vec2 b=fillRange(depthB,db,ray,depthMix.y);
+        float t=smoothstep(0.,1.,uBlend);
+        vec2 w=vec2(a.y*(1.-t),b.y*t);
+        // Both photos must project onto the same estimated world point.
+        // With no reliable depth, fall back continuously to distant scenery.
+        float invRange=dot(w,vec2(1.))/max(dot(w,vec2(a.x,b.x)),.001);
+        invRange*=smoothstep(0.,.45,w.x+w.y);
+        vec3 ca=navCube(uNavA,uYawA,ray+da*invRange);
+        vec3 cb=navCube(uNavB,uYawB,ray+db*invRange);
+        gl_FragColor=vec4(mix(ca,cb,(w.y+.1*t)/(w.x+w.y+.1)),1.);
       }`
   }));
-  background.frustumCulled=false;background.renderOrder=-1000;scene.add(background);
+  background.frustumCulled=false;background.renderOrder=1000;scene.add(background);
   // Show an instruction photo at rest even when its scanner was beside the path.
   const holdUniforms={...bgUniforms,uPhoto:{value:null},uPhotoYaw:{value:0},uOpacity:{value:0}};
   const holdView=new THREE.Mesh(background.geometry,new THREE.ShaderMaterial({
     uniforms:holdUniforms,transparent:true,depthTest:false,depthWrite:false,
     vertexShader:background.material.vertexShader,
-    fragmentShader:`varying vec2 vScreen;uniform sampler2D uPhoto;uniform float uPhotoYaw,uOpacity;
+    fragmentShader:`varying vec2 vScreen;uniform samplerCube uPhoto;uniform float uPhotoYaw,uOpacity;
       uniform vec3 uForward,uRight,uUp;uniform vec2 uTan;${panoGLSL}
       void main(){
         vec3 ray=uForward+uRight*vScreen.x*uTan.x+uUp*vScreen.y*uTan.y;
@@ -173,25 +218,35 @@ export async function createSurfaceTravel({host,assetUrl,S,mobile,onPose,loadSca
         const image=await createImageBitmap(blob,{resizeWidth:3*faceSize,resizeHeight:2*faceSize});
 
         stats.panoramaDownloadBytes=(stats.panoramaDownloadBytes||0)+blob.size;
-        const photo=cachePanorama(id,image,faceSize);
-        photo.atlas.addEventListener('dispose',()=>image.close());
-        return photo;
+        const faces=makeFaces(faceSize);
+        try{
+          faces.forEach((face,i)=>face.getContext('2d').drawImage(image,
+            i%3*faceSize,Math.floor(i/3)*faceSize,faceSize,faceSize,0,0,faceSize,faceSize));
+        }finally{image.close();}
+        return cachePanorama(id,faces,faceSize);
       }
     }
     const blobs=await warmPanorama(id,stats);
-    const canvas=document.createElement('canvas');canvas.width=3*faceSize;canvas.height=2*faceSize;const ctx=canvas.getContext('2d');
-    for(let i=0;i<6;i++){await drawFace(ctx,blobs[i],(i%3)*faceSize,Math.floor(i/3)*faceSize,faceSize);}
-    return cachePanorama(id,canvas,faceSize);
+    const faces=makeFaces(faceSize);
+    for(let i=0;i<6;i++)await drawFace(faces[i].getContext('2d'),blobs[i],0,0,faceSize);
+    return cachePanorama(id,faces,faceSize);
   }
-  function cachePanorama(id,image,faceSize){
-    const atlas=new THREE.Texture(image);atlas.needsUpdate=true;atlas.flipY=false;atlas.anisotropy=Math.min(4,renderer.capabilities.getMaxAnisotropy());
-    const result={atlas,faceSize,bytes:Math.ceil(image.width*image.height*4*4/3)};panoramas.set(id,result);
+  function makeFaces(size){
+    return faceNames.map(()=>{const face=document.createElement('canvas');face.width=face.height=size;return face;});
+  }
+  function cachePanorama(id,faces,faceSize){
+    const [front,right,back,left,up,down]=faces;
+    const atlas=new THREE.CubeTexture([right,left,up,down,front,back]);
+    atlas.flipY=false;atlas.generateMipmaps=true;atlas.minFilter=THREE.LinearMipmapLinearFilter;
+    atlas.anisotropy=Math.min(4,renderer.capabilities.getMaxAnisotropy());
+    atlas.needsUpdate=true;
+    const result={atlas,faceSize,bytes:6*faceSize*faceSize*4*4/3};panoramas.set(id,result);
     if(loadScanDepth && !S[id]?.source)loadScanDepth(id,false).then(({d,W,H})=>{
       if(panoramas.get(id)!==result)return;
       const bytes=new Uint8Array(d.length*2);
       for(let i=0;i<d.length;i++){bytes[2*i]=d[i]&255;bytes[2*i+1]=d[i]>>>8;}
       const depth=new THREE.DataTexture(bytes,W,H,THREE.RGFormat,THREE.UnsignedByteType);
-      depth.needsUpdate=true;result.depth=depth;
+      depth.needsUpdate=true;result.depth=depth;result.depthReadyAt=performance.now();
       atlas.addEventListener('dispose',()=>depth.dispose());
     }).catch(()=>{});
     return result;
@@ -560,8 +615,12 @@ export async function createSurfaceTravel({host,assetUrl,S,mobile,onPose,loadSca
       }
       const key=activeFrom+':'+activeTo;
       if(key!==projectorKey){applyPair(activeFrom,activeTo,stats);projectorKey=key;}
-      depthA.value=panoramas.get(activeFrom)?.depth||null;
-      depthB.value=panoramas.get(activeTo)?.depth||null;
+      // A depth download can finish mid-flight. Introduce it gradually
+      // without holding the camera or restarting the photo transition.
+      const pa=panoramas.get(activeFrom),pb=panoramas.get(activeTo),now=performance.now();
+      depthA.value=pa?.depth||null;
+      depthB.value=pb?.depth||null;
+      depthMix.value.set(pa?.depth?(now-pa.depthReadyAt)/180:0,pb?.depth?(now-pb.depthReadyAt)/180:0);
       panoUniforms.uBlend.value=photoProgress===1?1:(photoProgress-blendStart)/(1-blendStart);
       renderer.render(scene,camera);
       if(stats.segmentHeadings.at(-1)?.vertex!==nextIndex)stats.segmentHeadings.push({vertex:nextIndex,yaw:flightPose.yaw,pitch:flightPose.pitch});
