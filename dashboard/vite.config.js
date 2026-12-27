@@ -209,7 +209,8 @@ function spaWayfindingDevFallbackPlugin() {
         const pathOnly = raw.split('?')[0];
         const home = pathOnly === '/' || pathOnly === '/index.html';
         const shortUncc = pathOnly === '/uncc' || pathOnly === '/uncc/';
-        const shortUncCharlotte = pathOnly === '/unc-charlotte' || pathOnly === '/unc-charlotte/';
+        // A direct visit to a shared POI link must load the same viewer as the campus home.
+        const shortUncCharlotte = /^\/unc-charlotte(?:\/[^/.]+)?\/?$/.test(pathOnly);
         if (!['GET','HEAD'].includes(req.method) || !(home || shortUncc || shortUncCharlotte || pathOnly === '/wayfinding' || pathOnly.startsWith('/wayfinding/'))) return next();
         const suffix = home || shortUncc || shortUncCharlotte || pathOnly === '/wayfinding' || pathOnly === '/wayfinding/' ? 'index.html' : pathOnly.slice('/wayfinding/'.length);
         const file = path.resolve(viewerDir, suffix);

@@ -31,7 +31,7 @@ test('local entry pages bootstrap against the same-origin API proxy and retain d
     const middleware = [];
     cfg.plugins.find(plugin => plugin.name === 'spa-wayfinding-dev-fallback')
       .configureServer({ middlewares: { use: fn => middleware.push(fn) } });
-    for (const pathname of ['/', '/wayfinding/', '/unc-charlotte', '/uncc']) {
+    for (const pathname of ['/', '/wayfinding/', '/unc-charlotte', '/unc-charlotte/union-theatre', '/unc-charlotte/union-theater', '/uncc']) {
       let body;
       const req = { url: pathname + '?to=library#meeting-point', method: 'GET' };
       const res = { setHeader() {}, end(value) { body = value.toString(); } };

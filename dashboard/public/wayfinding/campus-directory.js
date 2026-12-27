@@ -7,11 +7,11 @@ window.CampusDirectory = (() => {
     ['mebane building','Mebane Hall',/^mebane\s+building$/i],
     ['woodward building','Woodward Hall',/^woodward building$/i],
     ['friday building','Friday Building',/^friday building$/i],
-    ['lynch hall','Lynch Hall',/^lynch hall(?: residence)?$/i],
+    ['lynch hall','Lynch Hall',/^(?:hostel - )?lynch hall(?: residence)?$/i],
     ['atkins library','J. Murrey Atkins Library',/\batkins library$/i],
   ];
   const landmarks = [
-    ['Hostel - Lynch Hall', /^lynch hall(?: residence)?$/i, 'building2'],
+    ['Lynch Hall', /^(?:hostel - )?lynch hall(?: residence)?$/i, 'building2'],
     ['J. Murrey Atkins Library', /\batkins library$/i, 'book-open'],
   ];
   const normalize = text => String(text || '').normalize('NFKD').toLowerCase()
@@ -47,7 +47,7 @@ window.CampusDirectory = (() => {
     [/atm/i,'ATM','payments','map-pin'],
     [/parking|union deck/i,'Parking','local_parking','map-pin'],
     [/department|education|advising|language resource/i,'Academics','school','building2'],
-    [/urec |theatre|gaming/i,'Recreation','sports_basketball','map-pin'],
+    [/urec |theat(?:er|re)|gaming/i,'Recreation','sports_basketball','map-pin'],
   ];
   function kind(p) {
     return types.find(([pattern])=>pattern.test(p.base_name || p.name))?.slice(1) || ['Campus services','place','map-pin'];
@@ -75,68 +75,55 @@ window.CampusDirectory = (() => {
   function withoutRoomSuffix(name) {
     return String(name || '').replace(/\s+[·–—-]\s*Room\s+\d+[A-Z]?\s*$/i, '').trim();
   }
-  function placeName(p) {
-    return withoutRoomSuffix(fullPlaceName(p));
+  // Only normalize visitor copy. The authored name remains searchable.
+  function americanEnglish(text) {
+    return String(text ?? '')
+      .replace(/\bground([ -])floor\b/gi, (word, space) => (word.startsWith('G') ? 'First' : 'first') + space + word.slice(-5))
+      .replace(/\b(Theat|theat|Cent|cent)re(s?)\b/g, '$1er$2')
+      .replace(/\bLift(s?)\b/g, 'Elevator$1')
+      .replace(/\bHostel - Lynch Hall\b/i, 'Lynch Hall');
   }
-  // The Mebane viewpoints were checked against signed corridors in the campus tour.
+  function placeName(p) {
+    return americanEnglish(withoutRoomSuffix(fullPlaceName(p)));
+  }
   const reviewedFloors = new Map([
-    ['dept-counseling-entry','Second floor'],
-    ['dept-educational-leadership','Second floor'],
-    ['mebane-center-stem-education','Second floor'],
-    ['mebane-education-deans-office','Second floor'],
-    ['dept-special-education-child-development','Third floor'],
-    ['dept-reading-elementary-education','Third floor'],
-    ['dept-middle-secondary-k12-education','Third floor'],
-    ['dept-languages-cultures-translation','Fourth floor'],
-    ['mebane-language-resource-center','Fourth floor'],
-    ['urec-swimming-pool','First floor'],
-    // UREC tour levels are matched within this building to the pool and main court levels.
-    ['urec-free-weights','First floor'],
-    ['urec-strength-machines','First floor'],
-    ['urec-gym','Second floor'],
-    ['urec-cardio-treadmills','Second floor'],
-    ['urec-basketball-courts','Third floor'],
-    ['urec-multi-use-courts','Third floor'],
-    ['urec-table-tennis','Third floor'],
-    ['student-union-dining-area-wendys','Ground floor'],
-    ['d1293e13-66f8-4800-8d47-140f9d5c9f21','Ground floor'],
+    ['student-union-dining-area-wendys','First floor'],
+    ['d1293e13-66f8-4800-8d47-140f9d5c9f21','First floor'],
     // These Student Union pins align with the registered L1 and L2 floor plans.
-    ['2b354a40-681c-4c06-8b75-af5fedb8b4d0','Ground floor'],
-    ['2c713c94-aa4a-48ed-83a1-5821b4ad1eb7','Ground floor'],
-    ['5fc16906-2bd1-477e-8f33-d81509568b5d','Ground floor'],
-    ['0e23010e-a039-4b9b-92cb-8acdb76940ec','Ground floor'],
-    ['89bf4937-2cd8-4b21-a4bc-85757c1faef2','Ground floor'],
-    ['e1149fa8-297e-4092-8216-79e03e083dc4','Ground floor'],
+    ['2b354a40-681c-4c06-8b75-af5fedb8b4d0','First floor'],
+    ['2c713c94-aa4a-48ed-83a1-5821b4ad1eb7','First floor'],
+    ['5fc16906-2bd1-477e-8f33-d81509568b5d','First floor'],
+    ['0e23010e-a039-4b9b-92cb-8acdb76940ec','First floor'],
+    ['89bf4937-2cd8-4b21-a4bc-85757c1faef2','First floor'],
+    ['e1149fa8-297e-4092-8216-79e03e083dc4','First floor'],
     ['f678a998-18a0-4453-bff4-33a91f209386','Second floor'],
-    // Same CHHS level as the first-floor lobby, with a reviewed advising entrance and Room 161.
-    ['89bd857d-3afb-4bf6-b1f3-69552c3f2fe2','First floor'],
-    ['fe595ec7-e307-4c9b-a3c0-2e575fb9471a','First floor'],
   ]);
   function placeFloor(p) {
+    if (building(p) !== 'student union') return '';
     const reviewed = reviewedFloors.get(p.id);
     if (reviewed) return reviewed;
-    if (building(p) === 'student union') {
-      // The reviewed Student Union label plans place these destinations by level.
-      const name = normalize(p.base_name || p.name);
-      const publishedName = normalize(fullPlaceName({...p,name:p.base_name || p.name}));
-      if (/\bfirst floor elevator lobby\b/.test(name) ||
-          /\b(starbucks|barnes and noble|barnes noble|shake smart|wendys|niner tech|ninertech|union theat(?:er|re)|norms|market|half moon empanadas)\b/.test(publishedName))
-        return 'Ground floor';
-      if (/\b(second floor elevator lobby|social 704|center for student involvement|leadership community engagement|reservations event services|niner nest)\b/.test(publishedName) ||
-          /\b(?:meeting room (?:200|250|26[0-7])|student union room 260)\b/.test(publishedName))
-        return 'Second floor';
-      if (/\b(third floor elevator lobby|meeting room 340[a-i]?)\b/.test(publishedName))
-        return 'Third floor';
-      if (/\besports gaming arena\b/.test(publishedName)) return 'Mezzanine';
-    }
-    return p.authoredFloor || '';
+    // The reviewed Student Union label plans place these destinations by level.
+    const name = normalize(p.base_name || p.name);
+    const room = /^([123])\d{2}[a-z]?\b/.exec(name);
+    if (room) return ['First floor', 'Second floor', 'Third floor'][Number(room[1])-1];
+    const publishedName = normalize(fullPlaceName({...p,name:p.base_name || p.name}));
+    if (/\bfirst floor elevator lobby\b/.test(name) ||
+        /\b(starbucks|barnes and noble|barnes noble|shake smart|wendys|niner tech|ninertech|union theat(?:er|re)|norms|market|half moon empanadas)\b/.test(publishedName))
+      return 'First floor';
+    if (/\b(second floor elevator lobby|social 704|center for student involvement|leadership community engagement|reservations event services|niner nest)\b/.test(publishedName) ||
+        /\b(?:meeting room (?:200|250|26[0-7])|student union room 260)\b/.test(publishedName))
+      return 'Second floor';
+    if (/\b(third floor elevator lobby|meeting room 340[a-i]?)\b/.test(publishedName))
+      return 'Third floor';
+    if (/\besports gaming arena\b/.test(publishedName)) return 'Mezzanine';
+    return window.WFFloorLabels.format(p.authoredFloor || '');
   }
   function locationDetail(p) {
     if (p.id === 'dept-biological-sciences-entry' || p.id === 'dept-economics-entry')
       return 'Building entrance';
     if (buildings.some(([,,pattern])=>pattern.test((p.base_name || p.name || '').trim())) &&
         !/^101 CHHS$/i.test(p.base_name || p.name)) return 'Building overview';
-    return placeFloor(p) || 'Floor unverified';
+    return placeFloor(p);
   }
   function index(pois) {
     const rows = pois.map(p=>{
@@ -145,7 +132,7 @@ window.CampusDirectory = (() => {
       const name = p.base_name || p.name;
       const alias = /starbucks/i.test(name) ? 'coffee cafe' : /barnes/i.test(name) ? 'bookstore' :
         /elevator/i.test(name) ? 'lift' : /atm/i.test(name) ? 'cash' : '';
-      const text = normalize([name,p.name,fullTitle,p.code,p.category,p.tagsText,kind(p)[0],alias].join(' '));
+      const text = normalize([name,p.name,fullTitle,americanEnglish(fullTitle),p.code,p.category,p.tagsText,kind(p)[0],alias].join(' '));
       return {p,title,text};
     });
     const fuzzy = new Fuse(rows,{keys:['text'],threshold:.28,ignoreLocation:true});
@@ -161,5 +148,5 @@ window.CampusDirectory = (() => {
       return hits.sort((a,b)=>rank(a)-rank(b)).slice(0,limit).map(r=>r.p);
     };
   }
-  return {buildings,landmarks,building,nearby,kind,placeName,withoutRoomSuffix,placeFloor,locationDetail,index};
+  return {americanEnglish,buildings,landmarks,building,nearby,kind,placeName,withoutRoomSuffix,placeFloor,locationDetail,index};
 })();

@@ -411,10 +411,6 @@ body #overviewDirectory .directory-search input:focus-visible{outline:none;box-s
 .facility-search{flex:none;border:1px solid var(--line);border-radius:10px;background:var(--bg)}
 .facility-search:focus-within{outline:2px solid var(--blue)}
 #ui .facility-search #facSearchInput{width:100%;padding:10px 12px;border:0;background:transparent;color:var(--txt);font-size:var(--fs);outline:none;box-shadow:none}
-#ui #btnCampusLocate{display:none}
-body.visitor-campus.overview-directory-visible:not(.dir):not(.overview-raised):not(.overview-dragging) #ui #btnCampusLocate{
-  display:grid;place-items:center;color:var(--blue);background:var(--bg)
-}
 
 /* Keep suggestions in the visible part of a phone above the software keyboard. */
 body.compact-results.ac-open.dir #ui :is(#chipsWrap,#btnAddDestination){display:none}

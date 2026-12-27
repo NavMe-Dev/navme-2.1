@@ -76,7 +76,7 @@ if(WFQuery().get("mp")==="1"){
 <script>if(WFQuery().get("mp")!=="1")document.write('<link rel="stylesheet" href="https://js.arcgis.com/4.34/esri/themes/light/main.css">');</script>
 <link rel="stylesheet" href="dev.css">
 <link rel="stylesheet" href="ui.css?v=arrival-width3">
-<link rel="stylesheet" href="visitor.css?v=routebar2">
+<link rel="stylesheet" href="visitor.css?v=us-floors1">
 <!-- open-source libs loaded BEFORE the ArcGIS AMD loader so their UMD wrappers attach to window -->
 <script>if(WFQuery().get("mp")!=="1")document.write('<script src="vendor/ngraph.graph.min.js"><\/script><script src="vendor/ngraph.path.min.js"><\/script><script src="vendor/turf.min.js"><\/script>');</script>
 <script src="vendor/fuse.min.js"></script>
@@ -207,7 +207,6 @@ if(WFQuery().get("mp")==="1"){
       </button>
       <div id="floorList" class="fp-list" role="radiogroup" aria-label="Floor" data-i18n-aria-label="viewer.floor"></div>
     </div>
-    <button type="button" id="btnCampusLocate" class="fab" aria-label="Locate me" data-i18n-aria-label="viewer.locateMe"><span class="ms" aria-hidden="true">my_location</span></button>
     <button id="btnDollhouse" class="dollhouse-toggle dimension-toggle" aria-label="Show 2D map" title="Show 2D map"><span class="ms">2D</span></button>
     <button id="btnMe" class="fab me" aria-label="Your location" data-i18n-aria-label="viewer.yourLocation"><span class="ms">my_location</span></button>
     <div class="fabgroup zoomg">
@@ -233,22 +232,22 @@ if(WFQuery().get("mp")==="1"){
     <label class="tog"><span class="ms">hub</span><span data-i18n="viewer.debugGraph">Debug: sweep graph</span><input type="checkbox" id="togGraph"><i></i></label>
     <div class="pophead sm" data-i18n="viewer.map3dLayers">3D layers</div>
     <label class="tog"><span class="ms">domain</span><span data-i18n="viewer.hideShell">Hide 3D structure (glass building)</span><input type="checkbox" id="togHideShell"><i></i></label>
-    <label class="tog"><span class="ms">location_city</span><span data-i18n="viewer.hideOsmBlocks">Hide 3D map buildings (grey blocks)</span><input type="checkbox" id="togHideOsmBlocks"><i></i></label>
+    <label class="tog"><span class="ms">location_city</span><span data-i18n="viewer.hideOsmBlocks">Hide 3D map buildings (gray blocks)</span><input type="checkbox" id="togHideOsmBlocks"><i></i></label>
     <label class="tog"><span class="ms">view_in_ar</span><span data-i18n="viewer.hideMesh">Hide mesh (Matterpak)</span><input type="checkbox" id="togHideMesh"><i></i></label>
     <label class="tog"><span class="ms">photo_camera</span><span data-i18n="viewer.realMesh">Real mesh (Matterpak photos)</span><input type="checkbox" id="togRealMesh"><i></i></label>
     <label class="tog"><span class="ms">apartment</span><span data-i18n="viewer.solidBuildings">3D buildings (solid)</span><input type="checkbox" id="togSolidBuildings"><i></i></label>
     <div class="meshEdgeRow">
-      <div class="pophead sm" data-i18n="viewer.meshBorderColor">Mesh border colour</div>
-      <div class="swatches" id="meshEdgeSwatches" role="group" aria-label="Mesh border colour">
+      <div class="pophead sm" data-i18n="viewer.meshBorderColor">Mesh border color</div>
+      <div class="swatches" id="meshEdgeSwatches" role="group" aria-label="Mesh border color">
         <button type="button" class="swatch live" id="meshEdgeLive" data-rgb="110,110,120" disabled
-          style="background:linear-gradient(135deg,#9aa,#889,#a98)" aria-label="Live colour (from scan)"
-          data-i18n-aria-label="viewer.meshBorderLive" aria-pressed="false" title="Loading scan colour…"></button>
-        <button type="button" class="swatch on" data-rgb="110,110,120" style="background:rgb(110,110,120)" aria-label="Grey" aria-pressed="true"></button>
+          style="background:linear-gradient(135deg,#9aa,#889,#a98)" aria-label="Live color (from scan)"
+          data-i18n-aria-label="viewer.meshBorderLive" aria-pressed="false" title="Loading scan color…"></button>
+        <button type="button" class="swatch on" data-rgb="110,110,120" style="background:rgb(110,110,120)" aria-label="Gray" aria-pressed="true"></button>
         <button type="button" class="swatch" data-rgb="25,116,210" style="background:rgb(25,116,210)" aria-label="Navy blue" aria-pressed="false"></button>
         <button type="button" class="swatch" data-rgb="249,171,0" style="background:rgb(249,171,0)" aria-label="Amber" aria-pressed="false"></button>
         <button type="button" class="swatch" data-rgb="0,191,165" style="background:rgb(0,191,165)" aria-label="Teal" aria-pressed="false"></button>
         <button type="button" class="swatch" data-rgb="255,255,255" style="background:rgb(255,255,255)" aria-label="White" aria-pressed="false"></button>
-        <input type="color" id="meshEdgeCustom" class="swatch-custom" value="#6e6e78" aria-label="Custom border colour" data-i18n-aria-label="viewer.meshBorderCustom">
+        <input type="color" id="meshEdgeCustom" class="swatch-custom" value="#6e6e78" aria-label="Custom border color" data-i18n-aria-label="viewer.meshBorderCustom">
       </div>
       <div class="ctrl-label sm"><span data-i18n="viewer.meshBorderIntensity">Border intensity</span><span id="meshEdgeIntensityVal">80%</span></div>
       <input type="range" id="meshEdgeIntensity" min="0" max="100" value="80" aria-label="Mesh border intensity" data-i18n-aria-label="viewer.meshBorderIntensity">
@@ -465,7 +464,7 @@ if(WFQuery().get("mp")==="1"){
 <script src="wf_debug.js?v=20260930access2"></script>
 <script>if(WFQuery().get("mp")!=="1")document.write('<script src="wf_mesh_overlay.js?v=20261005overlay8"><\/script>');</script>
 <script src="content-translations.js?v=1"></script>
-<script>document.write('<script src="'+(WFQuery().get("mp")==="1"?'mp_app.js?v=content-languages1':'app.js?v=campus-directory7')+'"><\/script>');</script>
+<script>document.write('<script src="'+(WFQuery().get("mp")==="1"?'mp_app.js?v=us-floors1':'app.js?v=campus-directory7')+'"><\/script>');</script>
 <script src="venue_info.js?v=20261024sidebar1"></script>
 <script src="category_markers.js?v=20261026alldollhouse1"></script>
 <script src="journey-preview.js?v=1"></script>
@@ -475,8 +474,10 @@ if(WFQuery().get("mp")==="1"){
 <script src="threed_nav.js?v=arrival-replay1"></script>
 <script src="wf_chat.js?v=20261116nofloors1"></script>
 <script src="explore.js?v=20261116nofloors1"></script>
-<script src="campus-directory.js?v=campus-buildings2"></script>
-<script src="ui.js?v=routebar2"></script>
+<script src="floor-labels.js"></script>
+<script src="us-units.js"></script>
+<script src="campus-directory.js?v=us-floors1"></script>
+<script src="ui.js?v=us-floors1"></script>
 <script src="weather.js?v=20261116nochipmenu1"></script>
 </body>
 </html>

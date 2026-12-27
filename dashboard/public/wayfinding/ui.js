@@ -30,6 +30,9 @@ function wfDbg(level, source, message, meta) {
     if (p.names) p.name = localized(p.names, p.base_name);
     if (p.descriptions) p.description = localized(p.descriptions, p.base_description);
     p.name=plain(p.name);p.description=plain(p.description);
+    if (isCampus() && (window.WFi18n?.getLocale?.() || 'en') === 'en') {
+      p.name = directory.americanEnglish(p.name);
+    }
   }
   const CAT_BASE = {
     room: { icon: "meeting_room", color: [26, 115, 232], labelKey: "viewer.catRoom" },
@@ -68,10 +71,13 @@ function wfDbg(level, source, message, meta) {
     const locale = window.WFi18n?.getLocale?.() || 'en';
     const translated = !/^en/i.test(locale) && p.names?.[locale];
     if (!isCampus()) return translated || p.display_name || p.name;
-    if (translated || p._remote) return directory.withoutRoomSuffix(translated || p.display_name || p.name);
+    if (translated) return directory.withoutRoomSuffix(translated);
+    if (p._remote) return directory.americanEnglish(directory.withoutRoomSuffix(p.display_name || p.name));
     return directory.placeName(p);
   }
   const visitorFloor = p => isCampus() ? directory.placeFloor(p) : wf.floorLabel(p.floor);
+  const campusLocation = (building, p) =>
+    [campusLabel(building[0], building[1]), uiText(directory.locationDetail(p))].filter(Boolean).join(" \u00b7 ");
   const campusLabel = (key, fallback) => {
     const locale = window.WFi18n?.getLocale?.() || 'en';
     return locale === 'en' ? fallback : (catNamesByKey[key]?.[locale] || fallback);
@@ -194,7 +200,10 @@ function wfDbg(level, source, message, meta) {
   function directoryResult(p, distance, preview = true) {
     const [kind,icon] = isCampus() ? directory.kind(p) : [cat(p).label,cat(p).icon];
     const photo = poiGalleryUrls(p, WF.shopsByPoiId?.[p.id], 1, false)[0];
-    const meta = distance != null ? t('viewer.metresFromBuilding',{n:distance}) : visitorFloor(p);
+    const english = (window.WFi18n?.getLocale?.() || 'en') === 'en';
+    const meta = distance != null ? t('viewer.metresFromBuilding', {
+      n: english ? WFUnits.distanceValue(distance) : distance
+    }) : visitorFloor(p);
     return `<button type="button" data-poi="${esc(p.id)}" ${preview && !photo && (!isCampus() || p.camera_viewpoint) ? `data-preview-poi="${esc(p.id)}"` : ""} class="directory-result">
       <span class="directory-copy"><span class="directory-result-name">${esc(placeLabel(p))}</span>
         <small>${esc(uiText(kind))}${meta ? " · "+esc(uiText(meta)) : ""}</small>
@@ -360,19 +369,21 @@ function wfDbg(level, source, message, meta) {
       });
     });
     const isElevator = p => /\b(elevators?|lifts?)\b/i.test(p.base_name || p.name);
-    const filterText = choice => choice === 'Elevators' ? t('viewer.elevators') : uiText(choice);
+    const filterText = choice => choice === 'Elevators' ? t('viewer.elevators') :
+      choice === 'within50' ? t('viewer.within50') : uiText(choice);
     const directoryFilters = (items) => ({
       floor: {label:t('viewer.allFloors'), icon:'layers', value:floor,
         choices:[...new Set(items.map(visitorFloor).filter(Boolean))].sort((a,b)=>a.localeCompare(b,undefined,{numeric:true}))},
       type: {label:t('viewer.placeType'), icon:'category', value:type,
         choices:[...new Set(items.map(p=>directory.kind(p)[0]).concat(items.some(isElevator)?['Elevators']:[]))].sort()},
       range: {label:t('viewer.allPlacesShort'), icon:'near_me', value:range,
-        choices:['Inside only','Nearby only','Within 50 m']},
+        choices:['Inside only','Nearby only','within50']},
     });
     function directoryControls(items) {
       const title = CHIPS().find(([key])=>key===activeKey)?.[1] || t('viewer.allPlacesShort');
       const filters = directoryFilters(items);
-      if(activeKey===ALL_CAT)delete filters.range;
+      if (activeKey !== 'student union' || !filters.floor.choices.length) delete filters.floor;
+      if (activeKey === ALL_CAT) delete filters.range;
       return `<label class="directory-search"><span class="ms" aria-hidden="true">search</span>
           <span class="input-frame"><input type="search" maxlength="100" aria-label="${esc(t('viewer.searchInside', {name:title}))}" placeholder="${esc(t('viewer.searchInside', {name:title}))}" value="${esc(query)}"></span></label>
         <div class="directory-filters" role="group" aria-label="Place filters">
@@ -469,11 +480,11 @@ function wfDbg(level, source, message, meta) {
         const origin = anchor(activeKey);
         const accepts = p => matchesCategory(p,activeKey) && (!floor || floor===visitorFloor(p)) &&
           (!type || (type==='Elevators' ? isElevator(p) : type===directory.kind(p)[0]));
-        matches = range==='Nearby only' || range==='Within 50 m' ? [] :
+        matches = range==='Nearby only' || range==='within50' ? [] :
           query.trim() ? fuse(query,accepts) : items.filter(accepts);
         if (activeKey!==ALL_CAT && !query.trim() && !floor && !type && range!=='Inside only') {
           nearby = POIS.map(p=>({p,d:directory.nearby(origin,p)}))
-            .filter(({d})=>d!=null && (range!=='Within 50 m' || d<=50)).sort((a,b)=>a.d-b.d);
+            .filter(({d})=>d!=null && (range!=='within50' || d<=50)).sort((a,b)=>a.d-b.d);
         }
       }
       const list = panel.querySelector('.overview-places');
@@ -484,8 +495,9 @@ function wfDbg(level, source, message, meta) {
         const badge = panel.querySelector('.overview-count');
         badge.textContent = count;
         badge.setAttribute('aria-label',count+(count===1?' place':' places'));
+        const radius = (window.WFi18n?.getLocale?.() || "en") === "en" ? WFUnits.distance(120) : "120 m";
         const results = shown.map(p=>directoryResult(p)).join('') +
-          (shownNearby.length ? '<h3>Nearby</h3><small>Within 120 m of the building marker, in a straight line</small>'+shownNearby.map(({p,d})=>directoryResult(p,d)).join('') : '');
+          (shownNearby.length ? '<h3>Nearby</h3><small>Within '+radius+' of the building marker, in a straight line</small>'+shownNearby.map(({p,d})=>directoryResult(p,d)).join('') : '');
         list.innerHTML = (clusterIds ? '<button type="button" class="directory-cluster-back">← Back to all results</button>' : '') +
           (results || '<p>No places match these filters.</p><button type="button" class="directory-reset">Clear filters</button>');
         list.scrollTop = 0;
@@ -514,7 +526,7 @@ function wfDbg(level, source, message, meta) {
         const landmark = !activeKey && directory.landmarks.find(([,pattern])=>findPlace(pattern)===p);
         return {id:'category:overviewpoi:'+p.id,label:building ? campusLabel(building[0],building[1]) : placeLabel(p),name:placeLabel(p),sourceLabel:building?.[1] || landmark?.[0] || p.base_name || p.name,
           directoryPlace:!!activeKey, campusLandmark:!!(building || landmark),
-          preferName:landmark?.[0] === "Hostel - Lynch Hall",
+          preferName:building?.[0] === 'lynch hall',
           icon:activeKey ? directory.kind(p)[2] : ({'student union':'landmark','university recreation center':'fitness'}[building?.[0]] || landmark?.[2] || 'building2'),
           color:rgb((activeKey ? CAT[activeKey] : cat(p)).color),anchorPosition:{x:p.x,y:p.y,z:p.z}};
       }).reverse());
@@ -909,7 +921,11 @@ function wfDbg(level, source, message, meta) {
     return matches.length > 1 ? `${base}--${encodeURIComponent(String(place.id))}` : base;
   }
   function poiFromPublicSlug(slug) {
-    const wanted = String(slug || "").trim().toLowerCase();
+    let wanted = String(slug || "").trim().toLowerCase();
+    if (isCampus()) {
+      if (wanted === "hostel-lynch-hall") wanted = "lynch-hall";
+      if (wanted === "union-theatre") wanted = "union-theater";
+    }
     if (!wanted) return null;
     // Match current readable links first, then preserve old raw-name links.
     return POIS.find(place => publicPoiSlug(place).toLowerCase() === wanted)
@@ -1349,7 +1365,7 @@ function wfDbg(level, source, message, meta) {
     const building = buildingKey && directory.buildings.find(([key]) => key === buildingKey);
     const isBuilding = building && building[2].test((p.base_name || p.name || '').trim());
     const detail = isBuilding ? t('viewer.buildingOverview') : building ?
-      [campusLabel(building[0],building[1]),uiText(directory.locationDetail(p))].join(' · ') :
+      campusLocation(building, p) :
       p.code && p.code !== p.name && p.code !== name ? p.code : '';
     const icon = hist ? 'history' : isBuilding ? 'apartment' : local ? directory.kind(p)[1] : c.icon;
     return `<li role="option" id="ac${i}"><span class="ic ${hist ? "hist" : ""}" aria-hidden="true"><span class="ms">${esc(icon)}</span></span>
@@ -1977,8 +1993,9 @@ function wfDbg(level, source, message, meta) {
   }
   function poiDescription(p, shop) {
     const authored = [p?.description, p?.note, shop?.description].find(value => String(value || "").trim());
-    if (authored) return plain(authored);
-    return plain(poiDescriptionDraft(p)?.description || "");
+    const description = plain(authored || poiDescriptionDraft(p)?.description || "");
+    return isCampus() && (window.WFi18n?.getLocale?.() || "en") === "en"
+      ? directory.americanEnglish(description) : description;
   }
   function poiDescriptionDraft(p) {
     const data = window.WF_POI_DESCRIPTION_DRAFTS;
@@ -2043,11 +2060,10 @@ function wfDbg(level, source, message, meta) {
     const shop = (window.WF.shopsByPoiId || {})[String(p.id)] || null;
     const galleryUrls = poiGalleryUrls(p, shop, 8, !isCampus());
     const description = poiDescription(p, shop);
-    const building = isCampus() && CHIPS().find(([key])=>key===directory.building(p));
-    const detailFloor = isCampus() ? directory.locationDetail(p) : visitorFloor(p);
+    const building = isCampus() && directory.buildings.find(([key])=>key===directory.building(p));
     setSheet(`
       <h1 class="pname">${esc(isCampus() || p.display_name ? placeLabel(p) : shop ? shop.name : p.name)}</h1>
-      ${building ? `<div class="directory-location">${esc(building[1])} · ${esc(uiText(detailFloor || "Floor unverified"))}</div>` : ""}
+      ${building ? `<div class="directory-location">${esc(campusLocation(building, p))}</div>` : ""}
       ${p.step_free_from_parking == null ? "" : sfBadge(p)}
       <div class="actions actions-row1">
         <button class="pill primary pill-sm" id="pDir"><span class="ms fill">directions</span>${esc(t("viewer.directions"))}</button>
@@ -2061,7 +2077,7 @@ function wfDbg(level, source, message, meta) {
       ${shop ? shopSectionHtml(shop) : ""}
       <ul class="facts">
         <li><span class="ms">location_on</span><div>${p.code && p.code !== p.name ? esc(p.code) : ""}<div class="muted">${esc(campusAddress(WF.cfg.name, WF.cfg.address))}</div></div></li>
-        ${p.area_m2 ? `<li><span class="ms">square_foot</span><div>${Math.round(p.area_m2)} m² <span class="muted">(${Math.round(p.area_m2 * 10.764)} ft²)</span></div></li>` : ""}
+        ${p.area_m2 ? `<li><span class="ms">square_foot</span><div>${isCampus() ? "" : Math.round(p.area_m2) + " m² · "}${Math.round(WFUnits.squareFeet(p.area_m2))} ft²</div></li>` : ""}
         ${!shop && p.hours ? `<li><span class="ms">schedule</span><div>${esc(p.hours)}</div></li>` : ""}
       </ul>`, o.sheet || (isMpMode() ? "placeMp" : "half"));
     $("pDir").onclick = () => { S.to = p; S.from = wf.lastLoc ? "me" : defaultFrom(p); openDirections(); };
@@ -2298,7 +2314,7 @@ function wfDbg(level, source, message, meta) {
         });
         const refPos = (wf && wf.lastLoc) || { x: 0, y: 0, z: 0 };
         const distMeters = f => Math.round(Math.hypot((Number(f.pos_x) || 0) - (refPos.x || 0), (Number(f.pos_z) || 0) - (refPos.z || 0)));
-        const fmtWalk = m => `${m} m · ${Math.max(1, Math.round(m / 75))} min`;
+        const fmtWalk = m => `${isCampus() ? WFUnits.distance(m) : m + " m"} · ${Math.max(1, Math.round(m / 75))} min`;
         const facById = new Map(facilities.map(f => [String(f.id), f]));
         const goFacility = f => {
           if (!f) return;
@@ -2354,12 +2370,13 @@ function wfDbg(level, source, message, meta) {
           const items = (grouped.get(gName) || []).slice().sort((a, b) => distMeters(a) - distMeters(b));
           const listHtml = items.map(f => {
             const m = distMeters(f);
+            const facilityFloor = isCampus() ? visitorFloor(byId[f.id] || f) : f.floor;
             const iconName = esc(LUCIDE_TO_MS[f.icon_key] || "info");
             return `<li><button type="button" class="fac-res-btn" data-fac-id="${esc(f.id)}" style="width:100%;display:flex;align-items:center;gap:10px;padding:10px 6px;border:0;border-bottom:1px solid #e2e8f0;background:none;text-align:left;cursor:pointer">
               <span style="width:36px;height:36px;border-radius:10px;background:#e0edff;color:#2563eb;display:flex;align-items:center;justify-content:center;flex-shrink:0"><span class="ms" style="font-size:20px">${iconName}</span></span>
               <div style="flex:1;min-width:0">
                 <div style="font-weight:600;font-size:14px;color:#0f172a">${esc(f.facility_name)}</div>
-                <div class="muted" style="font-size:12px"><span class="ms" style="font-size:14px;vertical-align:middle">directions_walk</span> ${fmtWalk(m)}${f.floor ? ` · ${esc(f.floor)}` : ""}</div>
+                <div class="muted" style="font-size:12px"><span class="ms" style="font-size:14px;vertical-align:middle">directions_walk</span> ${fmtWalk(m)}${facilityFloor ? ` · ${esc(facilityFloor)}` : ""}</div>
               </div>
               <span class="ms muted" style="font-size:18px">chevron_right</span>
             </button></li>`;
@@ -2534,7 +2551,7 @@ function wfDbg(level, source, message, meta) {
     const m = S.locMeta;
     chip.className = "acc-chip" + (m.source === "vps" ? " vps" : (m.accuracy != null && m.accuracy > 40 ? " poor" : ""));
     if (m.source === "vps") chip.textContent = m.confidence != null ? t("viewer.accVps", { conf: Math.round(m.confidence * 100) }) : t("viewer.accVpsSimple");
-    else if (m.accuracy != null) chip.textContent = t("viewer.accGps", { m: Math.round(m.accuracy) });
+    else if (m.accuracy != null) chip.textContent = isCampus() ? "\u00b1" + WFUnits.distance(m.accuracy) : t("viewer.accGps", { m: Math.round(m.accuracy) });
     else chip.textContent = isCampus() ? "3D" : t("viewer.accMap");
   }
   function bindDirFieldFocus() {
@@ -2719,7 +2736,7 @@ function wfDbg(level, source, message, meta) {
     if (i.type === "arrive") return "location_on";
     return "straight";
   }
-  const usesFeet = () => window.WF?.building?.slug === "uncc-main-campus";
+  const usesFeet = isCampus;
   const fmtDist = (m) => m < 1 ? "" : usesFeet() ? Math.round(m / 0.3048) + " ft" : m >= 1000 ? (m / 1000).toFixed(1) + " km" : Math.round(m) + " m";
   const fmtMin = (s) => t('viewer.minutesShort', {n:s < 30 ? '<1' : Math.max(1, Math.round(s / 60))});
   function floorSegments(r) {
@@ -3659,7 +3676,6 @@ function wfDbg(level, source, message, meta) {
 
   // ---------------- right controls, floors, layers ----------------
   function bindControls() {
-    $("btnCampusLocate").onclick = openLocateChooser;
     $("btnZoomIn").onclick = () => {
       if (isMpMode() && window.MpPreview) {
         window.MpPreview.zoomBy(1).then(ok => { if (!ok) toast(t("viewer.mpZoomDollhouseHint") || "Pinch or scroll on the view to zoom in the dollhouse"); });
