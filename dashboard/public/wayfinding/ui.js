@@ -2696,7 +2696,7 @@ function wfDbg(level, source, message, meta) {
       _fromPoi: S.from === 'me' ? null : S.from,
       _toPoi: S.to,
       _destName: nameOf(S.to) || null,
-      _fromName: S.from === "me" ? "Your Location" : (S.from && S.from.name ? S.from.name : null),
+      _fromName: nameOf(S.from) || null,
       _navSteps: S.navSteps,
       _destXYZ: (S.to && S.to !== "me" && S.to.expected_x != null) ? { x: S.to.expected_x, y: S.to.expected_y, z: S.to.expected_z }
         : (S.to && S.to !== "me" && S.to.x != null) ? { x: S.to.x, y: S.to.y, z: S.to.z != null ? S.to.z : 0 } : null

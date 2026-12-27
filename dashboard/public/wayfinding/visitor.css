@@ -676,27 +676,27 @@ body #dirBox .dir-side-btns {gap:0}
 /* The same route fields stay mounted while the mobile header folds. */
 #dirBox :is(.compact-route,#foldRoute),.guidance-goal {display:none}
 @media(max-width:767px) {
-  body #ui #dirBox {
+  body :is(#ui,.wf-arrived-route) #dirBox {
     border-radius:20px;background:color-mix(in srgb,var(--bg) 93%,transparent);
     -webkit-backdrop-filter:blur(14px);backdrop-filter:blur(14px);
     box-shadow:inset 0 1px 1px #fff7,0 4px 16px #00152635;
   }
-  #ui #dirBox .dirfields {gap:1px}
-  #ui #dirBox .dirfields>.dfield:not(:focus-within) :is(.input-frame,input) {background:transparent;border-radius:0}
-  #ui #dirBox .dirfields>.dfield:not(:focus-within) .input-frame {box-shadow:0 1px 0 var(--line)}
-  #ui #dirBox .dirfields>.dfield .input-frame input {padding-inline-start:2px!important}
-  #ui #dirBox .dir-side-btns {gap:2px;align-items:center}
-  #ui #dirBox #btnSwap,#ui #dirBox #editRoute {
+  :is(#ui,.wf-arrived-route) #dirBox .dirfields {gap:1px}
+  :is(#ui,.wf-arrived-route) #dirBox .dirfields>.dfield:not(:focus-within) :is(.input-frame,input) {background:transparent;border-radius:0}
+  :is(#ui,.wf-arrived-route) #dirBox .dirfields>.dfield:not(:focus-within) .input-frame {box-shadow:0 1px 0 var(--line)}
+  :is(#ui,.wf-arrived-route) #dirBox .dirfields>.dfield .input-frame input {padding-inline-start:2px!important}
+  :is(#ui,.wf-arrived-route) #dirBox .dir-side-btns {gap:2px;align-items:center}
+  :is(#ui,.wf-arrived-route) #dirBox #btnSwap,:is(#ui,.wf-arrived-route) #dirBox #editRoute {
     width:37px;height:37px;min-height:37px;background:var(--accent);color:white;flex:none;
     border-radius:50%;box-shadow:0 3px 8px #0e47564a;display:grid;place-items:center;
   }
-  #ui #dirBox #btnSwap {min-width:37px;margin-inline:4px}
-  #ui #dirBox #btnSwap .ms {font-size:20px;color:white}
-  #ui #dirBox .dir-side-btns #btnDirX {height:30px;min-height:30px}
+  :is(#ui,.wf-arrived-route) #dirBox #btnSwap {min-width:37px;margin-inline:4px}
+  :is(#ui,.wf-arrived-route) #dirBox #btnSwap .ms {font-size:20px;color:white}
+  :is(#ui,.wf-arrived-route) #dirBox .dir-side-btns #btnDirX {height:30px;min-height:30px}
   body:not(.ac-open) #ui #dirBox.has-endpoints #foldRoute {display:grid;place-items:center;width:38px;height:32px;color:var(--blue)}
-  #ui #dirBox.folded.has-endpoints {border-radius:28px;padding:6px 7px 6px 12px}
-  #ui #dirBox.folded.has-endpoints :is(.dirrow,.direction-tools) {display:none}
-  #ui #dirBox.folded.has-endpoints .compact-route {display:flex;align-items:center;gap:5px}
+  :is(#ui,.wf-arrived-route) #dirBox.folded.has-endpoints {border-radius:28px;padding:6px 7px 6px 12px}
+  :is(#ui,.wf-arrived-route) #dirBox.folded.has-endpoints :is(.dirrow,.direction-tools) {display:none}
+  :is(#ui,.wf-arrived-route) #dirBox.folded.has-endpoints .compact-route {display:flex;align-items:center;gap:5px}
   #ui .compact-route [data-endpoint] {min-width:0;flex:1 1 auto;display:flex;align-items:center;gap:4px;min-height:40px;font-weight:600}
   .compact-route [id] {overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
   #ui .compact-route .ms {color:var(--blue);font-size:17px;flex:none}
