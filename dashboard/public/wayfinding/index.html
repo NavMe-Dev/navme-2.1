@@ -76,6 +76,7 @@ if(WFQuery().get("mp")==="1"){
 <script>if(WFQuery().get("mp")!=="1")document.write('<link rel="stylesheet" href="https://js.arcgis.com/4.34/esri/themes/light/main.css">');</script>
 <link rel="stylesheet" href="dev.css">
 <link rel="stylesheet" href="ui.css?v=arrival-width3">
+<link rel="stylesheet" href="visitor.css?v=routebar1">
 <!-- open-source libs loaded BEFORE the ArcGIS AMD loader so their UMD wrappers attach to window -->
 <script>if(WFQuery().get("mp")!=="1")document.write('<script src="vendor/ngraph.graph.min.js"><\/script><script src="vendor/ngraph.path.min.js"><\/script><script src="vendor/turf.min.js"><\/script>');</script>
 <script src="vendor/fuse.min.js"></script>
@@ -107,9 +108,9 @@ if(WFQuery().get("mp")==="1"){
     brand.setAttribute('dir', locale === 'ar' ? 'rtl' : 'ltr');
   })();
   </script>
-  <small class="arrival-credit" hidden>Imagery © Esri and contributors</small>
+  <small class="arrival-credit" hidden>Map © Esri and contributors</small>
 </div>
-<script src="campus-arrival.js?v=wayback-april22"></script>
+<script src="campus-arrival.js?v=routebar1"></script>
 <script src="poi-description-drafts.js?v=20261208"></script>
 <script src="department-categories.js?v=20261208"></script>
 <div id="viewDiv" role="application" aria-label="Map" data-i18n-aria-label="viewer.map"></div>
@@ -117,32 +118,42 @@ if(WFQuery().get("mp")==="1"){
 <div id="ui" class="ui">
   <header id="top" class="top">
     <div id="searchBox" class="searchbox" role="search" data-ux="buildings">
-      <button id="btnMenu" class="ib" aria-label="Open menu" data-i18n-aria-label="viewer.menu"><span class="ms">menu</span></button>
-      <button type="button" id="btnBrand" class="brand-mark" aria-label="NavMe"><img src="img/navme-logo.png" alt="" width="32" height="32"></button>
+      <div class="search-tools"><button id="btnMenu" class="ib" aria-label="Open menu" data-i18n-aria-label="viewer.menu"><span class="ms">menu</span></button></div>
+      <button type="button" id="btnBrand" class="brand-mark" aria-label="NavMe"><img src="img/navme-icon-192.png" alt="" width="32" height="32"><strong>NavMe</strong><span id="visitorVenue"></span></button>
       <button type="button" id="bldgChip" class="bldg-chip" aria-haspopup="listbox" aria-expanded="false" hidden>
         <span class="ms fill chip-ic" aria-hidden="true">apartment</span>
         <span class="chip-txt"><span class="chip-name" id="bldgChipName">Building</span><span class="chip-sub" id="bldgChipSub"></span></span>
         <span class="ms chip-chev" aria-hidden="true">expand_more</span>
       </button>
-      <input id="q" type="search" placeholder="Search places or venues" data-i18n-placeholder="viewer.searchPlacesOrVenues" aria-label="Search places or venues" data-i18n-aria-label="viewer.searchPlacesOrVenues"
-             role="combobox" aria-autocomplete="list" aria-expanded="false" aria-controls="acList" autocomplete="off" spellcheck="false">
+      <label class="visitor-search" for="q"><span class="ms" aria-hidden="true">search</span>
+      <span class="input-frame"><input id="q" type="search" placeholder="Search places or venues" data-i18n-placeholder="viewer.searchPlacesOrVenues" aria-label="Search places or venues" data-i18n-aria-label="viewer.searchPlacesOrVenues"
+             role="combobox" aria-autocomplete="list" aria-expanded="false" aria-controls="acList" autocomplete="off" spellcheck="false"></span>
+      </label>
       <button id="btnClearQ" class="ib" aria-label="Clear search" data-i18n-aria-label="viewer.clearSearch" hidden><span class="ms">close</span></button>
       <span class="sep" aria-hidden="true"></span>
-      <button id="btnDirQuick" class="ib blue" aria-label="Directions" data-i18n-aria-label="viewer.directions" hidden><span class="ms fill">directions</span></button>
+      <button id="btnDirQuick" class="ib blue" aria-label="Directions" data-i18n-aria-label="viewer.directions" hidden><span class="ms">arrow_forward</span></button>
     </div>
     <div id="dirBox" class="dirbox" hidden>
+      <div class="compact-route">
+        <button type="button" data-endpoint="from"><span class="ms dot-o" aria-hidden="true">trip_origin</span><span id="compactFrom"></span></button>
+        <span class="ms route-link" aria-hidden="true">arrow_forward</span>
+        <button type="button" data-endpoint="to"><span class="ms pin-d fill" aria-hidden="true">location_on</span><span id="compactTo"></span></button>
+        <button type="button" id="editRoute" aria-label="Expand or collapse panel" data-i18n-aria-label="viewer.expandCollapse"><span class="ms" aria-hidden="true">edit</span></button>
+      </div>
       <div class="dirrow">
         <button id="btnDirBack" class="ib" aria-label="Close directions" data-i18n-aria-label="viewer.closeDirections"><span class="ms">arrow_back</span></button>
         <div class="dirfields">
           <label class="dfield from-field"><span class="ms dot-o" aria-hidden="true">trip_origin</span>
-            <input id="fromQ" placeholder="Choose starting point" data-i18n-placeholder="viewer.startPoint" aria-label="Starting point" data-i18n-aria-label="viewer.startPointAria" role="combobox" aria-autocomplete="list" aria-controls="acList" autocomplete="off">
+
+            <span class="input-frame"><input id="fromQ" placeholder="Choose starting point" data-i18n-placeholder="viewer.startPoint" aria-label="Starting point" data-i18n-aria-label="viewer.startPointAria" role="combobox" aria-autocomplete="list" aria-controls="acList" autocomplete="off"></span>
           </label>
           <div id="fromMeta" class="from-meta" hidden>
             <span id="fromAcc" class="acc-chip"></span>
             <button type="button" id="fromNotRight" class="linkish" data-i18n="viewer.notRight">Not right?</button>
           </div>
           <label class="dfield"><span class="ms pin-d fill" aria-hidden="true">location_on</span>
-            <input id="toQ" placeholder="Choose destination" data-i18n-placeholder="viewer.destination" aria-label="Destination" data-i18n-aria-label="viewer.destinationAria" role="combobox" aria-autocomplete="list" aria-controls="acList" autocomplete="off"></label>
+
+            <span class="input-frame"><input id="toQ" placeholder="Choose destination" data-i18n-placeholder="viewer.destination" aria-label="Destination" data-i18n-aria-label="viewer.destinationAria" role="combobox" aria-autocomplete="list" aria-controls="acList" autocomplete="off"></span></label>
           <div id="dirExtraStops" class="dir-extra-stops"></div>
         </div>
         <div class="dir-side-btns">
@@ -150,7 +161,9 @@ if(WFQuery().get("mp")==="1"){
           <button id="btnDirX" class="ib" aria-label="Close directions" data-i18n-aria-label="viewer.closeDirections"><span class="ms">close</span></button>
         </div>
       </div>
-      <button type="button" id="btnAddDestination" class="dir-add-destination"><span class="ms" aria-hidden="true">add_circle_outline</span><span>Add destination</span></button>
+      <div class="direction-tools"><button type="button" id="btnAddDestination" class="dir-add-destination"><span class="ms" aria-hidden="true">add_circle_outline</span><span>Add destination</span></button>
+        <button type="button" id="foldRoute" aria-label="Expand or collapse panel" data-i18n-aria-label="viewer.expandCollapse"><span class="ms" aria-hidden="true">keyboard_arrow_up</span></button>
+      </div>
       <div class="modes" role="radiogroup" aria-label="Travel mode" data-i18n-aria-label="viewer.travelMode">
         <button class="mode on" data-mode="walk" role="radio" aria-checked="true"><span class="ms">directions_walk</span><span data-i18n="viewer.walking">Walking</span></button>
       </div>
@@ -194,7 +207,8 @@ if(WFQuery().get("mp")==="1"){
       </button>
       <div id="floorList" class="fp-list" role="radiogroup" aria-label="Floor" data-i18n-aria-label="viewer.floor"></div>
     </div>
-    <button id="btnDollhouse" class="fab dollhouse-toggle dimension-toggle" aria-label="Show 2D map" title="Show 2D map"><span class="ms">2D</span></button>
+    <button type="button" id="btnCampusLocate" class="fab" aria-label="Locate me" data-i18n-aria-label="viewer.locateMe"><span class="ms" aria-hidden="true">my_location</span></button>
+    <button id="btnDollhouse" class="dollhouse-toggle dimension-toggle" aria-label="Show 2D map" title="Show 2D map"><span class="ms">2D</span></button>
     <button id="btnMe" class="fab me" aria-label="Your location" data-i18n-aria-label="viewer.yourLocation"><span class="ms">my_location</span></button>
     <div class="fabgroup zoomg">
       <button id="btnZoomIn" class="fab flat" aria-label="Zoom in" data-i18n-aria-label="viewer.zoomIn"><span class="ms">add</span></button>
@@ -444,13 +458,13 @@ if(WFQuery().get("mp")==="1"){
 <script src="category_markers.js?v=20261026alldollhouse1"></script>
 <script src="journey-preview.js?v=1"></script>
 <script src="preview_timing.js?v=20261116previewtime1"></script>
-<script src="mp_preview.js?v=doors1"></script>
+<script src="mp_preview.js?v=routebar1"></script>
 <script src="mp_background.js?v=navme-target1"></script>
 <script src="threed_nav.js?v=arrival-replay1"></script>
 <script src="wf_chat.js?v=20261116nofloors1"></script>
 <script src="explore.js?v=20261116nofloors1"></script>
 <script src="campus-directory.js?v=campus-buildings2"></script>
-<script src="ui.js?v=arrival-route2"></script>
+<script src="ui.js?v=routebar1"></script>
 <script src="weather.js?v=20261116nochipmenu1"></script>
 </body>
 </html>

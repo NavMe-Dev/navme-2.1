@@ -22,6 +22,9 @@
     "done": "সম্পন্ন"
   },
   "viewer": {
+    "pickInTour": "৩ডি দৃশ্যে শুরুর স্থানে যান এবং নিশ্চিত করুন।",
+    "useThisSpot": "এই স্থান বেছে নিন",
+    "previewPaused": "প্রিভিউ বিরতিতে আছে",
     "searchPlaceholder": "ঘর, হল, প্রবেশপথ খুঁজুন…",
     "searchAria": "এই ভবনে স্থান খুঁজুন",
     "menu": "মেনু খুলুন",
@@ -44,6 +47,11 @@
     "details": "বিস্তারিত",
     "expandCollapse": "প্যানেল বড়/ছোট করুন",
     "exit": "প্রস্থান",
+    "pause": "বিরতি",
+    "resume": "আবার চালান",
+    "buildings": "ভবন",
+    "dining": "খাবার",
+    "buildingOverview": "ভবনের পরিচিতি",
     "prevStep": "আগের ধাপ",
     "nextStep": "পরের ধাপ",
     "mapLayers": "মানচিত্র স্তর",

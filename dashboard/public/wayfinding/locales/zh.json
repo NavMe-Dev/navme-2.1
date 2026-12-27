@@ -22,6 +22,9 @@
     "done": "完成"
   },
   "viewer": {
+    "pickInTour": "在 3D 视图中移到起点，然后确认。",
+    "useThisSpot": "使用此位置",
+    "previewPaused": "预览已暂停",
     "searchPlaceholder": "搜索房间、大厅、入口…",
     "searchAria": "搜索这栋楼内的地点",
     "menu": "打开菜单",
@@ -44,6 +47,11 @@
     "details": "详情",
     "expandCollapse": "展开或收起面板",
     "exit": "退出",
+    "pause": "暂停",
+    "resume": "继续",
+    "buildings": "建筑",
+    "dining": "餐饮",
+    "buildingOverview": "建筑概览",
     "prevStep": "上一步",
     "nextStep": "下一步",
     "mapLayers": "地图图层",

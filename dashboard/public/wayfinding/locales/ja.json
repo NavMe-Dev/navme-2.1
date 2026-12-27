@@ -22,6 +22,9 @@
     "done": "完了"
   },
   "viewer": {
+    "pickInTour": "3Dで出発地点に移動し、確定してください。",
+    "useThisSpot": "ここを使う",
+    "previewPaused": "プレビューを一時停止中",
     "searchPlaceholder": "部屋、ホール、入口を検索…",
     "searchAria": "この建物内の場所を検索",
     "menu": "メニューを開く",
@@ -44,6 +47,11 @@
     "details": "詳細",
     "expandCollapse": "パネルの開閉",
     "exit": "終了",
+    "pause": "一時停止",
+    "resume": "再開",
+    "buildings": "建物",
+    "dining": "飲食店",
+    "buildingOverview": "建物の概要",
     "prevStep": "前のステップ",
     "nextStep": "次のステップ",
     "mapLayers": "マップレイヤー",

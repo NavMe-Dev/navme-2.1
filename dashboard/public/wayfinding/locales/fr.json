@@ -22,6 +22,9 @@
     "done": "Terminé"
   },
   "viewer": {
+    "pickInTour": "Rejoignez votre point de départ en 3D, puis confirmez.",
+    "useThisSpot": "Utiliser ce lieu",
+    "previewPaused": "Aperçu en pause",
     "searchPlaceholder": "Rechercher salles, halls, entrées…",
     "searchAria": "Rechercher des lieux dans ce bâtiment",
     "menu": "Ouvrir le menu",
@@ -44,6 +47,11 @@
     "details": "Détails",
     "expandCollapse": "Développer ou réduire le panneau",
     "exit": "Quitter",
+    "pause": "Pause",
+    "resume": "Reprendre",
+    "buildings": "Bâtiments",
+    "dining": "Repas",
+    "buildingOverview": "Aperçu du bâtiment",
     "prevStep": "Étape précédente",
     "nextStep": "Étape suivante",
     "mapLayers": "Couches de la carte",

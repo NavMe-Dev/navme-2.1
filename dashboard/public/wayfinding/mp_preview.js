@@ -75,6 +75,7 @@ function wfDbg(level, source, message, meta) {
     return elapsedRouteMs+(now-speedEpoch)*previewSpeed;
   }
   let previewBudget = null;
+  let previewDuration = 0;
   let journeyPreview = null;
   let previewPreparing=false;
   let lastConfirmedSweep = null, lastConfirmedRotation = null, playbackPoseSub = null;
@@ -143,6 +144,7 @@ function wfDbg(level, source, message, meta) {
   }
 
   let overlayBound = false;
+  let previewToggle = null;
   /** Back-fill elements the static index.html overlay may predate. */
   function patchOverlayParity(ov) {
     if (!ov) return;
@@ -238,11 +240,61 @@ function wfDbg(level, source, message, meta) {
     }
   }
 
+  // Draw both the fill and arrow from one distance along the curved sheet edge.
+  function mountProgressCurve(host) {
+    if (!host) return () => {};
+    host.insertAdjacentHTML("afterbegin", `
+      <svg class="preview-curve" viewBox="0 0 360 32" preserveAspectRatio="none" aria-hidden="true">
+        <path class="curve-track" d="M0 31 C0 1 14 0 42 5 C91 14 125 25 180 25 C235 25 269 14 318 5 C346 0 360 1 360 31"/>
+        <path class="curve-fill"/>
+        <path class="curve-arrow" d="M12 0 Q12 1 10 2 L-8 10 Q-11 11 -10 8 L-6 0 L-10 -8 Q-11 -11 -8 -10 L10 -2 Q12 -1 12 0Z"/>
+      </svg>`);
+    const track=host.querySelector(".curve-track"), fill=host.querySelector(".curve-fill");
+    const arrow=host.querySelector(".curve-arrow");
+    fill.setAttribute("d",track.getAttribute("d"));
+    const length=track.getTotalLength();
+    const mobile=matchMedia("(max-width:767px) and (orientation:portrait)");
+    const reduced=matchMedia("(prefers-reduced-motion:reduce)");
+    let shown=0, target=0, frame=0;
+    function draw(value) {
+      shown=value;
+      if (!mobile.matches) return;
+      // Leave enough clearance for the arrow at both rounded corners.
+      const distance=34 + (length-68)*value;
+      const point=track.getPointAtLength(distance), next=track.getPointAtLength(distance+1);
+      const angle=Math.atan2(next.y-point.y,next.x-point.x)*180/Math.PI;
+      fill.setAttribute("stroke-dasharray",distance+" "+length);
+      arrow.setAttribute("transform","translate("+point.x+" "+point.y+") rotate("+angle+")");
+    }
+    mobile.addEventListener?.("change",()=>draw(target));
+    draw(0);
+    return (fraction, immediate=false) => {
+      if (!Number.isFinite(fraction)) return;
+      const value=Math.max(0,Math.min(1,fraction));
+      if (!immediate && value===target) return;
+      target=value;
+      cancelAnimationFrame(frame);
+      if (immediate || !mobile.matches || reduced.matches || value===1 || Math.abs(value-shown)>.25) {
+        draw(value);
+        return;
+      }
+      const start=performance.now(), from=shown;
+      function advance(now) {
+        const t=Math.min(1,Math.max(0,(now-start)/120));
+        draw(from+(target-from)*t);
+        if (t<1) frame=requestAnimationFrame(advance);
+      }
+      frame=requestAnimationFrame(advance);
+    };
+  }
+  let previewProgress, walkProgress;
+
   function ensureOverlay() {
     const existingExit = $("mpExit");
     if (existingExit) {
       existingExit.removeAttribute("data-i18n");
-      existingExit.innerHTML = '<span class="ms" aria-hidden="true">close</span>';
+      if (document.body.classList.contains("mp-bg-mode")) existingExit.textContent = previewLabel("viewer.exit","Exit");
+      else existingExit.innerHTML = '<span class="ms" aria-hidden="true">close</span>';
     }
     let ov = $("mpOverlay");
     if (!ov) {
@@ -266,7 +318,6 @@ function wfDbg(level, source, message, meta) {
             <button type="button" class="mp-btn" id="mpPlay" aria-label="Play"><span class="ms">play_arrow</span></button>
             <button type="button" class="mp-btn" id="mpPause" aria-label="Pause"><span class="ms">pause</span></button>
             <button type="button" class="mp-btn" id="mpStop" aria-label="Stop"><span class="ms">stop</span></button>
-            <a class="mp-btn" id="mpOpenTab" href="#" target="_blank" rel="noopener" aria-label="Open in new tab"><span class="ms">open_in_new</span></a>
           </div>
         </header>
         <div class="mp-status" id="mpStatus" hidden></div>
@@ -299,6 +350,25 @@ function wfDbg(level, source, message, meta) {
     ensureDistHudMount();
     ensureGlassHud();
     if (!overlayBound) {
+      const dock=$("mpDock");
+      if (dock && document.body.classList.contains("mp-bg-mode")) {
+        previewProgress=mountProgressCurve(dock);
+        walkProgress=mountProgressCurve($("navBar"));
+        const pauseStatus = document.createElement("div");
+        pauseStatus.id = "visitorPaused";
+        pauseStatus.setAttribute("role","status");
+        pauseStatus.hidden = true;
+        dock.prepend(pauseStatus);
+        previewToggle = document.createElement("button");
+        previewToggle.type = "button";
+        previewToggle.id = "visitorPlay";
+        previewToggle.onclick = () => playing ? pause() : play();
+        dock.append(previewToggle);
+        syncPreviewButton();
+        if(typeof ResizeObserver==="function")new ResizeObserver(()=>{
+          if(!dock.hidden)document.body.style.setProperty('--preview-dock-height',dock.offsetHeight+'px');
+        }).observe(dock);
+      }
       const exitBtn = $("mpExit"), replayBtn = $("mpReplay"), playBtn = $("mpPlay"), pauseBtn = $("mpPause"), stopBtn = $("mpStop");
       // Go through window.MpPreview.close (not the bare local close()) so tour.html's
       // override — which navigates back to returnUrl after closing — actually fires;
@@ -316,6 +386,17 @@ function wfDbg(level, source, message, meta) {
       overlayBound = true;
     }
     return ov;
+  }
+
+  function syncPreviewButton(){
+    const button = previewToggle;
+    if(!button)return;
+    if ($("visitorPaused")) $("visitorPaused").hidden = true;
+    const icon=document.createElement("span");
+    icon.className="ms";
+    icon.setAttribute("aria-hidden","true");
+    icon.textContent=playing?"pause":"play_arrow";
+    button.replaceChildren(icon,playing?previewLabel("viewer.pause","Pause"):previewLabel("viewer.resume","Resume"));
   }
 
   function setStatus(msg, isErr) {
@@ -529,7 +610,7 @@ function wfDbg(level, source, message, meta) {
     if(!banner){
       banner=document.createElement('section');banner.id='mpRouteGuidance';
       banner.className='route-guidance';banner.setAttribute('aria-label','Route guidance');
-      banner.innerHTML='<div class="route-guidance-main"><span class="ms guidance-icon" aria-hidden="true"></span><div><div class="guidance-distance"></div><div class="guidance-action"></div><div class="guidance-destination"></div></div></div><div class="guidance-then"><span>Then</span><span class="ms" aria-hidden="true"></span><span class="guidance-next"></span></div><div class="guidance-eta"></div>';
+      banner.innerHTML='<div class="route-guidance-main"><span class="ms guidance-icon" aria-hidden="true"></span><div><div class="guidance-distance"></div><div class="guidance-action"></div><div class="guidance-destination"></div></div></div><div class="guidance-then"><span>Then</span><span class="ms" aria-hidden="true"></span><span class="guidance-next"></span></div><div class="guidance-footer"><div class="guidance-eta"></div><strong class="guidance-goal"></strong></div>';
       document.body.appendChild(banner);
     }
     banner.hidden=false;document.body.classList.add('route-guidance-active');
@@ -540,8 +621,11 @@ function wfDbg(level, source, message, meta) {
     const then=banner.querySelector('.guidance-then');then.hidden=!info.then;
     if(info.then){then.querySelector('.ms').textContent=info.then.icon||'straight';then.querySelector('.guidance-next').textContent=info.then.text;}
     const arrival=new Date(Date.now()+info.seconds*1000).toLocaleTimeString([], {hour:'numeric',minute:'2-digit'});
-    banner.querySelector('.guidance-eta').textContent=info.arrived?'Arrived at destination':
-      `${Math.max(1,Math.ceil(info.seconds/60))} min walking · ${fmtMeters(info.remaining)} remaining · Est. arrival ${arrival}`;
+    const eta=banner.querySelector('.guidance-eta');
+    const goal=banner.querySelector('.guidance-goal');
+    if (goal.textContent !== (destName||'')) goal.textContent=destName||'';
+    eta.textContent=info.arrived?'Arrived at destination':
+      `${Math.max(1,Math.ceil(info.seconds/60))} min · ${fmtMeters(info.remaining)} remaining · ETA ${arrival}`;
   }
 
   function hideRouteGuidance(){
@@ -2816,6 +2900,7 @@ function wfDbg(level, source, message, meta) {
       ? WFJourneyPreview.remaining(journeyPreview.state,journeyPreview.index,current,previewSpeed) : current;
     if(journeyPreview?.state && label)label.textContent=previewLabel('viewer.journeyPreviewRemaining','All legs remaining · approx.');
     const text = total==null ? (journeyPreview?.state?.pending?.size ? previewLabel('viewer.journeyCalculating','Calculating…') : '—') : WFPreviewTiming.formatMMSS(total);
+    if (previewDuration > 0) previewProgress?.(1-current*previewSpeed/previewDuration);
     updateJourneyProgress(current);
     if (value.textContent !== text) value.textContent = text;
     group.hidden = false;
@@ -2954,6 +3039,7 @@ function wfDbg(level, source, message, meta) {
     mapProgressActive=true;
     document.body.classList.add("preview-session-active");
     playing = true; stopped = false; previewFinished = false;
+    syncPreviewButton();
     lastConfirmedSweep = null; lastConfirmedRotation = null; latestPlaybackPose = null;
     const sdk = mpSdk;
     try {
@@ -2966,6 +3052,8 @@ function wfDbg(level, source, message, meta) {
     } catch (_) {}
     const clock = ensurePlaybackClock();
     const duration=prefixMs+remainingPlaybackSchedule(from);
+    previewDuration = duration;
+    previewProgress?.(0,true);
     if(previewBudget)previewBudget.countdown=previewBudget.createCountdown(duration / previewSpeed);
     if(journeyPreview?.state)journeyPreview.state.durations[journeyPreview.index]=duration;
     if(clock)clock.reset(duration);
@@ -4039,6 +4127,7 @@ function wfDbg(level, source, message, meta) {
     if (playbackTask || introductionActive) {
       controlFlight({paused:false});
       playing = true;
+      syncPreviewButton();
       if (playbackClock && !(activeCameraMove && activeCameraMove.stalled)) playbackClock.resume();
       releasePlaybackWaiters();
       setStatus("");
@@ -4106,8 +4195,11 @@ function wfDbg(level, source, message, meta) {
   function pause() {
     controlFlight({paused:true});
     playing = false;
+    syncPreviewButton();
     if (playbackClock) playbackClock.freeze();
     if (playbackDelayState) playbackDelayState.freeze();
+    const status=$("visitorPaused");
+    if(status){status.textContent=previewLabel("viewer.previewPaused","Preview paused");status.hidden=false;}
     setStatus("Preview paused.");
   }
 
@@ -4898,10 +4990,6 @@ function wfDbg(level, source, message, meta) {
     // was the iframe's OWN initial render, which happens before Mode.moveTo/Floor.showAll
     // can execute, so no amount of reordering those calls could have fixed it.
     const url = showcaseUrl(applicationKey, null);
-    const tab = $("mpOpenTab");
-    // The "open in new tab" link is separate manual exploration — still jump it to the
-    // route's start sweep for convenience there.
-    if (tab) tab.href = showcaseUrl(applicationKey, ids[0] || null);
 
     const iframe = $("mpFrame");
     const epoch = ++viewerEpoch;
@@ -4980,8 +5068,6 @@ function wfDbg(level, source, message, meta) {
       return;
     }
 
-    const tab2 = $("mpOpenTab");
-    if (tab2) tab2.href = showcaseUrl(applicationKey, aligned[0] || null);
 
     // Schedule the configured dollhouse pause, entry flight and settling pause
     // alongside the remaining route. SDK loading is deliberately not timed.
@@ -5115,11 +5201,11 @@ function wfDbg(level, source, message, meta) {
     const url = navmeTourUrl ? (() => {
       const embed = new URL(new URL(navmeTourUrl).pathname === "/maps/uncc-main-campus/"
         ? "navme-campus/index.html" : navmeTourUrl, new URL("./wayfinding/", location.origin));
-      if(embed.pathname.endsWith("/navme-campus/index.html"))embed.searchParams.set("basemap","esri");
+      const campus = embed.pathname.endsWith("/navme-campus/index.html");
       embed.searchParams.set("ui", "0");
       embed.searchParams.set("novoice", "1");
       embed.searchParams.set("embed", "1");
-      embed.searchParams.set("mode", "dollhouse");
+      embed.searchParams.set("mode", campus ? "inside" : "dollhouse");
       return embed.toString();
     })() : showcaseUrl(applicationKey, null, { nativeStartup });
     const iframe = $("mpFrame");
@@ -5374,7 +5460,7 @@ function wfDbg(level, source, message, meta) {
     const observe = (observable, callback) => {
       try { if (observable && observable.subscribe) subscriptions.push(observable.subscribe(callback)); } catch (_) {}
     };
-    if (navmeTourUrl) observe(sdk.Mode?.current, mode => {
+    if (navmeTourUrl && window.WF?.building?.slug !== "uncc-main-campus") observe(sdk.Mode?.current, mode => {
       const button = $("btnMe");
       if (!button || !current() || !mode) return;
       const inside = mode === "mode.inside" || mode === "inside";
@@ -5831,7 +5917,7 @@ function wfDbg(level, source, message, meta) {
     pickGen++;
     if (activePick) activePick.finish(null);
   }
-  /** "Pick on map" for MP mode: switch to Dollhouse, let the user aim (orbit/pan — native
+  /** UNCC confirms the current panorama position. Other MP venues switch to Dollhouse, let the user aim (orbit/pan — native
    *  Showcase dollhouse controls, untouched), track Pointer.intersection for the live 3D
    *  point under the pointer, and on confirm walk there (same focusAt() FLY used by
    *  POI selection) and resolve with the picked point so the caller can set it as the
@@ -5843,6 +5929,7 @@ function wfDbg(level, source, message, meta) {
     cancelPickOnMap();
     const gen = pickGen, sdk = mpSdk;
     if (!sdk) return null;
+    const panoramaPick = !!navmeTourUrl && window.WF?.building?.slug === "uncc-main-campus";
     const bar = ensurePickOverlay();
     const goBtn = $("mpPickGo"), cancelBtn = $("mpPickCancel");
     if (!bar || !goBtn || !cancelBtn) return null;
@@ -5870,14 +5957,23 @@ function wfDbg(level, source, message, meta) {
       void (async () => {
         try {
           const Mode = sdk.Mode;
-          if (Mode && Mode.moveTo && Mode.Mode) {
+          if (!panoramaPick && Mode && Mode.moveTo && Mode.Mode) {
             const dh = Mode.Mode.DOLLHOUSE || Mode.Mode.Dollhouse || "mode.dollhouse";
             await Mode.moveTo(dh, { transition: (Mode.Transition && Mode.Transition.FLY) || undefined });
           }
           if (!current()) { session.finish(null); return; }
-          sub = sdk.Pointer.intersection.subscribe((d) => {
-            if (current() && d && d.object === "intersectedobject.model") lastHit = d;
-          });
+          if (panoramaPick) {
+            // The visible scan position is already in the 3D tour's coordinate system.
+            $("mpPickHint").textContent = previewLabel("viewer.pickInTour", "Move to your starting point in 3D, then confirm.");
+            goBtn.textContent = previewLabel("viewer.useThisSpot", "Use this spot");
+            sub = sdk.Camera.pose.subscribe(pose => {
+              if (current() && pose?.position) lastHit = pose;
+            });
+          } else {
+            sub = sdk.Pointer.intersection.subscribe(d => {
+              if (current() && d?.object === "intersectedobject.model") lastHit = d;
+            });
+          }
           if (!current()) { session.finish(null); return; }
           bar.hidden = false;
           goBtn.disabled = !lastHit;
@@ -5897,6 +5993,7 @@ function wfDbg(level, source, message, meta) {
     const modelPt = sdkToModel(result.position);
     if (!modelPt) return null;
     modelPt.floorIndex = result.floorIndex;
+    if (panoramaPick) return modelPt;
     try { await focusAt(modelPt, null); } catch (_) { /* ignore — point is still valid even if the fly-there animation fails */ }
     return gen === pickGen && sdk === mpSdk ? modelPt : null;
   }
@@ -5910,6 +6007,7 @@ function wfDbg(level, source, message, meta) {
   /** Prepare the module's sweepIds/sweepNodes/distances for `route`, reusing mpSdk
    *  that's already connected in mp background mode (see showBackground()). */
   async function prepareWalk(route) {
+    walkProgress?.(0,true);
     clearMapProgress();previewFinished=false;
     if (navmeTourUrl && !(await enterMatterportRoute())) return 0;
     if (!document.body.classList.contains("nav")) return 0;
@@ -5996,6 +6094,12 @@ function wfDbg(level, source, message, meta) {
 
     const fromRemaining = remainingDistM(fromIdx);
     const toRemaining = remainingDistM(targetIdx);
+    // The last sweep can still have a short offset to the POI. Only count
+    // the distance the walkthrough camera actually covers.
+    const tail=remainingDistM(sweepIds.length-1) || 0;
+    const span=remainingDistM(0)-tail;
+    const walkFraction=(remaining,index)=>span>0 && remaining!=null
+      ? 1-(remaining-tail)/span : index/Math.max(1,sweepIds.length-1);
     let tickTimer = null;
     if (typeof onStep === "function" && fromRemaining != null && toRemaining != null) {
       const start = Date.now();
@@ -6003,6 +6107,7 @@ function wfDbg(level, source, message, meta) {
         if (gen !== walkGen) { clearInterval(tickTimer); return; }
         const frac = Math.min(1, (Date.now() - start) / Math.max(1, tFly));
         const interp = fromRemaining + (toRemaining - fromRemaining) * frac;
+        walkProgress?.(walkFraction(interp,fromIdx+(targetIdx-fromIdx)*frac));
         try { onStep({ index: targetIdx, remainingM: interp, nextLegM: nextLegDistM(targetIdx), landed: false }); } catch (_) { /* ignore */ }
       }, 120);
     }
@@ -6025,6 +6130,7 @@ function wfDbg(level, source, message, meta) {
       }
     } catch (e2) {
       if (tickTimer) clearInterval(tickTimer);
+      if (gen===walkGen) walkProgress?.(walkFraction(fromRemaining,fromIdx),true);
       console.warn("Sweep.moveTo failed", id, e2);
       return false;
     }finally{guidanceSub?.cancel?.();}
@@ -6038,6 +6144,7 @@ function wfDbg(level, source, message, meta) {
     }
     if (navmeTourUrl) await faceNavmeDestination(targetIdx, () => gen === walkGen);
     stepI = targetIdx;
+    walkProgress?.(walkFraction(toRemaining,targetIdx));
     updateStep();
     try { await updateDirArrow(targetIdx); } catch (_) { /* ignore */ }
     try { updateDistHud(targetIdx); } catch (_) { /* ignore */ }

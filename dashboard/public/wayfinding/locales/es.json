@@ -22,6 +22,9 @@
     "done": "Listo"
   },
   "viewer": {
+    "pickInTour": "Ve a tu punto de partida en 3D y confirma.",
+    "useThisSpot": "Usar este lugar",
+    "previewPaused": "Vista previa en pausa",
     "searchPlaceholder": "Buscar salas, salones, entradas…",
     "searchAria": "Buscar lugares en este edificio",
     "menu": "Abrir menú",
@@ -44,6 +47,11 @@
     "details": "Detalles",
     "expandCollapse": "Expandir o contraer panel",
     "exit": "Salir",
+    "pause": "Pausar",
+    "resume": "Reanudar",
+    "buildings": "Edificios",
+    "dining": "Comida",
+    "buildingOverview": "Vista del edificio",
     "prevStep": "Paso anterior",
     "nextStep": "Paso siguiente",
     "mapLayers": "Capas del mapa",

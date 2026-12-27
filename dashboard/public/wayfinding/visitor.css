@@ -1,0 +1,713 @@
+/* Visitor interface. Shared dimensions keep the map, instructions and sheets aligned. */
+:root,body:not(.large),body.large {
+  --blue:#075571; --blue-d:#004660; --txt:#132e40; --txt2:#476070;
+  --bg:#f8fafc; --bg2:#eaf1f5; --line:#cfdee5; --wash:#dff1f8; --accent:#00516e;
+  --sh2:0 5px 20px #182f4e22,0 1px 4px #152f4b22;
+  --panelW:min(400px,46vw); --edge:clamp(12px,1.7vw,24px); --radius:22px;
+  --fs:16px; --title:24px; --caption:15px; --target:46px;
+  --panel-font:var(--fs); --panel-title:var(--title); --panel-small:var(--caption);
+  font-family:"Segoe UI",system-ui,sans-serif;
+}
+body.large {--fs:20px;--caption:18px;--title:28px;--target:52px}
+body.dark {--txt:#f5fbff;--bg:#18323e;--line:#436676;--txt2:#c3d9e1;--wash:#254e60;--blue:#a7e1f4;--bg2:#24414f;--blue-d:#004660;--accent:#075974}
+body :is(#ui,#overviewDirectory,#mpOverlay,.wf-arrived) {font-size:var(--fs);line-height:1.35}
+body :is(#ui,#overviewDirectory,.wf-arrived,#mpDock) :is(button,input,select,[tabindex]):focus-visible {
+  outline:3px solid var(--blue);outline-offset:2px;box-shadow:0 0 0 2px var(--bg);
+}
+body :is(.ui,#overviewDirectory,.wf-arrived) button {touch-action:manipulation}
+body :is(.ui,#overviewDirectory) button:active {filter:brightness(.93)}
+#ui #top {top:max(var(--edge),env(safe-area-inset-top));left:max(var(--edge),env(safe-area-inset-left));right:max(var(--edge),env(safe-area-inset-right))}
+#ui #searchBox {
+  display:grid;grid-template-columns:minmax(0,1fr) auto;grid-template-rows:42px minmax(54px,auto);
+  height:auto;gap:10px 0;padding:12px;box-sizing:border-box;background:var(--bg);border-radius:var(--radius);
+  backdrop-filter:none;box-shadow:var(--sh2)
+}
+#searchBox #btnMenu {grid-area:1/2;justify-self:end;color:var(--txt)!important}
+#searchBox #btnBrand {grid-area:1/1;display:flex;gap:10px;align-items:center;min-width:0;width:100%;height:44px;text-align:start;border-radius:12px;justify-content:start}
+#btnBrand img {width:32px;height:32px;flex:none;box-shadow:none}
+#btnBrand strong {font-size:21px;letter-spacing:-.6px}
+#visitorVenue {border-inline-start:1px solid var(--line);padding-inline-start:10px;font-weight:600;font-size:var(--caption);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+#visitorVenue:empty,#searchBox .sep {display:none}
+.visitor-search {grid-area:2/1/3/-1;border-radius:15px;background:var(--wash);color:var(--blue);padding:0 13px;display:flex;align-items:center;gap:9px;min-width:0;align-self:stretch}
+.visitor-search:focus-within {box-shadow:inset 0 0 0 2px var(--blue);background:var(--bg)}
+#ui #searchBox #q {font:550 max(16px,var(--fs))/1.3 "Segoe UI",system-ui,sans-serif;min-width:0;width:100%;padding:0;padding-inline-end:39px;color:var(--txt);box-shadow:none;outline:none;transform:none;height:100%}
+#ui #searchBox #q::placeholder {color:var(--txt);opacity:1;text-overflow:ellipsis}
+#searchBox :is(#btnDirQuick,#btnClearQ){grid-area:2/2;justify-self:end;align-self:center;margin-inline-end:4px;z-index:1}
+#searchBox:has(#btnClearQ:not([hidden])) #btnDirQuick {display:none}
+#ui .ib {min-height:44px;min-width:44px}
+body.visitor-campus:not(.dir).overview-directory-visible #chipsWrap,
+body.visitor-campus:not(.dir):has(#sheet:not([hidden])) #chipsWrap,
+body.visitor-campus.dir:not(.ac-open):has(#sheet.route-summary:not([hidden])) #chipsWrap,
+body:has(.wf-arrived[open]) .wf-arrived-route #chipsWrap {display:none}
+body.visitor-campus #weatherRow {justify-content:flex-end;margin-top:10px}
+#weatherBadge {border-radius:16px;box-shadow:var(--sh2);font-size:var(--caption);padding:8px 12px}
+body.ac-open :is(#overviewDirectory,#weatherRow,#ctrls,#ctrlsTop),body.dir #weatherRow {visibility:hidden;pointer-events:none}
+body.ac-open #ui #top {z-index:45}
+#ui #acList {border-radius:20px;box-shadow:var(--sh2);background:var(--bg);padding:8px 12px;max-height:min(63dvh,calc(100dvh - var(--acTop) - 38px));overscroll-behavior:contain}
+#ui #acList li[role=option] {padding:12px 6px;min-height:58px;box-sizing:border-box;border-radius:12px;gap:12px;font-size:var(--fs)}
+#ui #acList .hdr {color:var(--txt2);font-weight:650;font-size:var(--caption);padding:12px 8px}
+#ui #acList li[role=option]:is([aria-selected=true],:hover){background:var(--wash);color:var(--txt)}
+#ui #acList .ic {border-radius:13px;width:42px;height:42px;flex:none;color:var(--blue);background:var(--wash)}
+#ui #acList .ic .ms {font-size:23px}
+#ui #acList.direction-results li[role=option]:first-child {padding-inline-end:38px}
+#ui #acList .t b {font-size:var(--fs);white-space:normal;overflow-wrap:anywhere;font-weight:650}
+#ui #acList .t .s {white-space:normal;color:var(--txt2);font-size:var(--caption);margin-top:3px}
+#ui .chip {height:40px;font-size:var(--caption);padding-inline:13px!important;border-radius:18px!important}
+#ui .chip.on {color:var(--blue)!important;background:var(--wash)!important}
+#ui .fab:not(.flat) {min-width:48px;min-height:48px;border-radius:16px;box-shadow:var(--sh2)}
+#ui .dimension-toggle {background:var(--bg);color:var(--blue)}
+#ui .dimension-toggle .ms {font-size:16px!important}
+#ui .ctrls.ctop {top:calc(158px + env(safe-area-inset-top))}
+body.dir #ui .ctrls.ctop {top:calc(240px + env(safe-area-inset-top))}
+#ui .viewer-credit {font-size:12px}
+#ui #sheet,body #overviewDirectory {
+  box-sizing:border-box;background:var(--bg);color:var(--txt);box-shadow:var(--sh2);
+  border:0;border-radius:var(--radius);overflow:hidden
+}
+body #overviewDirectory {font-family:inherit}
+body #overviewDirectory .overview-header {padding:6px 18px;gap:8px;border:0;flex:none}
+body #overviewDirectory .overview-title {font:700 var(--title)/1.2 "Segoe UI",system-ui,sans-serif;letter-spacing:-.6px;min-width:0;overflow-wrap:anywhere}
+body #overviewDirectory :is(.overview-back,.overview-collapse) {min-width:44px;min-height:44px;height:auto;background:var(--bg2);color:var(--txt);border-radius:16px}
+#overviewDirectory .overview-count {font-size:var(--caption)}
+body #overviewDirectory.campus-directory .overview-content {padding:8px 18px 18px;gap:12px;overscroll-behavior:contain}
+body #overviewDirectory.collapsed .overview-content {display:none}
+body:not(.overview-dragging) #overviewDirectory.visitor-home:not(.collapsed) {height:auto!important}
+#overviewDirectory .start-grid,#overviewDirectory .start-pair {display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:9px}
+#overviewDirectory .start-actions button {font:600 var(--caption)/1.25 "Segoe UI",system-ui,sans-serif;border:0;background:none;padding:0;color:var(--txt);cursor:pointer;display:flex;align-items:center;gap:8px;flex-direction:column;overflow-wrap:anywhere;min-width:0}
+#overviewDirectory .start-grid .ms {height:52px;width:100%;max-width:none;display:grid;place-items:center;color:var(--blue);background:var(--wash);border-radius:15px;font-size:26px}
+#overviewDirectory [data-browse=dining] .ms {background:#fff1df;color:#984718}
+#overviewDirectory [data-browse=access] .ms {background:#e0f4e9;color:#126d43}
+#overviewDirectory [data-browse=all] .ms {background:#f1ecff;color:#6944a7}
+#overviewDirectory .start-pair {grid-template-columns:2fr 1fr;margin-top:16px}
+#overviewDirectory .start-pair button {background:var(--wash);color:var(--blue);border-radius:15px;min-height:54px;justify-content:center;flex-direction:row;font-size:var(--fs);padding:8px;gap:6px}
+#overviewDirectory .start-pair button:first-child {background:var(--accent);color:#fff}
+#overviewDirectory .start-actions button:hover {filter:brightness(.95)}
+html:not(:lang(en)) #overviewDirectory .start-grid {grid-template-columns:repeat(2,minmax(0,1fr))}
+html:not(:lang(en)) #overviewDirectory .start-grid button {flex-direction:row}
+html:not(:lang(en)) #overviewDirectory .start-grid .ms {width:42px;height:44px}
+body #overviewDirectory .overview-categories,body #overviewDirectory .overview-places {max-height:none;min-height:0;overflow:auto;scrollbar-width:thin;grid-template-columns:1fr}
+body #overviewDirectory .campus-building-row,#sheet .campus-building-row {min-height:68px;gap:12px;padding:8px 3px}
+body .campus-building-name,body #overviewDirectory .directory-result-name,#sheet .directory-result-name {font:620 var(--fs)/1.3 "Segoe UI",system-ui,sans-serif;overflow-wrap:anywhere}
+body .campus-building-count,body #overviewDirectory .directory-copy small,#sheet .directory-copy small {font-size:var(--caption);color:var(--txt2)}
+body .campus-building-icon {height:46px;border-radius:11px}
+body #overviewDirectory.campus-directory .directory-result {grid-template-columns:50px minmax(0,1fr);font-size:var(--fs);gap:12px;padding:10px 4px}
+body #overviewDirectory.campus-directory .directory-photo {order:-1;grid-column:1;grid-row:1;width:50px;height:50px;border-radius:13px}
+body #overviewDirectory .directory-copy {grid-column:2;grid-row:1;text-align:start}
+body #overviewDirectory .directory-search {min-height:50px;border-radius:14px;background:var(--bg2);padding:0 12px}
+body #overviewDirectory .directory-search input {font-size:max(16px,var(--fs))!important;transform:none;width:100%;min-width:0}
+body #overviewDirectory .directory-filters {display:flex;gap:6px;flex:none}
+body #overviewDirectory .directory-filter-chip {flex:1;min-width:0;border-radius:13px;min-height:44px;padding:6px;color:var(--blue);background:var(--wash);font-size:var(--caption);justify-content:center}
+body #overviewDirectory .directory-filter-chip.filtered {box-shadow:inset 0 0 0 2px var(--blue)}
+body #overviewDirectory .directory-filter-value {white-space:normal;overflow-wrap:anywhere;line-height:1.2}
+body #overviewDirectory .directory-filter-chip>.ms:first-child {display:none}
+body #overviewDirectory .directory-filter-popover button {min-height:46px;font-size:var(--fs)}
+body #overviewDirectory .directory-reset {color:var(--blue);background:var(--wash);border-radius:12px;min-height:48px}
+#ui #sheetBody {font-size:var(--fs);padding:8px 18px max(18px,env(safe-area-inset-bottom));overscroll-behavior:contain}
+#ui #sheet .pname,#ui #sheet h1,#ui .loc-panel h2 {font-size:var(--title);font-weight:700;line-height:1.22;letter-spacing:-.5px;overflow-wrap:anywhere}
+#ui #sheet .muted,#ui #sheet .directory-location,#ui #sheet .facts li,#ui #sheet .poi-description,#ui #sheet .poi-description p {font-size:var(--caption);line-height:1.45}
+#ui #sheet :is(.poi-description summary,.shop-tab,.venue-tab,.list button,.st1,.tab) {font-size:var(--fs)}
+#ui #sheetClose {background:var(--bg2);border-radius:50%;width:40px;height:40px;top:14px;right:14px}
+#ui #sheet:not(.route-summary) #sheetClose {display:grid}
+#ui #sheetBody>.pname,#ui #sheetBody .sheet-pinned>.pname {padding-inline-end:44px}
+#ui #sheetBody :is(.saved-title-row,.venue-header) {padding-inline-end:44px}
+#ui .pill,#ui #sheet .pill,#ui .loc-modal .loc-panel .pill {min-height:var(--target);height:auto;font-size:var(--fs);padding:10px 14px!important;line-height:1.25;border-radius:14px;white-space:normal;color:var(--blue);background:var(--wash);font-weight:600}
+#ui .pill.primary,#ui #sheet .pill.primary,#ui .loc-modal .loc-panel .pill.primary {background:var(--accent);color:#fff}
+#ui #sheetBody .sheet-pinned>.actions-row1 {display:grid;grid-template-columns:1fr 1fr;gap:9px;padding:12px 0}
+#ui #sheetBody .sheet-pinned>.actions-row1 .pill {min-width:0;width:100%;justify-content:center;padding-inline:6px!important;gap:6px}
+#ui #sheetBody .sheet-pinned>.actions-row1 .ms {font-size:21px}
+#ui #sheetBody .pill-icon::after {content:attr(aria-label)}
+#ui #sheetBody.has-pinned-actions {display:block!important;overflow:auto;touch-action:pan-y}
+#ui #sheetBody .sheet-scroll {overflow:visible}
+#ui #sheetBody .sheet-pinned {margin:0}
+#ui #sheet .poi-gallery {border-radius:16px;overflow:hidden}
+#ui #sheet .photo {border-radius:16px;max-height:190px;object-fit:cover}
+#ui #sheet .sheet-scroll>.poi-description {margin:12px 0}
+#ui #sheet .venue-tabs button {flex:1;border-radius:12px;min-height:44px;font-size:var(--caption)}
+#ui #sheet .venue-tabs {border-radius:14px;background:var(--bg2);padding:4px}
+#ui #sheet .venue-tabs [aria-selected=true] {background:var(--bg);color:var(--blue);box-shadow:var(--sh1)}
+/* Route editor and route details */
+body #dirBox {padding:12px;border-radius:var(--radius);background:var(--bg);box-shadow:var(--sh2)}
+#dirBox #btnDirBack {display:none}
+#dirBox .dirrow {gap:7px}
+#dirBox .dirfields {min-width:0;gap:7px}
+body #dirBox .dirfields>.dfield {display:grid;grid-template-columns:22px minmax(0,1fr);grid-template-rows:auto minmax(32px,auto);column-gap:9px;row-gap:0;position:relative;background:transparent;height:auto;padding:0;min-height:54px}
+#dirBox .dirfields>.dfield>.ms {grid-area:1/1/3/2;align-self:center;color:var(--blue);font-size:20px;width:22px}
+#dirBox .dirfields>.dfield>.pin-d {color:#d93025}
+#dirBox .dirfields>.dfield .endpoint {grid-area:1/2;padding:6px 10px 0;border-radius:12px 12px 0 0;background:var(--bg2);font-size:calc(var(--caption) - 2px);color:var(--txt2);line-height:1.25}
+#dirBox .dirfields>.dfield .input-frame {grid-area:2/2;background:var(--bg2);border-radius:0 0 12px 12px}
+body #dirBox .dirfields>.dfield input,#dirBox .dir-extra-row input {width:100%;height:100%;min-height:32px;min-width:0;transform:none;font-size:var(--fs)!important;padding:2px 10px 7px!important;line-height:1.3;font-weight:600;border:0;border-radius:0 0 12px 12px;background:var(--bg2);box-sizing:border-box}
+body #dirBox .dirfields>.from-field:has(.from-camera:not([hidden])) input {padding-inline-end:48px!important}
+#ui #dirBox input::placeholder {color:var(--txt2);opacity:1}
+#dirBox .dirfields>.from-field::after {inset-inline-start:10px;top:calc(50% + 14px);height:calc(50% + 6px)}
+#dirBox .dirfields .from-camera {width:44px;height:44px;color:var(--blue);background:transparent}
+#ui #dirBox .dirfields>.dfield input:focus-visible {outline:none;box-shadow:none}
+#dirBox .dirfields>.dfield:focus-within {outline:2px solid var(--blue);outline-offset:2px;border-radius:12px}
+#dirBox .dirfields>.dfield:focus-within :is(.endpoint,.input-frame,input){background:var(--wash)}
+#dirBox .dir-side-btns {gap:16px;flex-direction:column-reverse}
+#dirBox .dir-side-btns .ib {width:44px;height:44px;min-height:44px}
+#dirBox .dir-side-btns .ms {font-size:23px}
+#dirBox #btnAddDestination {font-size:var(--caption);min-height:44px;color:var(--blue);margin:4px 0 -5px;padding-inline-start:31px}
+#dirBox #dirExtraStops input {height:46px;padding:8px!important;border-radius:12px}
+#dirBox .dir-extra-row {height:auto}
+#ui #sheet.route-summary #sheetBody {display:flex;flex-direction:column;overflow:hidden;padding-block:0 max(4px,env(safe-area-inset-bottom));font-size:var(--fs)}
+#ui #sheet.route-summary .route-summary-details {display:flex;flex-direction:column;overflow:hidden;padding:0}
+.route-summary-details :is(h3,.route-speed-note) {flex:none}
+#ui #sheet.route-summary .steps {margin-top:4px;min-height:0;overflow-y:auto;overscroll-behavior:contain;touch-action:pan-y;scrollbar-width:thin}
+#ui #sheet .route-endpoints button {display:block;padding:2px 0;text-align:start;color:inherit;font:inherit;letter-spacing:inherit;max-width:100%;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+#ui #sheet .route-endpoints button:hover {text-decoration:underline}
+#sheet .route-endpoints h2 {font-size:var(--title)}
+#sheet :is(.route-endpoints p,.route-distance span,.route-profile-copy>span,.route-speed-note,.st2) {font-size:var(--caption)}
+#sheet .route-distance strong,#sheet .route-profile-copy strong {font-size:1.16em}
+#sheet .route-summary-heading {margin-bottom:14px;gap:8px}
+#sheet .route-summary-close {border-radius:50%;background:var(--bg2)}
+#sheet .route-mode-tabs .route-profile {border-radius:15px;min-height:72px;font-size:var(--fs);padding:9px;gap:8px}
+#sheet .route-profile .ms {font-size:24px}
+#sheet .route-profile[aria-pressed=true] {background:var(--wash);box-shadow:inset 0 0 0 1px var(--blue);color:var(--blue)}
+#sheet .route-profile[aria-pressed=true] span {color:var(--blue)}
+#sheet .route-summary-warning {background:var(--wash);padding:12px;font-size:var(--caption);border-radius:12px}
+#sheet .steps li {min-height:44px;padding:12px 2px;gap:12px}
+#sheet .steps .si {color:var(--blue);width:30px}
+#sheet .steps .st1 {line-height:1.4}
+#ui #sheet.route-summary[data-state=collapsed] {height:32px!important}
+body.route-map-open.dir:not(.nav):not(.preview-session-active):not(.ac-open) #ui #sheet.route-summary:not([hidden]) {display:flex!important}
+/* Keep the photo visible between the instruction and playback controls. */
+body #mpRouteGuidance,#ui #navBanner {background:var(--accent);color:white;border-radius:var(--radius);box-shadow:var(--sh2);overflow:hidden;box-sizing:border-box;top:max(var(--edge),env(safe-area-inset-top));left:var(--edge);width:min(var(--panelW),calc(100vw - 2 * var(--edge)));max-width:none}
+body #mpRouteGuidance .route-guidance-main {padding:16px;gap:14px}
+#mpRouteGuidance .guidance-icon {font-size:42px}
+#mpRouteGuidance .guidance-distance:empty,#mpRouteGuidance .guidance-destination:empty {display:none}
+#mpRouteGuidance .guidance-distance,#mpRouteGuidance .guidance-action {font-size:calc(var(--fs) + 5px);line-height:1.22;font-weight:650;margin:0}
+#mpRouteGuidance .guidance-then {background:#00384f;color:#fff;padding:10px 16px;font-size:var(--fs)}
+#mpRouteGuidance .guidance-eta,#mpRouteGuidance .guidance-destination {font-size:var(--caption)}
+#mpRouteGuidance .guidance-eta {text-wrap:balance}
+body #mpDock:not([hidden]) {display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr) auto auto;gap:12px 9px;background:var(--bg);color:var(--txt);padding:18px 18px max(18px,env(safe-area-inset-bottom));box-shadow:var(--sh2);border-radius:24px 24px 0 0;max-height:52dvh;overflow:auto}
+#mpDock :is(#mpJourneyProgress,#mpPreviewLoader){grid-column:1/-1}
+#mpDock #mpDockEta {grid-row:auto;grid-column:1}
+#mpDock #mpDockTime {grid-column:2/4}
+#mpDock #mpExit {grid-column:4;order:1;color:#ad2b21;background:#fff0ef;border-radius:14px;min-width:64px;height:48px;font-size:var(--fs);font-weight:600;padding:0 12px}
+#mpDock #mpReplay {order:4;background:var(--wash);color:var(--blue);border-radius:14px;width:100%;min-width:44px;height:48px}
+#mpDock #mpSpeedDock {order:3;grid-column:3;min-width:74px;width:100%;font-size:max(var(--fs),16px);color:var(--blue);background-color:var(--wash);height:48px;border:0;border-radius:14px;padding:0 6px}
+#mpDock #visitorPlay {grid-column:1/3;order:2;display:flex;gap:8px;align-items:center;justify-content:center;background:var(--accent);color:#fff;border:0;border-radius:14px;font:inherit;font-weight:600;min-height:48px;cursor:pointer}
+#mpDock #visitorPlay:disabled {opacity:.65}
+#mpDock #visitorPlay {min-width:0;overflow-wrap:anywhere}
+#mpDock:has(#mpPreviewLoader:not([hidden])) :is(#visitorPlay,#mpReplay,#mpSpeedDock) {display:none}
+#mpDock #mpPreviewLoader:not([hidden]) {grid-column:1/4}
+#mpDock #mpExit {width:auto}
+.wf-arrived-actions .wf-arrived-explore:only-of-type,.wf-arrived-done+.wf-arrived-explore {grid-column:1/-1}
+#mpDock :is(.mp-dock-lbl,.nav-time-label) {font-size:var(--caption)}
+#mpDock :is(.mp-dock-val,.nav-time-value) {font-size:calc(var(--fs) + 6px);font-weight:700;color:var(--txt)}
+#mpDock :is(.journey-preview-title,.journey-preview-names,.journey-preview-toggle,#mpJourneyLegs li) {font-size:var(--caption)}
+body #navBar {border-radius:22px;background:var(--bg);box-shadow:var(--sh2);padding:14px;gap:10px}
+#ui #navExit {color:#ad2b21;background:#fff0ef}
+body .wf-arrived[open] {padding:max(var(--edge),env(safe-area-inset-top)) var(--edge) max(var(--edge),env(safe-area-inset-bottom))}
+.wf-arrived[open] :is(.wf-arrived-card,.wf-arrived-route){width:min(400px,100%)}
+.wf-arrived[open] .wf-arrived-card {border-radius:24px;box-shadow:var(--sh2);padding:18px;background:var(--bg);border:0}
+.wf-arrived[open] .wf-arrived-header {display:grid;grid-template-columns:48px 1fr;padding:0 0 16px;gap:13px}
+.wf-arrived[open] .wf-arrived-ic {width:48px;height:48px;border-radius:15px;font-size:28px}
+.wf-arrived[open] .wf-arrived-title {font-size:var(--title);white-space:normal}
+.wf-arrived[open] :is(.wf-arrived-destination,.wf-arrived-feedback-lbl) {font-size:var(--caption)}
+.wf-arrived[open] .wf-arrived-actions {grid-template-columns:auto 1fr;padding:0;gap:10px}
+.wf-arrived[open] .wf-arrived-actions button {font-size:var(--fs);min-height:50px;font-weight:600;border-radius:14px;padding:10px;justify-content:center;white-space:normal}
+.wf-arrived[open] .wf-arrived-actions .wf-arrived-done {grid-column:1/-1;background:var(--accent);gap:12px}
+.wf-arrived[open] .wf-arrived-actions button:not(.wf-arrived-done),.wf-arrived[open] .wf-thumb {color:var(--blue);background:var(--wash)}
+.wf-arrived[open] .wf-arrived-actions:has(.wf-arrived-next) .wf-arrived-next {color:#fff;background:var(--accent)}
+.wf-arrived[open] .wf-arrived-actions:has(.wf-arrived-next) .wf-arrived-done {color:var(--blue);background:var(--wash)}
+.wf-arrived[open] .wf-arrived-replay-label {display:inline}
+.wf-arrived[open] .wf-arrived-feedback {margin-top:14px;padding:12px 0 0}
+.wf-arrived[open] .wf-thumb {width:46px;height:46px;border-radius:14px}
+.wf-arrived-thumbs {gap:8px}
+/* Menus, forms, sharing and multi-stop planning */
+#ui #drawer {width:min(390px,94vw);max-width:94vw;background:var(--bg);padding:12px 12px max(16px,env(safe-area-inset-bottom));border-radius:0 22px 22px 0}
+#ui #drawer .drawhead {padding:12px 48px 16px 8px;height:auto}
+#ui #drawer .drawhead b {font-size:19px}
+#ui #drawer .drawer-section {font-size:var(--caption);text-transform:none;letter-spacing:0;color:var(--txt2);padding:15px 10px 6px}
+#ui #drawer .ditem {height:auto;min-height:52px;font-size:var(--fs);padding:9px 10px;line-height:1.3;border-radius:13px;gap:14px;white-space:normal}
+#ui #drawer .ditem .ms {font-size:23px;color:var(--blue)}
+#ui #drawer .ditem:is(:focus-visible,:hover) {background:var(--wash)}
+#ui #drawer select {height:44px;border-radius:12px;color:var(--txt);max-width:48%;font-size:var(--fs);background:var(--bg2)}
+#ui #accountSheet #accountTitle {font-size:var(--title);line-height:1.24}
+#ui #accountSheet .account-phone-row {gap:10px}
+body .loc-modal .loc-panel,#ui #layersPop,body #wfChatPanel {background:var(--bg);border-radius:22px;box-shadow:var(--sh2);font-size:var(--fs);color:var(--txt)}
+body .loc-modal .loc-panel {width:min(400px,calc(100vw - 24px));padding:18px;max-height:90dvh;overflow:auto;box-sizing:border-box}
+body .loc-modal .loc-panel .pill {min-height:46px;font-size:var(--fs);padding:10px 14px!important;border-radius:14px;white-space:normal}
+body .loc-modal .loc-panel h2 {font-size:var(--title)}
+body .loc-modal .loc-panel .muted {font-size:var(--caption);color:var(--txt2)}
+#shareSheet .share-kinds {grid-template-columns:1fr}
+#shareSheet .share-kind {flex-direction:row;text-align:start;gap:12px;padding:12px}
+#shareSheet .share-kind-txt {align-items:start;overflow-wrap:anywhere}
+#shareSheet .share-kind-txt .muted {display:block;line-height:1.4;overflow:visible}
+#shareSheet .share-kind-txt strong {font-size:var(--fs)}
+#shareSheet .share-kind:is(.on,:hover,:focus-within) {background:var(--wash);border-color:var(--blue)}
+#shareSheet .share-actions {display:grid;grid-template-columns:1fr 1fr}
+#shareSheet .share-actions .pill {width:100%;justify-content:center;margin:0}
+#shareSheet #shCopy:has(+ #shNative:not([hidden])) {grid-column:1/-1}
+#ui .loc-panel :is(label,.muted,.share-kind-txt,.share-kind strong),#ui #accountSheet .loc-panel :is(label,.muted),#ui #sheet :is(.journey-ui,.journey-stop-name strong,.journey-heading p,.journey-note,.journey-field,.journey-stop-name>span,.recent-text) {font-size:var(--fs);line-height:1.4}
+#ui #sheet .journey-ui :is(button,select,input:not([type=checkbox])),#ui .loc-modal .loc-panel :is(select,input:not([type=radio]),.loc-close),#ui #accountSheet .account-phone-row :is(select,input) {font-size:var(--fs)!important;min-height:var(--target);border-radius:13px;box-sizing:border-box}
+#ui #sheet .journey-stop {padding-block:12px;gap:9px}
+#ui #sheet .journey-stop-controls button {min-width:40px;width:40px}
+#ui #sheet .journey-panel {padding:12px;gap:12px;margin:14px 0;border-radius:16px}
+#ui #sheet .journey-ui .journey-primary {background:var(--accent);color:white}
+#ui #sheet .journey-empty {font-size:var(--fs);line-height:1.4}
+#ui #sheet .journey-button-row {flex-wrap:wrap}
+#ui #sheet .journey-heading {margin-inline-end:40px}
+#ui #sheet .recent-open {min-height:56px}
+#ui #toast {background:var(--txt);color:var(--bg);border-radius:16px;font-size:var(--fs)}
+#ui #toast button {color:var(--bg);text-decoration:underline;min-height:44px}
+#ui #wfChatPanel :is(input,button),#ui #layersPop :is(label,.ctrl-label) {font-size:var(--fs);min-height:44px}
+#ui #wfChatPanel :is(.wf-chat-bubble,.wf-chat-input) {font-size:var(--fs);line-height:1.45}
+#campusLoadingLabel .arrival-brand {background:var(--bg);color:var(--txt);border-radius:24px;box-shadow:var(--sh2);text-shadow:none;padding:26px}
+#campusLoadingLabel .arrival-brand small {color:var(--txt2);font-size:16px}
+#campusLoadingLabel .arrival-brand:after {content:"";width:100%;height:5px;border-radius:8px;margin-top:16px;background:linear-gradient(to right,var(--accent) 42%,var(--wash) 42%);background-size:165% 100%;animation:visitor-load 1.6s ease-in-out infinite alternate}
+@keyframes visitor-load {from{background-position:100% 0}to{background-position:0% 0}}
+@media(prefers-reduced-motion:reduce){#campusLoadingLabel .arrival-brand:after{animation:none}}
+@media(min-width:768px){
+  #ui #top {right:auto;width:var(--panelW)}
+  #ui #sheet:not([data-state=collapsed]),body #overviewDirectory,body #overviewDirectory.campus-directory-home,body #overviewDirectory.collapsed {
+    left:var(--edge);right:auto;top:auto;bottom:var(--edge);width:var(--panelW);height:auto;
+    max-height:calc(100dvh - var(--visitor-top,180px) - var(--edge));padding-block:10px 0
+  }
+  body #overviewDirectory:not(.visitor-home):not(.collapsed) {height:min(660px,calc(100dvh - var(--visitor-top,180px) - var(--edge)))}
+  #ui #sheet .sheetbody {flex:1 1 auto}
+  #ui #sheet .handle {display:none}
+  #ui #sheet[data-state=collapsed] .handle {display:flex}
+  #ui #weatherRow {position:fixed;right:var(--edge);top:var(--edge);margin:0;width:auto}
+  #ui #ctrls {right:var(--edge);bottom:var(--edge)}
+  body.overview-directory-visible #ui .viewer-credit {left:calc(var(--edge) + var(--panelW) + 12px);bottom:var(--edge)}
+  body #mpDock:not([hidden]),body #navBar {right:auto;bottom:var(--edge);left:var(--edge);width:var(--panelW);border-radius:22px}
+  [dir=rtl] #ui #top,[dir=rtl] #ui #sheet,[dir=rtl] body #overviewDirectory {left:auto;right:var(--edge)}
+  [dir=rtl] #ui #weatherRow {right:auto;left:var(--edge)}
+}
+@media(max-width:767px){
+  body:not(.large),body.large {--panelW:calc(100vw - 24px);--edge:12px}
+  body #overviewDirectory,#ui #sheet {left:0;right:0;bottom:0;width:100%;border-radius:26px 26px 0 0}
+  body #overviewDirectory.campus-directory .overview-content {padding-bottom:max(20px,env(safe-area-inset-bottom))}
+  body #overviewDirectory.visitor-home {max-height:calc(100dvh - var(--visitor-top,180px))}
+  #ui #sheet .handle {padding:11px 0 7px}
+  #ui #sheet .handle span,#overviewDirectory .overview-handle span {height:5px;width:42px;background:#bfccda}
+  body.dir.route-map-open:not(.preview-session-active) #ui:has(#sheet.route-summary:not([hidden])) #ctrls {bottom:calc(var(--sheetH) + 10px)!important}
+  body.preview-session-active:not(.route-map-open) #ui #ctrls {bottom:calc(var(--preview-dock-height,154px) + 12px)!important}
+  .wf-arrived[open] .wf-arrived-card {width:calc(100% + 2 * var(--edge));border-radius:24px 24px 0 0;margin-bottom:calc(-1 * max(var(--edge),env(safe-area-inset-bottom)));padding-bottom:max(16px,env(safe-area-inset-bottom))}
+  #ui #acList {max-height:calc(var(--visitor-height,100dvh) - var(--acTop) - max(var(--edge),env(safe-area-inset-top)) - 10px)}
+}
+@media(max-width:370px){
+  #searchBox #btnBrand {gap:6px}
+  #btnBrand img {width:30px;height:30px}
+  #btnBrand strong {font-size:18px}
+  #visitorVenue {font-size:14px;padding-inline-start:6px}
+  #overviewDirectory .start-grid {gap:5px}
+  #ui #sheetBody,#overviewDirectory.campus-directory .overview-content {padding-inline:12px}
+  .wf-arrived[open] .wf-arrived-actions {grid-template-columns:1fr 1fr}
+  #ui #sheet .journey-stop-controls {flex-wrap:wrap}
+}
+body.large #overviewDirectory .start-grid {grid-template-columns:1fr 1fr}
+body.large #overviewDirectory .start-grid button {flex-direction:row;font-size:var(--fs);padding:4px}
+body.large #overviewDirectory .start-grid .ms {width:40px;height:44px}
+body.large #overviewDirectory .start-pair,html:not(:lang(en)) #overviewDirectory .start-pair {grid-template-columns:1fr 1fr}
+body.large #overviewDirectory .start-pair button {font-size:var(--fs)}
+@media(max-width:370px){
+  body.large #overviewDirectory .start-grid button {font-size:var(--caption);gap:4px;padding:0}
+  body.large #ui #searchBox #q {font-size:18px}
+}
+@media(max-height:540px) and (orientation:landscape){
+  body:not(.large),body.large {--edge:8px;--panelW:min(45vw,370px)}
+  #ui #top {width:var(--panelW);right:auto}
+  #ui #searchBox {grid-template-rows:36px 48px;gap:5px;padding:7px}
+  #ui #weatherRow {display:none}
+  #ui #sheet:not([data-state=collapsed]),body #overviewDirectory,body #overviewDirectory.campus-directory-home,body #overviewDirectory.collapsed {left:auto;right:8px;bottom:8px;width:45vw;max-height:calc(100dvh - 16px);border-radius:18px}
+  #ui #sheet:not([data-state=collapsed]),body #overviewDirectory:not(.collapsed) {height:calc(100dvh - 16px)!important}
+  #ui #acList {max-height:calc(var(--visitor-height,100dvh) - var(--acTop) - 20px)}
+  #ui #ctrls {right:calc(45vw + 16px);bottom:10px!important}
+  body #mpDock:not([hidden]),.wf-arrived[open] .wf-arrived-card {width:45vw;right:8px;left:auto;bottom:8px;border-radius:18px;max-height:90dvh}
+  .wf-arrived[open]{flex-direction:row;align-items:start}
+  .wf-arrived[open] .wf-arrived-card {align-self:end;margin:0}
+  .wf-arrived[open] .wf-arrived-route {width:45vw}
+}
+
+
+body:has(#mpPickBar:not([hidden])) :is(#overviewDirectory,#ctrls,#ctrlsTop,#weatherRow,.viewer-credit){visibility:hidden;pointer-events:none}
+body #mpPickBar{background:var(--bg);color:var(--txt);box-shadow:var(--sh2);backdrop-filter:none}
+#mpPickBar .mp-pick-hint{font-size:var(--fs)}
+#mpPickBar button{min-height:44px;background:var(--wash);color:var(--blue)}
+#mpPickBar #mpPickGo{background:var(--accent);color:white}
+
+/* Keep the compact desktop layout independent of browser zoom. */
+@media(min-width:768px) and (min-height:541px){
+  body:not(.large){--panelW:300px;--edge:16px;--fs:13px;--caption:12px;--title:17px;--target:36px}
+  body:not(.large) .wf-arrived[open] :is(.wf-arrived-card,.wf-arrived-route){width:var(--panelW)}
+  body:not(.large) #mpDock:not([hidden]){gap:8px;padding:12px}
+}
+@media(max-width:767px), (max-height:540px){
+  body:not(.large){--fs:15px;--caption:14px;--title:22px;--target:44px;--field-scale:.9375}
+  #ui #searchBox{grid-template-rows:40px 48px;gap:8px;padding:10px}
+  #overviewDirectory .start-grid .ms{height:46px}
+  #overviewDirectory .start-pair button{min-height:48px}
+  body #overviewDirectory.visitor-home:not(.collapsed) .overview-collapse{display:none}
+  body #overviewDirectory.visitor-home:not(.collapsed) .overview-header{padding-block:5px}
+  #ui #drawer select,#ui #wfChatPanel input,#ui #sheet .journey-ui :is(input,select),
+  #ui .loc-modal .loc-panel :is(select,input:not([type=radio])),#ui #accountSheet .account-phone-row :is(select,input){
+    font-size:max(16px,var(--fs))!important
+  }
+}
+@media(max-width:380px), (max-height:700px), (min-width:768px){
+  body:not(.large){--field-scale:.875;--radius:18px}
+  body:not(.large) #ui #searchBox{grid-template-rows:36px 44px;gap:6px;padding:9px}
+  body:not(.large) #searchBox #btnBrand{gap:7px;height:38px}
+  body:not(.large) #btnBrand strong{font-size:18px}
+  body:not(.large) #btnBrand img{width:28px;height:28px}
+  body:not(.large) #visitorVenue{padding-inline-start:7px}
+  body:not(.large) .visitor-search{gap:6px;padding-inline:10px;border-radius:12px}
+  body:not(.large) #overviewDirectory .overview-header{padding:4px 12px}
+  body:not(.large) #overviewDirectory.campus-directory .overview-content{padding:6px 12px max(14px,env(safe-area-inset-bottom))}
+  body:not(.large) #overviewDirectory .start-grid{gap:5px}
+  body:not(.large) #overviewDirectory .start-grid .ms{height:40px;font-size:22px;border-radius:12px}
+  body:not(.large) #overviewDirectory .start-pair{margin-top:12px;gap:7px}
+  body:not(.large) #overviewDirectory .start-pair button{min-height:44px;padding:6px;gap:4px;border-radius:12px}
+  body:not(.large) #overviewDirectory .start-pair .ms{font-size:19px}
+  body:not(.large) #overviewDirectory .start-actions button{gap:5px}
+  body:not(.large) #overviewDirectory .overview-collapse{background:transparent}
+}
+@media(max-width:380px), (max-height:700px) and (max-width:767px){
+  body:not(.large){--title:19px;--fs:14px;--caption:13px}
+  body:not(.large) #dirBox{padding:8px}
+  body:not(.large) #dirBox .dirfields>.dfield{min-height:48px;column-gap:5px}
+  body:not(.large) #ui .chip{height:34px}
+  body:not(.large) #ui #acList li[role=option]{padding:6px 4px;min-height:48px;gap:8px}
+  body:not(.large) #ui #acList .hdr{padding:6px}
+}
+@media(max-width:380px) and (orientation:portrait){
+  body:not(.large){--edge:9px;--panelW:calc(100vw - 18px)}
+}
+@media(max-width:350px), (max-height:600px) and (max-width:767px){
+  body:not(.large){--field-scale:.8125;--title:18px}
+  body:not(.large) #ui #searchBox{grid-template-rows:32px 44px;gap:4px;padding:8px}
+  body:not(.large) #overviewDirectory .start-grid .ms{height:36px}
+  body:not(.large) #overviewDirectory .start-pair{margin-top:9px}
+  body:not(.large) #dirBox .dirrow{gap:3px}
+  body:not(.large) #dirBox .dirfields{gap:4px}
+}
+@media(max-width:620px) and (orientation:landscape){
+  body:not(.large){--panelW:calc(55vw - 24px)}
+  body:not(.large) #overviewDirectory .start-grid{grid-template-columns:repeat(2,minmax(0,1fr))}
+  body:not(.large) #overviewDirectory .start-grid button{flex-direction:row}
+  body:not(.large) #overviewDirectory .start-grid .ms{width:36px}
+  html:lang(en) body:not(.large) #overviewDirectory .start-pair{grid-template-columns:1.6fr 1fr}
+  body:not(.large) #overviewDirectory .start-pair button{font-size:var(--caption)}
+}
+
+/* Safari measures the native font on focus. Scale only the text control,
+   compensating its width so the caret reaches both edges of the frame. */
+.input-frame{display:flex;flex:1 1 0;min-width:0;align-self:stretch;align-items:center;overflow:hidden}
+body:not(.large) #ui #dirBox .input-frame input,
+body:not(.large) #ui #searchBox .input-frame #q,
+body:not(.large) #ui .input-frame #facSearchInput,
+body:not(.large) #overviewDirectory .input-frame input{
+  flex:none;width:calc(100% / var(--field-scale));max-width:none;box-sizing:border-box;
+  font-size:16px!important;transform:scale(var(--field-scale));transform-origin:var(--field-origin,left) center;
+}
+body:not(.large) .input-frame:dir(rtl){--field-origin:right}
+body:not(.large) #dirBox .dirfields>.dfield input{padding-inline-start:calc(10px / var(--field-scale))!important}
+body:not(.large) #dirBox .dirfields>.from-field:has(.from-camera:not([hidden])) input{padding-inline-end:calc(48px / var(--field-scale))!important}
+body:not(.large) #ui #searchBox #q{padding-inline-end:calc(36px / var(--field-scale))}
+body #overviewDirectory .directory-search input:focus-visible{outline:none;box-shadow:none}
+.facility-search{flex:none;border:1px solid var(--line);border-radius:10px;background:var(--bg)}
+.facility-search:focus-within{outline:2px solid var(--blue)}
+#ui .facility-search #facSearchInput{width:100%;padding:10px 12px;border:0;background:transparent;color:var(--txt);font-size:var(--fs);outline:none;box-shadow:none}
+#ui #btnCampusLocate{display:none}
+body.visitor-campus.overview-directory-visible:not(.dir):not(.overview-raised):not(.overview-dragging) #ui #btnCampusLocate{
+  display:grid;place-items:center;color:var(--blue);background:var(--bg)
+}
+
+/* Keep suggestions in the visible part of a phone above the software keyboard. */
+body.compact-results.ac-open.dir #ui :is(#chipsWrap,#btnAddDestination){display:none}
+body.compact-results.ac-open.dir #dirBox:has(input:focus) :is(.dir-extra-row:not(:focus-within),#fromMeta){display:none}
+body.compact-results.ac-open.dir #dirBox:has(.dir-extra-row input:focus) :is(.dirfields>.dfield,#btnSwap){display:none}
+body.compact-results.ac-open #ui #acList{
+  max-height:calc(var(--visitor-height) - var(--acTop) - max(var(--edge),env(safe-area-inset-top)) - 6px);
+  box-sizing:border-box;padding-block:4px
+}
+@media(max-width:767px) and (orientation:portrait){
+  body.compact-results #overviewDirectory.campus-directory:has(.directory-search input:focus){
+    bottom:auto;top:max(var(--edge),env(safe-area-inset-top));z-index:50;
+    height:calc(var(--visitor-height) - max(var(--edge),env(safe-area-inset-top)) - 6px)!important;
+    max-height:none;border-radius:var(--radius)
+  }
+  body.compact-results #overviewDirectory:has(.directory-search input:focus) :is(.overview-handle,.directory-filters){display:none}
+}
+
+/* Desktop place details follow the photo-first layout in panel 23. */
+@media (min-width:768px) and (min-height:541px) {
+  body:not(.large) { --field-scale:.8125 }
+  body:not(.large) #ui #sheet.campus-place-details:not([data-state=collapsed]) {
+    height:auto;
+    padding:0;
+  }
+  body:not(.large) #ui #sheet.campus-place-details #sheetBody.has-pinned-actions {
+    display:flex!important;
+    flex-direction:column;
+    padding:14px;
+    max-height:inherit;
+    box-sizing:border-box;
+  }
+  body:not(.large) #ui .campus-place-details #sheetBody .sheet-scroll { display:contents }
+  body:not(.large) #ui .campus-place-details #sheetBody :is(.sheet-pinned,.sheet-scroll>*) { flex-shrink:0 }
+  body:not(.large) #ui .campus-place-details #sheetBody [data-poi-camera-photo] { order:-1 }
+  body:not(.large) #ui .campus-place-details #sheetBody .poi-main-photo {
+    height:110px;
+    margin:0 0 10px;
+    border-radius:10px;
+  }
+  body:not(.large) #ui .campus-place-details #sheetBody .sheet-pinned { padding:0 }
+  body:not(.large) #ui #sheetClose { width:32px;height:32px;top:8px;right:8px }
+  body:not(.large) #ui .campus-place-details #sheetBody .directory-location { font-size:11px }
+  body:not(.large) #ui .campus-place-details #sheetBody .actions-row1 {
+    display:flex;
+    flex-wrap:wrap;
+    align-items:center;
+    gap:5px;
+    margin:0;
+    padding:11px 0;
+    border-bottom:1px solid var(--line);
+  }
+  body:not(.large) #ui .campus-place-details #sheetBody .actions-row1 .pill {
+    flex:0 0 auto;
+    width:auto;
+    min-height:30px;
+    padding:4px 8px!important;
+    border:1px solid var(--line);
+    border-radius:999px;
+    background:var(--bg);
+    color:var(--blue);
+    font-size:11px;
+    gap:3px;
+  }
+  body:not(.large) #ui .campus-place-details #sheetBody .actions-row1 .primary {
+    background:var(--accent);
+    border-color:var(--accent);
+    color:white;
+  }
+  body:not(.large) #ui .campus-place-details #sheetBody .actions-row1 .pill-icon {
+    width:30px;
+    padding:0!important;
+  }
+  body:not(.large) #ui .campus-place-details #sheetBody .pill-icon::after { content:none }
+  body:not(.large) #ui .campus-place-details #sheetBody .actions-row1 .ms { font-size:14px }
+}
+
+/* Size the fixed row by panel width, including narrow desktop sidebars. */
+#ui #sheet .route-actions-primary {
+  display:flex;flex-wrap:nowrap;gap:5px;margin:8px 0 4px;padding:0;overflow-x:auto;
+}
+#ui #sheet .route-actions-primary .route-action {
+  flex:1 0 auto;display:flex;flex-direction:row;justify-content:center;align-items:center;
+  white-space:nowrap;min-width:max-content;min-height:40px;padding:5px;gap:4px;
+  font-size:12px;line-height:1.2;border-radius:10px;color:var(--txt);background:var(--bg2);
+}
+#ui #sheet .route-actions-primary .route-action-primary {color:white;background:var(--accent)}
+#ui #sheet .route-actions-primary .ms {font-size:15px;flex:none}
+#ui #sheet .route-actions-primary .route-action-share {flex:none;width:40px}
+#ui #sheet .route-actions-primary .route-share-label {display:none}
+@media(pointer:coarse) {
+  #ui #sheet .route-actions-primary .route-action {min-height:44px}
+}
+@container (max-width:350px) {
+  #ui #sheet .route-actions-primary {gap:3px}
+  #ui #sheet .route-actions-primary .route-action {font-size:11.5px;gap:3px;padding-inline:3px}
+  #ui #sheet .route-actions-primary .route-action-share {width:35px}
+}
+@container (max-width:304px) {
+  #ui #sheet .route-actions-primary .route-action {font-size:10.5px;gap:2px;padding-inline:2px}
+  #ui #sheet .route-actions-primary .ms {font-size:13px}
+  #ui #sheet .route-actions-primary .route-action-share {width:32px}
+}
+@container (max-width:278px) {
+  #ui #sheet .route-actions-primary :is(#dStart,#dViewAr) .ms {display:none}
+}
+#ui #sheet .route-mode-tabs .route-profile {min-width:0;min-height:48px;padding:5px;gap:4px}
+#ui #sheet .route-profile .ms {font-size:18px}
+#ui #sheet .route-profile-copy strong {white-space:nowrap;font-size:var(--fs)}
+#ui #sheet .route-mode-tabs {grid-template-columns:repeat(2,minmax(0,1fr))}
+#ui #sheet .route-summary-heading {margin-bottom:6px}
+@media(max-width:767px){
+  body:not(.large) #dirBox {padding:5px 8px}
+  body:not(.large) #dirBox .dirfields>.dfield {min-height:38px;grid-template-rows:auto 23px}
+  body:not(.large) #dirBox .dirfields>.dfield input {min-height:23px;padding-block:0!important}
+  body:not(.large) #dirBox .endpoint {padding-top:2px}
+  body:not(.large) #dirBox .dirfields {gap:3px}
+  body:not(.large) #dirBox #btnAddDestination {min-height:30px;margin:0}
+  body:not(.large) #dirBox .dir-side-btns {gap:1px}
+  body:not(.large) #mpRouteGuidance .route-guidance-main {padding:8px 12px;gap:8px}
+  body:not(.large) #mpRouteGuidance .guidance-icon {font-size:28px}
+  body:not(.large) #mpRouteGuidance .guidance-then {padding:4px 12px}
+  body:not(.large) #mpDock:not([hidden]) {gap:4px 6px;padding:7px 12px max(8px,env(safe-area-inset-bottom))}
+  body:not(.large) #mpDock :is(#visitorPlay,#mpExit,#mpSpeedDock,#mpReplay){height:40px;min-height:40px;white-space:nowrap}
+}
+
+#visitorPaused:not([hidden]) {grid-column:1/-1;font-size:var(--caption);font-weight:650;color:var(--txt2)}
+
+body:not(.large) #mpRouteGuidance .guidance-eta {text-wrap:initial;font-variant-numeric:tabular-nums;padding:4px 12px}
+
+/* A nested surface follows the radius of the panel's inner edge. */
+body {
+  --panel-radius:16px;
+  --panel-border:1px;
+  --panel-pad:8px;
+  --control-radius:calc(var(--panel-radius) - var(--panel-border) - var(--panel-pad));
+}
+body:not(.large) {--fs:12px;--caption:11px;--title:16px}
+body:not(.large) #ui #searchBox,
+body:not(.large) #dirBox,
+body:not(.large) #ui #sheet,
+body:not(.large) #overviewDirectory,
+body:not(.large) #mpDock:not([hidden]) {
+  box-sizing:border-box;
+  border:var(--panel-border) solid var(--line);
+  border-radius:var(--panel-radius);
+}
+body:not(.large) #ui #searchBox,body:not(.large) #dirBox {padding:var(--panel-pad)}
+body:not(.large) #ui .visitor-search,
+body:not(.large) #sheet .route-mode-tabs .route-profile,
+body:not(.large) #sheet .route-actions-primary .route-action,
+body:not(.large) #mpDock :is(#visitorPlay,#mpExit,#mpSpeedDock,#mpReplay),
+body:not(.large) #overviewDirectory .start-grid .ms {border-radius:var(--control-radius)}
+body:not(.large) #ui .route-profile-copy strong,
+body:not(.large) #mpDock :is(.mp-dock-val,.nav-time-value){font-weight:600}
+body:not(.large) #mpDock :is(.mp-dock-val,.nav-time-value){font-size:1.15em}
+body:not(.large) #mpRouteGuidance :is(.guidance-action,.guidance-distance){font-size:calc(var(--fs) + 2px);font-weight:600}
+#searchBox .search-tools {grid-area:1/2;display:flex;align-items:center;gap:4px}
+#dirBox .direction-tools {display:flex;align-items:center;justify-content:space-between;gap:4px}
+
+body #btnDollhouse {
+  align-items:center;justify-content:center;flex:none;min-width:32px;height:32px;
+  padding:0 5px;border:1px solid var(--line);border-radius:var(--control-radius);
+  box-shadow:none;background:var(--bg2);color:var(--blue);cursor:pointer;
+}
+body #btnDollhouse .ms {font-size:var(--caption)!important;font-weight:600}
+body:not(.large) :is(#sheetClose,#routeSummaryClose,#btnDirX,#acClose,#btnClearQ,#drawerClose,.loc-close) {
+  font-size:var(--fs);color:var(--txt2);box-shadow:none;
+}
+body:not(.large) :is(#sheetClose,#routeSummaryClose,#btnDirX,#acClose,#btnClearQ,#drawerClose,.loc-close) .ms {
+  font-size:1.15em!important;line-height:1;font-weight:400;
+}
+body:not(.large) #ui :is(#sheetClose,#routeSummaryClose,#acClose,#drawerClose){
+  width:2.35em;height:2.35em;min-width:2.35em;min-height:2.35em;
+  border-radius:var(--control-radius);background:var(--bg2);
+}
+@media(max-width:767px){
+  body:not(.large){--fs:13px;--caption:12px;--title:16px;--panel-radius:12px;--panel-pad:4px}
+  body:not(.large) #ui #searchBox,body:not(.large) #dirBox{padding:var(--panel-pad)}
+  body:not(.large) #overviewDirectory .overview-title{font-weight:650}
+}
+
+
+body:not(.large) #ui #btnBrand strong {font-size:16px}
+body:not(.large) #ui #searchBox #q {--field-scale:.8125}
+body:not(.large) #mpDock #visitorPlay {white-space:nowrap;padding-inline:5px}
+body #ui #btnDollhouse {
+  width:42px;height:42px;order:10;border-radius:50%;
+  background:var(--bg);color:var(--blue);box-shadow:var(--sh2);
+}
+body #ui #ctrls.cbot {align-items:center;right:var(--edge)}
+@media(max-height:540px) and (orientation:landscape){body #ui #ctrls.cbot{right:calc(45vw + 16px)}}
+.preview-curve {display:none}
+@media(max-width:767px) and (orientation:portrait) {
+  body {
+    --wave-mask:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 360 32' preserveAspectRatio='none'%3E%3Cpath d='M0 31 C0 1 14 0 42 5 C91 14 125 25 180 25 C235 25 269 14 318 5 C346 0 360 1 360 31 V32 H0Z'/%3E%3C/svg%3E");
+  }
+  body #ui #sheet:not([data-state=collapsed]), body #overviewDirectory:not(.collapsed),
+  body #mpDock:not([hidden]),body #navBar,body .wf-arrived[open] .wf-arrived-card {
+    --cap:32px;
+    -webkit-mask:var(--wave-mask) top / 100% var(--cap) no-repeat,linear-gradient(black,black) bottom / 100% calc(100% - 31px) no-repeat;
+    mask:var(--wave-mask) top / 100% var(--cap) no-repeat,linear-gradient(black,black) bottom / 100% calc(100% - 31px) no-repeat;
+    background:linear-gradient(180deg,var(--wash),var(--bg) 95px);
+    border:0;
+    border-radius:0;
+  }
+  body #ui #sheet:not([data-state=collapsed]) .handle,
+  body #overviewDirectory:not(.collapsed) .overview-handle {height:43px;box-sizing:border-box;padding:31px 0 7px}
+  body #ui #sheet:not([data-state=collapsed]) #sheetClose {top:36px}
+  body:not(.large) #mpDock:not([hidden]),body.large #mpDock:not([hidden]),
+  body #navBar,body .wf-arrived[open] .wf-arrived-card {padding-top:34px}
+  body:not(.large) #mpDock:not([hidden]) {border:0;border-radius:0}
+  body:not(.large) #ui #sheet:not([data-state=collapsed]),body:not(.large) #overviewDirectory:not(.collapsed) {
+    border:0;border-radius:0;
+  }
+  /* Mask the background alone so the arrow can straddle the top edge. */
+  body :is(#mpDock,#navBar):not([hidden]):has(.preview-curve) {
+    -webkit-mask:none;mask:none;isolation:isolate;background:transparent;overflow:visible;box-shadow:none;
+  }
+  body :is(#mpDock,#navBar):has(.preview-curve)::before {
+    content:"";position:absolute;inset:0;z-index:-1;pointer-events:none;
+    background:linear-gradient(180deg,var(--wash),var(--bg) 95px);
+    -webkit-mask:var(--wave-mask) top / 100% 32px no-repeat,linear-gradient(black,black) bottom / 100% calc(100% - 31px) no-repeat;
+    mask:var(--wave-mask) top / 100% 32px no-repeat,linear-gradient(black,black) bottom / 100% calc(100% - 31px) no-repeat;
+  }
+  body :is(#mpDock,#navBar) .preview-curve {
+    display:block;position:absolute;inset:0 0 auto;width:100%;height:32px;overflow:visible;
+    fill:none;stroke:var(--line);stroke-width:4;pointer-events:none;
+  }
+  .curve-fill {stroke:#007e92;stroke-linecap:round}
+  .curve-arrow {fill:#006e85;stroke:white;stroke-width:2.5;stroke-linejoin:round;filter:drop-shadow(0 1px 2px #00243488)}
+  body.preview-session-active #ui #ctrls.cbot {bottom:calc(var(--preview-dock-height,154px) + 8px)!important}
+  body.overview-directory-visible #ui #ctrls.cbot {bottom:var(--overview-controls-bottom)!important}
+  body:not(.preview-session-active) #ui:has(#sheet:not([hidden])) #ctrls.cbot {bottom:calc(var(--sheetH) + 8px)!important}
+}
+@media(min-width:768px){
+  body #ui #ctrls.cbot {bottom:var(--edge)!important}
+}
+
+/* The two route fields use their placeholders until a place is selected. */
+#ui #sheet.route-summary .steps li {box-sizing:border-box;align-items:center;padding-block:8px}
+body #ui #dirBox .dirfields>.dfield,
+body .wf-arrived #dirBox .dirfields>.dfield {
+  grid-template-rows:40px;
+  min-height:40px;
+}
+body #dirBox .dirfields>.dfield .input-frame {
+  grid-area:1/2;
+  border-radius:var(--control-radius);
+}
+body #dirBox .dirfields>.dfield>.ms {grid-row:1}
+body #dirBox .dirfields>.dfield .input-frame input {
+  padding-block:0!important;
+  border-radius:inherit;
+}
+body #dirBox .dir-side-btns {gap:0}
+
+
+/* The same route fields stay mounted while the mobile header folds. */
+#dirBox :is(.compact-route,#foldRoute),.guidance-goal {display:none}
+@media(max-width:767px) {
+  body #ui #dirBox {
+    border-radius:20px;background:color-mix(in srgb,var(--bg) 93%,transparent);
+    -webkit-backdrop-filter:blur(14px);backdrop-filter:blur(14px);
+    box-shadow:inset 0 1px 1px #fff7,0 4px 16px #00152635;
+  }
+  #ui #dirBox .dirfields {gap:1px}
+  #ui #dirBox .dirfields>.dfield:not(:focus-within) :is(.input-frame,input) {background:transparent;border-radius:0}
+  #ui #dirBox .dirfields>.dfield:not(:focus-within) .input-frame {box-shadow:0 1px 0 var(--line)}
+  #ui #dirBox .dirfields>.dfield .input-frame input {padding-inline-start:2px!important}
+  #ui #dirBox .dir-side-btns {gap:2px;align-items:center}
+  #ui #dirBox #btnSwap,#ui #dirBox #editRoute {
+    width:37px;height:37px;min-height:37px;background:var(--accent);color:white;flex:none;
+    border-radius:50%;box-shadow:0 3px 8px #0e47564a;display:grid;place-items:center;
+  }
+  #ui #dirBox #btnSwap {min-width:37px;margin-inline:4px}
+  #ui #dirBox #btnSwap .ms {font-size:20px;color:white}
+  #ui #dirBox .dir-side-btns #btnDirX {height:30px;min-height:30px}
+  body:not(.ac-open) #ui #dirBox.has-endpoints #foldRoute {display:grid;place-items:center;width:38px;height:32px;color:var(--blue)}
+  #ui #dirBox.folded.has-endpoints {border-radius:28px;padding:6px 7px 6px 12px}
+  #ui #dirBox.folded.has-endpoints :is(.dirrow,.direction-tools) {display:none}
+  #ui #dirBox.folded.has-endpoints .compact-route {display:flex;align-items:center;gap:5px}
+  #ui .compact-route [data-endpoint] {min-width:0;flex:1 1 auto;display:flex;align-items:center;gap:4px;min-height:40px;font-weight:600}
+  .compact-route [id] {overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  #ui .compact-route .ms {color:var(--blue);font-size:17px;flex:none}
+  #ui .compact-route .pin-d {color:#d93025}
+  #ui #editRoute .ms {color:white}
+  [dir=rtl] .route-link {transform:scaleX(-1)}
+  #mpRouteGuidance .guidance-footer {display:flex;align-items:center;gap:6px;padding-inline-end:12px;background:var(--bg);color:var(--txt)}
+  #mpRouteGuidance .guidance-goal {display:block;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:var(--caption);margin-inline-start:auto}
+  #mpRouteGuidance .guidance-footer .guidance-eta {flex:none;padding-inline-end:0}
+  body:not(.large) #mpRouteGuidance .route-guidance-main {padding:12px 14px 5px;gap:12px}
+  body:not(.large) #mpRouteGuidance .guidance-then {background:transparent;padding:0 14px 10px 54px}
+  body:not(.large) #mpRouteGuidance .guidance-icon {font-size:28px}
+  body:not(.large) #mpRouteGuidance .guidance-action {font-size:16px}
+}

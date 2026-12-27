@@ -22,6 +22,9 @@
     "done": "हो गया"
   },
   "viewer": {
+    "pickInTour": "3D दृश्य में अपने शुरुआती स्थान पर जाएँ और पुष्टि करें।",
+    "useThisSpot": "यह स्थान चुनें",
+    "previewPaused": "पूर्वावलोकन रुका हुआ है",
     "searchPlaceholder": "कमरे, हॉल, प्रवेश द्वार खोजें…",
     "searchAria": "इस भवन में स्थान खोजें",
     "menu": "मेनू खोलें",
@@ -44,6 +47,11 @@
     "details": "विवरण",
     "expandCollapse": "पैनल बड़ा/छोटा करें",
     "exit": "बाहर निकलें",
+    "pause": "रोकें",
+    "resume": "जारी रखें",
+    "buildings": "भवन",
+    "dining": "भोजन",
+    "buildingOverview": "भवन का परिचय",
     "prevStep": "पिछला चरण",
     "nextStep": "अगला चरण",
     "mapLayers": "मानचित्र परतें",

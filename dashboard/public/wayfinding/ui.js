@@ -155,15 +155,12 @@ function wfDbg(level, source, message, meta) {
     if (!isMpMode() || !window.MpPreview) return;
     const p = S[which];
     if (!p || p === "me") return;
-    if (which === "to") {
-      const face = p.rotation || ((p.expected_x != null) ? { x: p.expected_x, y: p.expected_y, z: p.expected_z } : { x: p.x, y: p.y, z: p.z });
-      if (p.is_scan_point && window.MpPreview.restoreScanPoint) window.MpPreview.restoreScanPoint(p, p.rotation, {instant:true});
-      else if (window.MpPreview.focusPoi) window.MpPreview.focusPoi(p, { legacyFace: face, instant:true });
-      else window.MpPreview.focusAt({ x: p.x, y: p.y, z: p.z }, face, undefined, {instant:true});
-    } else {
-      if (window.MpPreview.focusPoi) window.MpPreview.focusPoi(p, { legacyFace: null, instant:true });
-      else window.MpPreview.focusAt({ x: p.x, y: p.y, z: p.z }, null, undefined, {instant:true});
-    }
+    const face = p.rotation || (p.expected_x != null
+      ? { x: p.expected_x, y: p.expected_y, z: p.expected_z }
+      : { x: p.x, y: p.y, z: p.z });
+    if (p.is_scan_point && window.MpPreview.restoreScanPoint) window.MpPreview.restoreScanPoint(p, p.rotation, {instant:true});
+    else if (window.MpPreview.focusPoi) window.MpPreview.focusPoi(p, { legacyFace: face, instant:true });
+    else window.MpPreview.focusAt({ x: p.x, y: p.y, z: p.z }, face, undefined, {instant:true});
   }
 
   // ---------------- boot ----------------
@@ -212,6 +209,34 @@ function wfDbg(level, source, message, meta) {
 
   function initOverviewDirectory() {
     let panel, frameWindow, activeKey = "", lastItems = null;
+    let buildingsOpen = false;
+    function campusHome(){
+      const shortcuts = [
+        ['buildings','apartment',t('viewer.buildings')], ['dining','local_cafe',t('viewer.dining')],
+        ['access','accessible',t('viewer.stepFreeShort')], ['all','grid_view',t('viewer.allPlacesShort')]
+      ];
+      return `<div class="start-actions">
+        <div class="start-grid">${shortcuts.map(([id,icon,label]) =>
+          `<button type="button" data-browse="${id}"><span class="ms" aria-hidden="true">${icon}</span>${esc(uiText(label))}</button>`).join('')}</div>
+        <div class="start-pair"><button type="button" data-browse="directions"><span class="ms" aria-hidden="true">route</span>${esc(t('viewer.getDirections'))}</button>
+          <button type="button" data-browse="saved"><span class="ms" aria-hidden="true">bookmark_border</span>${esc(t('common.saved'))}</button></div>
+      </div>`;
+    }
+    function browse(action) {
+      if(action==='access') S.stepFree=true;
+      if(action==='access' || action==='directions') return $('btnDirQuick').click();
+      if(action==='saved') return showSavedPlaces();
+      collapsed=false;
+      drawerFraction=.66;
+      if(action==='buildings'){
+        buildingsOpen=true;
+        render();
+      }else{
+        // Apply the shortcut before the category event builds the list and map pins.
+        toggleChip(ALL_CAT, null, action === 'dining' ? 'Food & drink' : '');
+      }
+      panel.querySelector('.overview-back')?.focus({preventScroll:true});
+    }
     let collapsed = false;
     let previewObserver;
     let drawerFraction = .36;
@@ -255,11 +280,17 @@ function wfDbg(level, source, message, meta) {
       const handle = panel.querySelector('.overview-handle');
       let drag = null, moved = false;
       const snap = fraction => {
+        // The shortcut tray fits its contents and has just two positions.
+        if (panel.classList.contains("visitor-home") && fraction) fraction = .36;
         collapsed = fraction === 0;
         if (!collapsed) drawerFraction = fraction;
         render();
       };
-      handle.onclick = () => { if (!moved) snap(collapsed ? .36 : drawerFraction < .5 ? .62 : drawerFraction < .7 ? .82 : 0); moved = false; };
+      handle.onclick = () => {
+        if (!moved) snap(collapsed ? .36 : panel.classList.contains("visitor-home") ? 0 :
+          drawerFraction < .5 ? .62 : drawerFraction < .7 ? .82 : 0);
+        moved = false;
+      };
       handle.onkeydown = event => {
         if (event.key !== 'ArrowUp' && event.key !== 'ArrowDown') return;
         event.preventDefault();
@@ -330,20 +361,24 @@ function wfDbg(level, source, message, meta) {
         previewObserver.observe(card);
       });
     });
+    const isElevator = p => /\b(elevators?|lifts?)\b/i.test(p.base_name || p.name);
+    const filterText = choice => choice === 'Elevators' ? t('viewer.elevators') : uiText(choice);
     const directoryFilters = (items) => ({
       floor: {label:t('viewer.allFloors'), icon:'layers', value:floor,
         choices:[...new Set(items.map(visitorFloor).filter(Boolean))].sort((a,b)=>a.localeCompare(b,undefined,{numeric:true}))},
       type: {label:t('viewer.placeType'), icon:'category', value:type,
-        choices:[...new Set(items.map(p=>directory.kind(p)[0]))].sort()},
+        choices:[...new Set(items.map(p=>directory.kind(p)[0]).concat(items.some(isElevator)?['Elevators']:[]))].sort()},
       range: {label:t('viewer.allPlacesShort'), icon:'near_me', value:range,
         choices:['Inside only','Nearby only','Within 50 m']},
     });
     function directoryControls(items) {
-      const title = CHIPS().find(([key])=>key===activeKey)?.[1];
+      const title = CHIPS().find(([key])=>key===activeKey)?.[1] || t('viewer.allPlacesShort');
+      const filters = directoryFilters(items);
+      if(activeKey===ALL_CAT)delete filters.range;
       return `<label class="directory-search"><span class="ms" aria-hidden="true">search</span>
-          <input type="search" maxlength="100" aria-label="${esc(t('viewer.searchInside', {name:title}))}" placeholder="${esc(t('viewer.searchInside', {name:title}))}" value="${esc(query)}"></label>
+          <span class="input-frame"><input type="search" maxlength="100" aria-label="${esc(t('viewer.searchInside', {name:title}))}" placeholder="${esc(t('viewer.searchInside', {name:title}))}" value="${esc(query)}"></span></label>
         <div class="directory-filters" role="group" aria-label="Place filters">
-          ${Object.entries(directoryFilters(items)).map(([key,filter])=>`
+          ${Object.entries(filters).map(([key,filter])=>`
             <button type="button" class="directory-filter-chip" data-filter="${key}" aria-controls="directoryFilterOptions" aria-expanded="false">
               <span class="ms" aria-hidden="true">${filter.icon}</span>
               <span class="directory-filter-value"></span>
@@ -360,8 +395,8 @@ function wfDbg(level, source, message, meta) {
         const filters = directoryFilters(items);
         for (const button of triggers) {
           const {label,value} = filters[button.dataset.filter];
-          button.querySelector('.directory-filter-value').textContent = value || label;
-          button.setAttribute('aria-label',value ? label + ', ' + value : label);
+          button.querySelector('.directory-filter-value').textContent = value ? filterText(value) : label;
+          button.setAttribute('aria-label',value ? label + ', ' + filterText(value) : label);
           button.classList.toggle('filtered',Boolean(value));
         }
       };
@@ -379,7 +414,7 @@ function wfDbg(level, source, message, meta) {
         popup.innerHTML = `<div class="directory-filter-heading">${esc(label)}</div>
           <div class="directory-filter-choices" role="group" aria-label="${esc(label)}">
           ${['', ...choices].map(choice=>`<button type="button" data-value="${esc(choice)}" aria-pressed="${choice===value}">
-            <span>${esc(choice || (button.dataset.filter === 'type' ? 'All types' : label))}</span>
+            <span>${esc(choice ? filterText(choice) : (button.dataset.filter === 'type' ? 'All types' : label))}</span>
             <span class="ms" aria-hidden="true">check</span>
           </button>`).join('')}</div>`;
         const rect = button.getBoundingClientRect();
@@ -435,10 +470,10 @@ function wfDbg(level, source, message, meta) {
       if (inside) {
         const origin = anchor(activeKey);
         const accepts = p => matchesCategory(p,activeKey) && (!floor || floor===visitorFloor(p)) &&
-          (!type || type===directory.kind(p)[0]);
+          (!type || (type==='Elevators' ? isElevator(p) : type===directory.kind(p)[0]));
         matches = range==='Nearby only' || range==='Within 50 m' ? [] :
           query.trim() ? fuse(query,accepts) : items.filter(accepts);
-        if (!query.trim() && !floor && !type && range!=='Inside only') {
+        if (activeKey!==ALL_CAT && !query.trim() && !floor && !type && range!=='Inside only') {
           nearby = POIS.map(p=>({p,d:directory.nearby(origin,p)}))
             .filter(({d})=>d!=null && (range!=='Within 50 m' || d<=50)).sort((a,b)=>a.d-b.d);
         }
@@ -482,34 +517,39 @@ function wfDbg(level, source, message, meta) {
         return {id:'category:overviewpoi:'+p.id,label:building ? campusLabel(building[0],building[1]) : placeLabel(p),name:placeLabel(p),sourceLabel:building?.[1] || landmark?.[0] || p.base_name || p.name,
           directoryPlace:!!activeKey, campusLandmark:!!(building || landmark),
           preferName:landmark?.[0] === "Hostel - Lynch Hall",
-          icon:activeKey ? directory.kind(p)[2] : (landmark?.[2] || 'building2'),
+          icon:activeKey ? directory.kind(p)[2] : ({'student union':'landmark','university recreation center':'fitness'}[building?.[0]] || landmark?.[2] || 'building2'),
           color:rgb((activeKey ? CAT[activeKey] : cat(p)).color),anchorPosition:{x:p.x,y:p.y,z:p.z}};
       }).reverse());
     }
     function openPlace(id, walkthrough = false) {
       const poi = byId[id];
       if (!poi) return;
-      selectPlace(poi, {fly:walkthrough, enterWalkthrough:walkthrough, sheet:"half"});
+      selectPlace(poi, {fly:isCampus() || walkthrough, enterWalkthrough:walkthrough, sheet:"half"});
     }
     function render() {
       if (drawerDragging) { lastItems = null; return; }
       lastItems = fuse;
       const items = activeKey ? POIS.filter(p=>matchesCategory(p,activeKey)) :
-        isCampus() ? [...directory.buildings.map(([key])=>anchor(key)),
-          ...directory.landmarks.map(([,pattern])=>findPlace(pattern))].filter(Boolean) : [];
+        isCampus() ? Array.from(new Set([...directory.buildings.map(([key])=>anchor(key)),
+          ...directory.landmarks.map(([,pattern])=>findPlace(pattern))].filter(Boolean))) : [];
       const campus = isCampus();
+      const landing=campus && !activeKey && !buildingsOpen;
+      const title=activeKey===ALL_CAT ? t('viewer.allPlacesShort') : activeKey ?
+        CHIPS().find(([key])=>key===activeKey)?.[1] : buildingsOpen ? t('viewer.buildings') : t('viewer.exploreCampus');
+      panel.classList.toggle("visitor-home",landing);
       panel.classList.toggle("campus-directory", campus);
       panel.classList.toggle("campus-directory-home", campus && !activeKey);
       panel.innerHTML = `
         <button type="button" class="overview-handle" aria-label="Resize Explore campus drawer" aria-expanded="${!collapsed}"><span></span></button>
         <header class="overview-header">
-          ${activeKey ? '<button type="button" class="overview-back" aria-label="Back to campus"><span class="ms" aria-hidden="true">arrow_back</span></button>' : campus ? "" : '<span class="ms" aria-hidden="true">apartment</span>'}
-          <h2 class="overview-title">${activeKey ? esc(CHIPS().find(([key]) => key === activeKey)?.[1] || "Places") : "Explore campus"}</h2>
+          ${activeKey || buildingsOpen ? '<button type="button" class="overview-back" aria-label="Back to campus"><span class="ms" aria-hidden="true">arrow_back</span></button>' : campus ? "" : '<span class="ms" aria-hidden="true">apartment</span>'}
+          <h2 class="overview-title">${esc(title)}</h2>
           <button type="button" class="overview-collapse" aria-label="Toggle place list" aria-expanded="${!collapsed}"><span class="overview-count" ${campus && !activeKey ? "hidden" : ""} aria-label="${activeKey ? items.length + ' places' : CHIPS().length + (isCampus() ? ' buildings' : ' categories')}">${activeKey ? items.length : CHIPS().length}</span><span class="ms" aria-hidden="true">${collapsed ? "expand_less" : "expand_more"}</span></button>
         </header>
         <div class="overview-content">
+          ${landing ? campusHome() : ""}
           ${activeKey && isCampus() ? directoryControls(items) : ""}
-          <div class="overview-categories" ${activeKey ? "hidden" : ""} aria-label="Explore campus">${activeKey ? "" : CHIPS().map(([key,label]) => categoryCard(key,label)).join("")}</div>
+          <div class="overview-categories" ${activeKey || landing ? "hidden" : ""} aria-label="Explore campus">${activeKey || landing ? "" : CHIPS().map(([key,label]) => categoryCard(key,label)).join("")}</div>
           <div class="overview-places" ${!activeKey ? "hidden" : ""} aria-label="Mapped places"></div>
         </div>`;
       panel.classList.toggle("collapsed", collapsed);
@@ -532,23 +572,29 @@ function wfDbg(level, source, message, meta) {
       panel.querySelector(".overview-collapse").onclick = () => { collapsed = !collapsed; render(); };
       const choose = key => toggleChip(key || null);
       const back = panel.querySelector(".overview-back");
-      if (back) back.onclick = () => choose("");
+      if (back) back.onclick = () => {
+        if (activeKey) choose("");
+        else { buildingsOpen=false; drawerFraction=.36; render(); }
+        panel.querySelector('[data-browse],.overview-back')?.focus({preventScroll:true});
+      };
+      panel.querySelectorAll('[data-browse]').forEach(b=>b.onclick=()=>browse(b.dataset.browse));
       panel.querySelectorAll("[data-category]").forEach(button => button.onclick = () => choose(button.dataset.category));
       const input = panel.querySelector('.directory-search input');
       if (input) bindDirectoryFilters(items,input);
       updateResults(items);
     }
-    window.addEventListener("wf-category-style", () => {
-      const key = CHIPS().some(([key]) => key === S.filter) ? S.filter : "";
+    window.addEventListener("wf-category-style", event => {
+      const key = (isCampus() && S.filter===ALL_CAT) || CHIPS().some(([key]) => key === S.filter) ? S.filter : "";
       if (activeKey !== key) {
         clusterIds = null;
         query = floor = type = range = "";
-        drawerFraction = key ? .66 : .36;
+        drawerFraction = key || buildingsOpen ? .66 : .36;
         collapsed = false;
         activeKey = key;
       }
-      if (activeKey || (isCampus() && S.filter === ALL_CAT)) collapsed = false;
-      if (frameWindow) render();
+      if (activeKey === ALL_CAT && event.detail?.placeType != null) type = event.detail.placeType;
+      if (activeKey) collapsed = false;
+      if (frameWindow && !["place","dir","nav"].includes(S.mode)) render();
     });
     const canPickMapPlace = () => panel && (!panel.hidden ||
       (S.mode === "place" && overviewDetails && !$("sheet").hidden));
@@ -574,10 +620,17 @@ function wfDbg(level, source, message, meta) {
     window.addEventListener("navme-overview-walkthrough", event => {
       if (canPickMapPlace() && S.mode !== "dir" && S.mode !== "nav") openPlace(event.detail, true);
     });
-    let lastRoute,lastRouteViewer;
-    function fitOverview(frame, target) {
+    let lastRoute,lastRouteViewer,selectionKey,selectionViewer;
+    function endpointMarker(place, role) {
+      if (!place) return null;
+      const point = place === "me" ? wf.lastLoc : place;
+      if (!point || !Number.isFinite(point.x) || !Number.isFinite(point.y)) return null;
+      return {id:'category:endpoint:'+role, endpoint:role, directoryPlace:true,
+        label:nameOf(place), anchorPosition:{x:point.x, y:point.y, z:point.z ?? 0}};
+    }
+    function fitOverview(frame, target, obstruction = panel) {
       const bounds=frame.getBoundingClientRect();
-      const panelBounds=panel.getBoundingClientRect();
+      const panelBounds=obstruction.getBoundingClientRect();
       let left=8,top=8,right=bounds.width-8,bottom=bounds.height-8;
       for(const id of (isDesk()?["top","chipsWrap"]:["top","chipsWrap","weatherBadge"])){
         const element=$(id);
@@ -588,9 +641,10 @@ function wfDbg(level, source, message, meta) {
       }
       if(window.matchMedia("(max-width:767px)").matches){
         top=Math.max(top,8-bounds.top);
-        bottom=Math.min(bottom,panelBounds.top-bounds.top-8,innerHeight-bounds.top-8);
+        if (panelBounds.height) bottom=Math.min(bottom,panelBounds.top-bounds.top-8,innerHeight-bounds.top-8);
       }else{
-        left=Math.max(left,panelBounds.right-bounds.left+12);
+        left=Math.max(left,panelBounds.right-bounds.left+12,$("top").getBoundingClientRect().right-bounds.left+12);
+        top=8;
       }
       const rect={left:Math.max(0,left),top:Math.max(0,top),
         width:Math.max(1,right-left),height:Math.max(1,bottom-top)};
@@ -619,9 +673,28 @@ function wfDbg(level, source, message, meta) {
         const matching=progress && String(progress.from)===String(S.from?.id) && String(progress.to)===String(S.to?.id);
         target.navmeOverheadProgress?.(matching?progress:null);
       }
+      const selecting = overview && isCampus() && (S.mode === "dir" || S.mode === "place");
+      if (selecting) {
+        const endpoints = S.mode === "dir"
+          ? [endpointMarker(S.from,"from"), endpointMarker(S.to,"to")].filter(Boolean)
+          : [endpointMarker(S.place,"to")].filter(Boolean);
+        const key = JSON.stringify(endpoints);
+        if (key !== selectionKey || target !== selectionViewer) {
+          target.navmeOverviewMarkers(endpoints);
+          selectionKey = key;
+          selectionViewer = target;
+        }
+        fitOverview(frame,target,$("sheet"));
+      } else if (selectionViewer) {
+        selectionViewer.navmeOverviewMarkers?.([]);
+        selectionViewer = null;
+        selectionKey = null;
+        lastItems = null;
+      }
       if(!overview)lastRouteViewer=null;
-      const scopedPlaces = isCampus() && (activeKey || S.filter === ALL_CAT);
-      panel.hidden = !(overview || scopedPlaces) || document.body.classList.contains("scan-editor-open") || ["nav","dir","place","journey","meeting","saved"].includes(S.mode);
+      const scopedPlaces = isCampus() && (isMpMode() || activeKey || S.filter === ALL_CAT);
+      panel.hidden = !(overview || scopedPlaces) || document.body.classList.contains("scan-editor-open") ||
+        !["home","list"].includes(S.mode) || S.uxMode==="buildings" || $("sheet").classList.contains("visitor-info");
       document.body.classList.toggle("overview-directory-visible", !panel.hidden);
       if (panel.hidden) {
         panel.querySelector('.directory-filter-popover:popover-open')?.hidePopover();
@@ -639,6 +712,8 @@ function wfDbg(level, source, message, meta) {
 
   function init() {
     wf = window.wf;
+    $("visitorVenue").textContent = isCampus() ? "UNC Charlotte" : WF.cfg.name || "";
+    document.body.classList.toggle("visitor-campus", isCampus());
     POIS = wf.pois.slice(); POIS.forEach(p => { localizePoiDetails(p); byId[p.id] = p; });
     wf.onPoiPick = (poiId) => {
       const p = byId[poiId];
@@ -713,7 +788,11 @@ function wfDbg(level, source, message, meta) {
     });
     document.addEventListener("keydown", (e) => {
       if (e.key === "/" && document.activeElement.tagName !== "INPUT") { e.preventDefault(); $("q").focus(); }
-      if (e.key === "Escape") { closeAc(); closePop(); closeDrawer(); closeShareSheet(); }
+      if (e.key === "Escape") {
+        if (!$("accountSheet").hidden) return closeAccountSheet();
+        if (!$("savePlaceSheet").hidden) return closeSavePlace();
+        closeAc(); closePop(); closeDrawer(); closeShareSheet();
+      }
     });
     // prefs
     if (localStorage.getItem("wf_large") === "1") { $("togLarge").checked = true; document.body.classList.add("large"); }
@@ -804,7 +883,7 @@ function wfDbg(level, source, message, meta) {
     if (S.mode === "home") showHome();
     else if (S.mode === "place" && S.place) selectPlace(S.place, { fly: false, sheet: $("sheet").dataset.state });
     else if (S.mode === "dir" && S.route) renderDirections(S.route);
-    else if (S.mode === "list" && S.filter) {
+    else if (S.mode === "list" && S.filter && !isCampus()) {
       const title = S.filter === ALL_CAT ? (t("viewer.allCategories") || "All") : (CHIPS().find(x => x[0] === S.filter) || [, S.filter])[1];
       showCategoryList(categorySourceItems(), title, $("sheet").dataset.state || "half");
     } else if (S.mode === "about") about();
@@ -1153,6 +1232,13 @@ function wfDbg(level, source, message, meta) {
     }
     return res;
   }
+  function positionSuggestions() {
+    if ($("acList").hidden) return;
+    const directions = $("acList").classList.contains("direction-results");
+    const anchor = directions ? ($("chipsWrap").offsetHeight ? $("chipsWrap") : $("dirBox")) : $("searchBox");
+    const top = $("top").getBoundingClientRect().top;
+    $("top").style.setProperty("--acTop", Math.round(anchor.getBoundingClientRect().bottom - top + 6) + "px");
+  }
   function renderAc(input, extra) {
     if (window.WFViewerLifecycle) window.WFViewerLifecycle.record("navigation", {action:input.value ? "search-input" : "search-open"});
     acTarget = input;
@@ -1179,8 +1265,7 @@ function wfDbg(level, source, message, meta) {
       if (!acItems.length) html += `<li class="hdr ac-message" role="presentation">${esc(t("viewer.noMatches", { q: txt }))}</li>`;
       list.innerHTML = html; list.hidden = false; document.body.classList.add("ac-open"); acSel = -1; input.setAttribute("aria-expanded", "true");
       list.querySelectorAll("li[role=option]").forEach((li) => { li.onmousedown = (e) => { e.preventDefault(); pickAc(+li.id.slice(2)); }; });
-      const top = $("top").getBoundingClientRect().top, fb = $("searchBox").getBoundingClientRect().bottom;
-      $("top").style.setProperty("--acTop", Math.round(fb - top + 6) + "px");
+      positionSuggestions();
       // keep sheet gallery in sync while typing
       if (S.mode === "home") showBuildingPicker(txt);
       return;
@@ -1214,9 +1299,20 @@ function wfDbg(level, source, message, meta) {
       remaining.forEach(p => { acItems.push({ poi: p }); html += itemHtml(p, false, acItems.length - 1); });
       if (!res.length) html += `<li class="hdr ac-message" role="presentation">${esc(t("viewer.noMappedYet", {title: label}))}</li>`;
     } else if (!res) {
-      const rc = recent();
+      const rc = recent().filter(id => byId[id]);
       if (rc.length) { html += `<li class="hdr" role="presentation">${esc(t("viewer.recent"))}</li>`; rc.forEach(id => { acItems.push({ poi: byId[id] }); html += itemHtml(byId[id], true, acItems.length - 1); }); }
-      const allRemaining = POIS.filter(p => !rc.includes(p.id)).sort((a, c) => String(a.name).localeCompare(String(c.name), undefined, { numeric: true }));
+      const shown = new Set(rc);
+      if (isCampus()) {
+        const buildings = directory.buildings.map(([, , pattern]) =>
+          POIS.find(p => pattern.test((p.base_name || p.name || "").trim()))).filter(p => p && !shown.has(p.id));
+        if (buildings.length) html += `<li class="hdr" role="presentation">${esc(t('viewer.buildings'))}</li>`;
+        buildings.forEach(p => {
+          shown.add(p.id);
+          acItems.push({ poi: p });
+          html += itemHtml(p, false, acItems.length - 1);
+        });
+      }
+      const allRemaining = POIS.filter(p => !shown.has(p.id)).sort((a, c) => String(a.name).localeCompare(String(c.name), undefined, { numeric: true }));
       if (allRemaining.length) {
         html += `<li class="hdr" role="presentation">${esc(t("viewer.allCategories") || "All")} (${allRemaining.length})</li>`;
         allRemaining.forEach(p => { acItems.push({ poi: p }); html += itemHtml(p, false, acItems.length - 1); });
@@ -1245,14 +1341,21 @@ function wfDbg(level, source, message, meta) {
     $("acClose").hidden = !directionSearch;
     list.innerHTML = html; list.hidden = false; document.body.classList.add("ac-open"); acSel = -1; input.setAttribute("aria-expanded", "true");
     list.querySelectorAll("li[role=option]").forEach((li, i) => { li.onmousedown = (e) => { e.preventDefault(); pickAc(+li.id.slice(2)); }; });
-    // position under the active input (directions fields sit lower)
-    const top = $("top").getBoundingClientRect().top, fb = (directionSearch ? $("chipsWrap") : $("searchBox")).getBoundingClientRect().bottom;
-    $("top").style.setProperty("--acTop", Math.round(fb - top + 6) + "px");
+    positionSuggestions();
   }
   function itemHtml(p, hist, i) {
     const c = cat(p);
-    return `<li role="option" id="ac${i}" aria-label="${esc(placeLabel(p))}"><span class="ic ${hist ? "hist" : ""}" style="${hist ? "" : "background:" + rgb(c.color)}"><span class="ms ${hist ? "" : "fill"}">${hist ? "history" : c.icon}</span></span>
-      <span class="t"><b>${esc(placeLabel(p))}</b>${p.code && p.code !== p.name && p.code !== placeLabel(p) ? '<div class="s">'+esc(p.code)+'</div>' : ""}</span></li>`;
+    const name = placeLabel(p);
+    const local = isCampus() && !p._remote;
+    const buildingKey = local && directory.building(p);
+    const building = buildingKey && directory.buildings.find(([key]) => key === buildingKey);
+    const isBuilding = building && building[2].test((p.base_name || p.name || '').trim());
+    const detail = isBuilding ? t('viewer.buildingOverview') : building ?
+      [campusLabel(building[0],building[1]),uiText(directory.locationDetail(p))].join(' · ') :
+      p.code && p.code !== p.name && p.code !== name ? p.code : '';
+    const icon = hist ? 'history' : isBuilding ? 'apartment' : local ? directory.kind(p)[1] : c.icon;
+    return `<li role="option" id="ac${i}"><span class="ic ${hist ? "hist" : ""}" aria-hidden="true"><span class="ms">${esc(icon)}</span></span>
+      <span class="t"><b>${esc(name)}</b>${detail ? '<div class="s">'+esc(detail)+'</div>' : ""}</span></li>`;
   }
   function moveAc(d) {
     const lis = $("acList").querySelectorAll("li[role=option]"); if (!lis.length) return;
@@ -1269,7 +1372,10 @@ function wfDbg(level, source, message, meta) {
       return;
     }
     if (it.building) { enterBuilding(it.building.slug); return; }
-    if (it.saved) { const p = it.saved.is_scan_point ? savedScanPointPlace(it.saved) : byId[it.saved.id]; if (p) { target.value = placeLabel(p); selectPlace(p, { fly: true }); } return; }
+    if (it.saved) {
+      it.poi = it.saved.is_scan_point ? savedScanPointPlace(it.saved) : byId[it.saved.id];
+      if (!it.poi) return;
+    }
     if (it.poi && it.poi._remote) { goBuilding(it.poi._remote.slug, it.poi.id); return; }
     if (target === $("q")) { if (it.poi) { pushRecent(it.poi.id); target.value = placeLabel(it.poi); target.blur(); setUxMode("places"); selectPlace(it.poi, { fly: true }); } }
     else {
@@ -1288,7 +1394,7 @@ function wfDbg(level, source, message, meta) {
       }
       if(activeJourney && S[which]!=="me")journey.stops[journey.index+(which==="from"?0:1)]=S[which];
       target.blur(); syncDirFields();
-      if (!S.from || !S.to) openDirections();
+      if (!S.from || !S.to) openDirections(false, which === "to" && isCampus());
       else computeRoute();
       mpFocusSelection(which);
     }
@@ -1298,6 +1404,16 @@ function wfDbg(level, source, message, meta) {
     $("acList").hidden = true; $("acClose").hidden = true;
     document.body.classList.remove("ac-open");
     [$("q"), $("fromQ"), $("toQ"), ...document.querySelectorAll("#dirExtraStops input")].forEach(i => i.setAttribute("aria-expanded", "false"));
+  }
+  function cancelSearch(input) {
+    closeAc();
+    input?.blur();
+    if (S.mode !== "dir" || (input !== $("fromQ") && input !== $("toQ"))) return;
+    syncDirFields();
+    if (S.from && S.to && S.route && $("sheet").classList.contains("route-summary")) {
+      $("sheet").hidden = false;
+      setSheetState($("sheet").dataset.state || "peek");
+    }
   }
   function acKeys(input, extraFn) {
     const prepareSearchSurface = () => {
@@ -1318,7 +1434,7 @@ function wfDbg(level, source, message, meta) {
       if (e.key === "ArrowDown") { e.preventDefault(); if ($("acList").hidden) { prepareSearchSurface(); renderAc(input, extraFn && extraFn()); } moveAc(1); }
       else if (e.key === "ArrowUp") { e.preventDefault(); moveAc(-1); }
       else if (e.key === "Enter") { e.preventDefault(); if (acSel < 0) acSel = acItems.findIndex(x => x.poi || x.me); pickAc(acSel); }
-      else if (e.key === "Escape") { closeAc(); input.blur(); }
+      else if (e.key === "Escape") cancelSearch(input);
     });
     input.addEventListener("input", () => { prepareSearchSurface(); renderAc(input, extraFn && extraFn()); });
     input.addEventListener("focus", () => { input.select(); prepareSearchSurface(); renderAc(input, extraFn && extraFn()); closePop(); });
@@ -1328,13 +1444,16 @@ function wfDbg(level, source, message, meta) {
       // autocomplete flow. Do not let the previous input's delayed blur close the new
       // field's results.
       const directionChip = S.mode === "dir" && active && active.closest("#chipsWrap");
-      if (active !== $("q") && active !== $("fromQ") && active !== $("toQ") && active !== $("acClose") && !directionChip) closeAc();
+      if (active !== $("q") && active !== $("fromQ") && active !== $("toQ") && active !== $("acClose") &&
+          !active?.onJourneyPick && !directionChip && acTarget === input && !$("acList").hidden) {
+        cancelSearch(input);
+      }
     }, 150));
   }
   function bindSearch() {
     const q = $("q");
     $("acClose").onmousedown = event => event.preventDefault();
-    $("acClose").onclick = () => { const input = acTarget; closeAc(); if (input) input.blur(); };
+    $("acClose").onclick = () => cancelSearch(acTarget);
     acKeys(q);
     q.addEventListener("input", () => { $("btnClearQ").hidden = !q.value; });
     $("btnClearQ").onclick = () => {
@@ -1350,7 +1469,15 @@ function wfDbg(level, source, message, meta) {
       q.focus();
     };
     $("btnDirQuick").onclick = () => { setUxMode("places"); S.to = S.place || null; S.from = wf.lastLoc ? "me" : null; openDirections(); };
-    if ($("btnDollhouse")) $("btnDollhouse").onclick = () => { const overview = $("btnMe"); if (overview) overview.click(); };
+    if (isCampus()) {
+      $("btnDollhouse")?.remove();
+      const pickLabel = document.querySelector("#lcPickMap [data-i18n]");
+      if (pickLabel) {
+        pickLabel.dataset.i18n = "viewer.viewIn3d";
+        pickLabel.textContent = t("viewer.viewIn3d");
+      }
+    }
+    else $("btnDollhouse").onclick = () => $("btnMe").click();
     if ($("bldgChip")) $("bldgChip").onclick = () => { showBuildingPicker(); try { $("q").focus(); } catch (e) {} };
     if ($("btnBrand")) $("btnBrand").onclick = () => { showBuildingPicker(); };
     // Start inside the current venue. The NavMe logo is the explicit entry point
@@ -1444,7 +1571,7 @@ function wfDbg(level, source, message, meta) {
     return { label: localized(category.category_names || category.names, category.name),
       icon: LUCIDE_TO_MS[category.icon_key] || style.icon || "place", color: style.color };
   }
-  function toggleChip(c, memberIds) {
+  function toggleChip(c, memberIds, placeType) {
     // Category choices are navigation, not on/off toggles: tapping the active category
     // must reliably reopen its POI list instead of unexpectedly returning home.
     if (isCampus()) {
@@ -1454,7 +1581,7 @@ function wfDbg(level, source, message, meta) {
     }
     S.filter = c;
     document.querySelectorAll("#chips .chip[data-cat]").forEach(b => { const on = b.dataset.cat === S.filter; b.classList.toggle("on", on); b.setAttribute("aria-pressed", on); });
-    window.dispatchEvent(new Event("wf-category-style"));
+    window.dispatchEvent(new CustomEvent("wf-category-style", {detail:{placeType}}));
     const showingAll = S.filter === ALL_CAT;
     wf.poiFilter = (S.filter && !showingAll && !departmentCategories().some(c => c.key === S.filter)) ? new Set([S.filter]) : null; wf.redrawPOIs();
     if (!S.filter) { S.categoryPoiIds = null; showHome(); return; }
@@ -1566,6 +1693,7 @@ function wfDbg(level, source, message, meta) {
           pushRecent(p.id);
           if (which === "from") S.locMeta = null;
           syncDirFields();
+          mpFocusSelection(which);
           if (S.from && S.to) computeRoute();
           else {
             const other = $(which === "from" ? "toQ" : "fromQ");
@@ -1683,6 +1811,9 @@ function wfDbg(level, source, message, meta) {
     }
     add(shop && shop.cover_image_url);
     if (shop && Array.isArray(shop.gallery_images)) shop.gallery_images.forEach(add);
+    if (!urls.length && isCampus() && p?.id === "23527c94-d87d-44a6-a87f-a79bb5314261") {
+      add("./img/student-union-starbucks.webp");
+    }
     if (includeNearby) nearbyThumbs(p, limit || 8).forEach(add);
     return urls.slice(0, limit || 8);
   }
@@ -1897,8 +2028,9 @@ function wfDbg(level, source, message, meta) {
   let overviewDetails=false;
   function selectPlace(p, o = {}) {
     if (S.mode !== "place") overviewDetails = document.body.classList.contains("overview-directory-visible");
+    if (isCampus() && isMpMode()) overviewDetails = true;
     if (overviewDetails) {
-      o = {...o,fly:o.enterWalkthrough === true};
+      if (!isCampus()) o = {...o,fly:o.enterWalkthrough === true};
       $("overviewDirectory").querySelector('.directory-filter-popover:popover-open')?.hidePopover();
       $("overviewDirectory").hidden = true;
       document.body.classList.remove("overview-directory-visible","overview-raised");
@@ -1926,8 +2058,8 @@ function wfDbg(level, source, message, meta) {
         <button class="pill pill-sm pill-icon" id="pShare" aria-label="${esc(t("viewer.share"))}" title="${esc(t("viewer.share"))}"><span class="ms">share</span></button>
       </div>
 
-      ${description ? `<details class="poi-description" open><summary>About this place</summary><p>${esc(description)}</p></details>` : ""}
       <div data-poi-camera-photo="${esc(p.id)}" ${galleryUrls.length ? "" : "hidden"}>${poiGalleryHtml(p, galleryUrls)}</div>
+      ${description ? `<details class="poi-description" open><summary>About this place</summary><p>${esc(description)}</p></details>` : ""}
       ${shop ? shopSectionHtml(shop) : ""}
       <ul class="facts">
         <li><span class="ms">location_on</span><div>${p.code && p.code !== p.name ? esc(p.code) : ""}<div class="muted">${esc(campusAddress(WF.cfg.name, WF.cfg.address))}</div></div></li>
@@ -1946,7 +2078,7 @@ function wfDbg(level, source, message, meta) {
     $("p3d").onclick = isMpMode()
       ? () => {
           const url = arShareUrlFor(p);
-          if (url) window.open(url, "_blank", "noopener");
+          if (url) window.location.assign(url);
           else toast(t("viewer.arLocked") || "AR navigation can't be started right now. Please try again shortly or continue using the map.");
         }
       : async () => { await toggle3D(true); flyTo3D(p); };
@@ -2047,7 +2179,7 @@ function wfDbg(level, source, message, meta) {
         q.setAttribute("aria-label", t("viewer.searchPlacesOrVenues") || "Search places or venues");
         if (!opts.keepQuery) q.value = "";
       } else {
-        q.placeholder = (isMobileUx() ? (t("viewer.searchDestPlaceholder") || t("viewer.searchPlaceholder") || "Where to?") : (t("viewer.searchPlaceholder") || "Search rooms, halls, entrances…"));
+        q.placeholder = t("viewer.searchPlaceholder");
         q.setAttribute("aria-label", t("viewer.searchAria") || "Search places in this building");
         // Clear only when leaving the building picker, so picking a place keeps its name in the bar.
         if (!opts.keepQuery && document.body.classList.contains("ux-buildings")) q.value = "";
@@ -2208,7 +2340,7 @@ function wfDbg(level, source, message, meta) {
             </button>`;
           }).join("");
           panel.innerHTML = `<div style="display:flex;flex-direction:column;gap:10px">
-            <input type="search" id="facSearchInput" value="${esc(filterTxt)}" placeholder="Search nearby facilities..." style="width:100%;box-sizing:border-box;padding:8px 12px;border:1px solid #cbd5e1;border-radius:10px;font-size:13px" />
+            <label class="input-frame facility-search"><input type="search" id="facSearchInput" value="${esc(filterTxt)}" placeholder="Search nearby facilities..." aria-label="Search nearby facilities"></label>
             <div style="display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px">${tiles || `<div class="muted" style="grid-column:1/-1;padding:12px 0">No matching facilities</div>`}</div>
           </div>`;
           const inp = panel.querySelector("#facSearchInput");
@@ -2338,7 +2470,21 @@ function wfDbg(level, source, message, meta) {
   }
 
   // ---------------- directions ----------------
+  function foldRoute(folded) {
+    $("dirBox").classList.toggle("folded", !!(folded && S.from && S.to));
+  }
+  function editEndpoint(which) {
+    foldRoute(false);
+    const input = $(which + "Q");
+    input.focus({preventScroll:true});
+    input.click();
+  }
   function bindDirections() {
+    $("editRoute").onclick = () => foldRoute(false);
+    $("foldRoute").onclick = () => foldRoute(true);
+    $("dirBox").querySelectorAll("[data-endpoint]").forEach(button => {
+      button.onclick = () => editEndpoint(button.dataset.endpoint);
+    });
     // Starting points are map-picked for now. Do not advertise GPS/photo location
     // in autocomplete while those acquisition methods are intentionally disabled.
     const noLocationOption = () => [];
@@ -2371,7 +2517,13 @@ function wfDbg(level, source, message, meta) {
   }
   function syncDirFields() {
     normalizeDirectionEndpoints();
-    $("fromQ").value = directionFieldLabel(S.from); $("toQ").value = directionFieldLabel(S.to);
+    for (const which of ["from", "to"]) {
+      const label = directionFieldLabel(S[which]);
+      $(which + "Q").value = label;
+      $(which === "from" ? "compactFrom" : "compactTo").textContent = label;
+    }
+    $("dirBox").classList.toggle("has-endpoints", !!(S.from && S.to));
+    if (!S.from || !S.to) foldRoute(false);
     document.querySelectorAll(".mode").forEach(b => { const on = (b.dataset.mode === "stepfree") === S.stepFree; b.classList.toggle("on", on); b.setAttribute("aria-checked", on); });
     renderFromMeta();
     renderTopDestinations();
@@ -2385,7 +2537,7 @@ function wfDbg(level, source, message, meta) {
     chip.className = "acc-chip" + (m.source === "vps" ? " vps" : (m.accuracy != null && m.accuracy > 40 ? " poor" : ""));
     if (m.source === "vps") chip.textContent = m.confidence != null ? t("viewer.accVps", { conf: Math.round(m.confidence * 100) }) : t("viewer.accVpsSimple");
     else if (m.accuracy != null) chip.textContent = t("viewer.accGps", { m: Math.round(m.accuracy) });
-    else chip.textContent = t("viewer.accMap");
+    else chip.textContent = isCampus() ? "3D" : t("viewer.accMap");
   }
   function bindDirFieldFocus() {
     const mark = (which) => {
@@ -2437,24 +2589,30 @@ function wfDbg(level, source, message, meta) {
     }
   }
 
-    function openDirections(startNav) {
+  function openDirections(startNav, showDestination = false) {
     if (window.WFViewerLifecycle) window.WFViewerLifecycle.record("navigation", {action:"destination-select"});
     setUxMode("places");
     S.mode = "dir"; document.body.classList.add("dir");
+    foldRoute(false);
     $("searchBox").hidden = true; $("dirBox").hidden = false; closeAc();
     syncDirFields(); applyPadding();
     if (!S.to) { setSheet(`<div class="muted" style="padding:8px 0">${esc(t("viewer.chooseDestination"))}</div>`, "peek"); S.dirFocus = "to"; try { $("toQ").classList.add("dir-focus-input"); $("fromQ").classList.remove("dir-focus-input"); } catch (e) {} $("toQ").focus(); closeSheet(); if ($("acList").hidden) $("toQ").click(); return; }
     if (!S.from) {
       // MP mode: no 2D map to tap, but "Pick on map" still exists there as a dollhouse
       // pick-and-walk (see pickOnMapMp()) — and GPS has real meaning (on-site visitor).
-      setSheet(`<div class="muted" style="padding:8px 0">${esc(t("viewer.pickOnMap"))}</div>
+      setSheet(`<div class="muted" style="padding:8px 0">${esc(t(isCampus() ? "viewer.viewIn3d" : "viewer.pickOnMap"))}</div>
         <div class="actions">
-          <button class="pill primary" id="dSetMe"><span class="ms">touch_app</span>${esc(t("viewer.pickOnMap"))}</button>
+          <button class="pill primary" id="dSetMe"><span class="ms">touch_app</span>${esc(t(isCampus() ? "viewer.viewIn3d" : "viewer.pickOnMap"))}</button>
         </div>`, "peek");
       if ($("dSetMe")) $("dSetMe").onclick = () => isMpMode() ? pickOnMapMp() : startLocalize(true);
       S.dirFocus = "from";
       try { $("fromQ").classList.add("dir-focus-input"); $("toQ").classList.remove("dir-focus-input"); } catch (e) {}
-      $("fromQ").focus(); closeSheet(); if ($("acList").hidden) $("fromQ").click(); return;
+      closeSheet();
+      if (!showDestination) {
+        $("fromQ").focus();
+        if ($("acList").hidden) $("fromQ").click();
+      }
+      return;
     }
     computeRoute(startNav);
   }
@@ -2473,7 +2631,7 @@ function wfDbg(level, source, message, meta) {
     if (S.from === "me" && !wf.lastLoc) {
       setSheet(`<div class="warn"><span class="ms">my_location</span><div><strong>${esc(t("viewer.locNotSetTitle"))}</strong><br>${esc(t("viewer.locNotSet"))}</div></div>
         <div class="actions">
-          <button class="pill primary" id="dSetMe"><span class="ms">touch_app</span>${esc(t("viewer.pickOnMap"))}</button>
+          <button class="pill primary" id="dSetMe"><span class="ms">touch_app</span>${esc(t(isCampus() ? "viewer.viewIn3d" : "viewer.pickOnMap"))}</button>
           ${isMpMode() ? "" : `<button class="pill" id="dUseEnt"><span class="ms">door_open</span>${esc(t("viewer.startAtEntrance"))}</button>`}
         </div>`, "peek");
       if ($("dSetMe")) $("dSetMe").onclick = () => isMpMode() ? pickOnMapMp() : startLocalize(true);
@@ -2514,7 +2672,7 @@ function wfDbg(level, source, message, meta) {
         && (!wf.nav.nodes || !wf.nav.nodes.some(n => n.kind === "sweep"))) {
       const activeRoute = r;
       MpPreview.thumbnailSweepNodes().then(nodes => {
-        if (!nodes || !nodes.length || S.route !== activeRoute || S.mode !== "dir") return;
+        if (!nodes || !nodes.length || S.route !== activeRoute || S.mode !== "dir" || !$("acList").hidden) return;
         wf.nav.nodes = nodes;
         renderDirections(activeRoute);
       }).catch(() => {});
@@ -2717,8 +2875,8 @@ function wfDbg(level, source, message, meta) {
       <div class="route-summary-overview">
         <header class="route-summary-heading">
           <div class="route-endpoints">
-            <p>${isJourneyLeg() ? `Leg ${journey.index+1} of ${journey.stops.length-1} · ` : ""}${esc(t('viewer.fromPlace', {name:nameOf(S.from)}))}</p>
-            <h2>${esc(nameOf(S.to))}</h2>
+            <p><button type="button" data-endpoint="from">${isJourneyLeg() ? `Leg ${journey.index+1} of ${journey.stops.length-1} · ` : ""}${esc(t('viewer.fromPlace', {name:nameOf(S.from)}))}</button></p>
+            <h2><button type="button" data-endpoint="to">${esc(nameOf(S.to))}</button></h2>
           </div>
           <div class="route-distance"><span>${esc(t('viewer.routeDistance'))}</span><strong>${esc(fmtDist(r.total_m) || (usesFeet() ? "0 ft" : "0 m"))}</strong></div>
           <button type="button" class="route-summary-close" id="routeSummaryClose" aria-label="${esc(t("common.close"))}"><span class="ms" aria-hidden="true">close</span></button>
@@ -2729,7 +2887,7 @@ function wfDbg(level, source, message, meta) {
         </div>
         ${r.warn ? `<p class="route-summary-warning" role="status">${esc(r.warn)}</p>` : ""}
         <div class="actions-row1 route-actions-primary">
-          ${tm.embed_showcase ? `<button type="button" class="route-action route-action-primary" id="dTourMp"><span class="ms" aria-hidden="true">play_circle</span>${esc(t("viewer.actionPreview"))}</button>` : ""}
+          ${tm.embed_showcase ? `<button type="button" class="route-action route-action-primary" id="dTourMp"><span class="ms" aria-hidden="true">play_circle</span>${esc(t("viewer.preview"))}</button>` : ""}
           <button type="button" class="route-action${tm.embed_showcase ? "" : " route-action-primary"}" id="dStart"><span class="ms" aria-hidden="true">${isMpMode() ? "directions_walk" : "navigation"}</span>${esc(isMpMode() ? t("viewer.actionWalkthrough") : t("viewer.start"))}</button>
           ${isMpMode() ? `<button type="button" class="route-action" id="dViewAr" title="${esc(t('viewer.viewInAr'))}"><span class="ms" aria-hidden="true">view_in_ar</span>${esc(t("viewer.actionAr"))}</button>` : ""}
           ${isMpMode() ? "" : `<button type="button" class="route-action" id="dPrev3d"><span class="ms" aria-hidden="true">3d_rotation</span>${esc(t("viewer.preview3d"))}</button>`}
@@ -2747,6 +2905,9 @@ function wfDbg(level, source, message, meta) {
         <p class="route-speed-note">${esc(t('viewer.walkingEstimate'))}${r.stairs_rise_m > 0 ? " " + esc(t(usesFeet() ? "viewer.stairsRiseFeet" : "viewer.stairsRise", { m: (usesFeet() ? r.stairs_rise_m / 0.3048 : r.stairs_rise_m).toFixed(1) })) : ""}</p>
         <ol class="steps">${steps}</ol>
       </section>`, !isDesk() && !document.body.classList.contains("large") ? "peek" : "half");
+    $("sheetBody").querySelectorAll("[data-endpoint]").forEach(button => {
+      button.onclick = () => editEndpoint(button.dataset.endpoint);
+    });
     $("routeSummaryClose").onclick = () => $("sheetClose").click();
     $("dStart").onclick = () => startNav();
     const alternative = S.stepFree ? 'default' : 'step_free';
@@ -2784,7 +2945,7 @@ function wfDbg(level, source, message, meta) {
     // directly and hitting View in AR.
     if ($("dViewAr")) $("dViewAr").onclick = () => {
       const url = (S.to && S.to !== "me") ? arShareUrlFor(S.to) : null;
-      if (url) window.open(url, "_blank", "noopener");
+      if (url) window.location.assign(url);
       else toast(t("viewer.arLocked") || "AR navigation can't be started right now. Please try again shortly or continue using the map.");
     };
     if ($("dTourMp")) $("dTourMp").onclick = () => {
@@ -2918,6 +3079,7 @@ function wfDbg(level, source, message, meta) {
     document.addEventListener("keydown", (e) => { if (S.mode !== "nav" || isMpMode()) return; if (e.key === "ArrowRight") navGo(S.navI + 1); if (e.key === "ArrowLeft") navGo(S.navI - 1); });
   }
   function setRouteBackground(enabled){
+    if (isCampus()) return;
     try{$("mpFrame")?.contentWindow?.navmeRouteBackground?.(enabled,S.route,S.navSteps);}catch{}
   }
   async function startNav() {
@@ -3264,7 +3426,7 @@ function wfDbg(level, source, message, meta) {
     const heading = t("viewer." + (titleKey ? titleKey[1] : "geoFailedTitle"));
     setSheet(`<div class="warn"><span class="ms">my_location</span><div><strong>${esc(heading)}</strong><br>${esc(msg)}</div></div>
       <div class="actions">
-        <button class="pill primary" id="dSetMe"><span class="ms">touch_app</span>${esc(t("viewer.pickOnMap"))}</button>
+        <button class="pill primary" id="dSetMe"><span class="ms">touch_app</span>${esc(t(isCampus() ? "viewer.viewIn3d" : "viewer.pickOnMap"))}</button>
         <button class="pill" id="dSearchFrom"><span class="ms">search</span>${esc(t("viewer.searchStart"))}</button>
       </div>`, "half");
     if ($("dSetMe")) $("dSetMe").onclick = () => isMpMode() ? pickOnMapMp() : startLocalize(true);
@@ -3437,14 +3599,10 @@ function wfDbg(level, source, message, meta) {
       window.MpPreview.focusAt({ x: r.x, y: r.y, z: r.z || 0 }, null);
     }
   }
-  // MP mode's "Pick on map": switches to the Matterport dollhouse view, lets the user
-  // aim at their spot (native Showcase orbit/pan — untouched) and confirm, then walks
-  // the camera there (mp_preview.js's pickOnMap() does the Dollhouse-mode switch +
-  // Pointer.intersection tracking + the walk-there fly) and sets that point as "from",
-  // same as a GPS fix or an image match would.
+  // Campus visitors confirm the current panorama. Other venues use a dollhouse pick.
   async function pickOnMapMp() {
     if (!window.MpPreview || !window.MpPreview.pickOnMap) { toast(t("viewer.vpsNotConfigured") || "Not available"); return; }
-    toast(t("viewer.pickOnMapHint"));
+    if (!isCampus()) toast(t("viewer.pickOnMapHint"));
     const pt = await window.MpPreview.pickOnMap();
     if (!pt) return; // user cancelled
     const ll = wf.modelToLL(pt.x, pt.y);
@@ -3503,6 +3661,7 @@ function wfDbg(level, source, message, meta) {
 
   // ---------------- right controls, floors, layers ----------------
   function bindControls() {
+    $("btnCampusLocate").onclick = openLocateChooser;
     $("btnZoomIn").onclick = () => {
       if (isMpMode() && window.MpPreview) {
         window.MpPreview.zoomBy(1).then(ok => { if (!ok) toast(t("viewer.mpZoomDollhouseHint") || "Pinch or scroll on the view to zoom in the dollhouse"); });
@@ -3680,20 +3839,32 @@ function wfDbg(level, source, message, meta) {
     if (state === "peek" && $("sheet").classList.contains("route-summary")) {
       const overview = $("sheetBody").querySelector(".route-summary-overview");
       const controlsHeight = (overview?.offsetHeight || 0) + $("sheetHandle").offsetHeight;
-      return Math.min(drawerMaxHeight($("sheet")), controlsHeight + 100);
+      const available = drawerMaxHeight($("sheet"));
+      const firstStep = $("sheetBody").querySelector(".steps li");
+      if (!firstStep) return Math.min(available, controlsHeight + 16);
+      // Measure content relative to the sheet, including its curved handle and steps heading.
+      const sheet = $("sheet");
+      const startBottom = firstStep.getBoundingClientRect().bottom - sheet.getBoundingClientRect().top
+        + firstStep.parentElement.scrollTop;
+      return Math.min(available, Math.ceil(startBottom + parseFloat(getComputedStyle($("sheetBody")).paddingBottom)) + 2);
+    }
+    if (state === "half" && $("sheet").classList.contains("route-summary") && !document.body.classList.contains("large")) {
+      // The next drag stop must stay above the content-sized initial position.
+      return Math.round((sheetPx("peek") + sheetPx("full")) / 2);
     }
     const v = SHEET[state]; return Math.min(drawerMaxHeight($("sheet")),v > 1 ? v : Math.round(window.innerHeight * v));
   }
   function setSheet(html, state) {
-    $("sheet").classList.remove("category-list");
+    $("sheet").classList.remove("category-list","visitor-info");
     $("sheetBody").innerHTML = html; $("sheetBody").scrollTop = 0;
     const body = $("sheetBody"), actions = body.querySelector(':scope > .actions-row1');
     const routeSummary = !!body.querySelector('.route-summary-overview');
     body.removeAttribute("tabindex");
     if (routeSummary) {
       const details = body.querySelector('.route-summary-details');
-      details.tabIndex = 0;
-      details.setAttribute('aria-label', t('viewer.steps'));
+      const steps = details.querySelector(".steps");
+      steps.tabIndex = 0;
+      steps.setAttribute("aria-labelledby", "routeStepsHeading");
     }
     body.classList.toggle('has-pinned-actions',!!actions);
     if (actions) {
@@ -3706,6 +3877,7 @@ function wfDbg(level, source, message, meta) {
     }
 
     $("sheet").classList.toggle("campus-place-details", isCampus() && Boolean(body.querySelector("#pDir")));
+    if (!routeSummary || state === "peek") foldRoute(false);
     $("sheet").classList.toggle("route-summary", routeSummary);
     $("sheet").classList.toggle("venue-info", !!$("sheetBody").querySelector(".venue-panel"));
     $("sheet").hidden = false;
@@ -3714,12 +3886,16 @@ function wfDbg(level, source, message, meta) {
   function setSheetState(state) {
     const sh = $("sheet");
     if(state==="collapsed" && sh.dataset.state!=="collapsed")sh.dataset.restoreState=sh.dataset.state||"half";
+    if (sh.classList.contains("route-summary") && state !== sh.dataset.state && !isDesk()) {
+      foldRoute(state === "half" || state === "full");
+    }
     sh.dataset.state = state;
     $("sheetBody").inert=state==="collapsed";
     $("sheetHandle").setAttribute("aria-expanded",String(state!=="collapsed"));
-    if (!isDesk()) { sh.style.height = sheetPx(state) + "px"; document.documentElement.style.setProperty("--sheetH", sheetPx(state) + "px"); }
+    const height = isDesk() ? 0 : sheetPx(state);
+    if (!isDesk()) { sh.style.height = height + "px"; document.documentElement.style.setProperty("--sheetH", height + "px"); }
     else { sh.style.height = ""; document.documentElement.style.removeProperty("--sheetH"); }
-    document.body.classList.toggle("detail-sheet-raised",!isDesk() && !sh.hidden && sheetPx(state)>innerHeight*.42);
+    document.body.classList.toggle("detail-sheet-raised",!isDesk() && !sh.hidden && height>innerHeight*.42);
     applyPadding();
   }
   function bindSheet() {
@@ -3741,6 +3917,18 @@ function wfDbg(level, source, message, meta) {
     h.addEventListener("click",()=>{if(isDesk())expandOrCycle();});
     h.addEventListener("pointercancel",()=>{y0=null;sh.classList.remove("dragging");setSheetState(sh.dataset.state||"half");});
     $("sheetClose").onclick = () => {
+      if (S.uxMode==="buildings") {
+        closeAc();
+        setUxMode("places");
+        showHome();
+        return;
+      }
+      if (["recent","help","about","language","saved","journey","meeting"].includes(S.mode) || sh.classList.contains("visitor-info")) {
+        S.mode=S.filter?"list":"home";
+        sh.classList.remove("visitor-info");
+        closeSheet();
+        return;
+      }
       if (S.mode === "place" && overviewDetails) {
         overviewDetails = false;
         clearSelection();
@@ -3763,10 +3951,21 @@ function wfDbg(level, source, message, meta) {
       closeSheet();
     };
     window.addEventListener("resize", () => { if (!sh.hidden) setSheetState(sh.dataset.state || "peek"); });
+    const viewport = window.visualViewport;
+    if (viewport) {
+      const sizeSearch = () => {
+        document.body.style.setProperty('--visitor-height',viewport.height+'px');
+        document.body.classList.toggle('compact-results', viewport.height < 410 && viewport.scale === 1);
+      };
+      viewport.addEventListener('resize', sizeSearch);
+      sizeSearch();
+    }
     let limitFrame=0;
     const limitObserver=new ResizeObserver(()=>{
       if(limitFrame)return;
       limitFrame=requestAnimationFrame(()=>{limitFrame=0;
+        positionSuggestions();
+        document.body.style.setProperty('--visitor-top',Math.ceil($('top').getBoundingClientRect().bottom+12)+'px');
         if(!sh.hidden&&!sh.classList.contains('dragging'))setSheetState(sh.dataset.state||'peek');
         window.dispatchEvent(new Event('wf-drawer-limit'));
       });
@@ -3777,6 +3976,7 @@ function wfDbg(level, source, message, meta) {
   function closeSheet() {
     document.body.classList.remove("detail-sheet-raised");
     const sh = $("sheet");
+    sh.classList.remove("visitor-info");
     sh.hidden = true;
     sh.style.height = "";
     document.documentElement.style.setProperty("--sheetH", "0px");
@@ -4069,7 +4269,7 @@ function wfDbg(level, source, message, meta) {
     const active=isJourneyLeg();
     if(!active){topJourneyAdding=false;host.replaceChildren();return;}
     const first=journey.index+2;
-    const row=(p,index)=>`<div class="dir-extra-row dfield"><span class="dir-stop-number" aria-hidden="true">${index}</span><input data-stop-index="${index}" ${p?'':'data-new-stop'} value="${esc(p?.name||'')}" placeholder="Add destination" aria-label="Destination ${index}" role="combobox" aria-autocomplete="list" aria-expanded="false" aria-controls="acList" autocomplete="off"><button type="button" class="ib" data-remove-stop="${index}" aria-label="Remove destination ${index}"><span class="ms">close</span></button></div>`;
+    const row=(p,index)=>`<div class="dir-extra-row dfield"><span class="dir-stop-number" aria-hidden="true">${index}</span><label class="input-frame"><input data-stop-index="${index}" ${p?'':'data-new-stop'} value="${esc(p?.name||'')}" placeholder="Add destination" aria-label="Destination ${index}" role="combobox" aria-autocomplete="list" aria-expanded="false" aria-controls="acList" autocomplete="off"></label><button type="button" class="ib" data-remove-stop="${index}" aria-label="Remove destination ${index}"><span class="ms">close</span></button></div>`;
     host.innerHTML=journey.stops.slice(first).map((p,i)=>row(p,first+i)).join('')+(topJourneyAdding?row(null,journey.stops.length):'');
     host.querySelectorAll('input').forEach(input=>{
       acKeys(input,()=>[]);
@@ -4212,6 +4412,8 @@ function wfDbg(level, source, message, meta) {
   function isSavedPlace(p) { return savedPlaces().some(x => String(x.id) === savedPlaceId(p)); }
   function syncSavedButton(button, p) {
     const saved = isSavedPlace(p); button.classList.toggle("on", saved); button.querySelector(".ms").textContent = saved ? "bookmark" : "bookmark_border"; button.title = saved ? "Remove saved place" : "Save place";
+    button.setAttribute("aria-label",uiText(saved ? "Saved" : "Save"));
+    button.setAttribute("aria-pressed",String(saved));
   }
   let pendingSavePlace = null;
   function openSavePlace(p, options = {}) {
@@ -4367,7 +4569,7 @@ function wfDbg(level, source, message, meta) {
     $("drawer").querySelectorAll("button.ditem").forEach(b => b.onclick = () => {
       if (b.id === "viewerAccountSignOut") { signOutViewerAccount(); return; }
       const a = b.dataset.act; closeDrawer();
-      if (a === "building") { closeDirectionsIfOpen(); showBuildingHome(); setSheetState("half"); }
+      if (a === "building") { closeDirectionsIfOpen(); S.venueTab="about"; showBuildingHome(); $("sheet").classList.add("visitor-info"); setSheetState("half"); }
       if (a === "search") focusVenueSearch();
       if (a === "directions") { closeDirectionsIfOpen(); openDirections(); }
       if (a === "recent") { closeDirectionsIfOpen(); showRecentSearches(); }
@@ -4495,10 +4697,10 @@ function wfDbg(level, source, message, meta) {
             <h2 class="wf-arrived-title" id="wfArrivedTitle">${esc(arrivalTitle)}</h2>
             ${destination ? `<p id="wfArrivedDestination" class="wf-arrived-destination">${esc(destination)}</p>` : ""}
           </div>
-          ${opts.onReplay ? `<button class="wf-arrived-replay" type="button" aria-label="${esc(opts.replayLabel)}" title="${esc(opts.replayLabel)}"><span class="ms" aria-hidden="true">replay</span><span class="wf-arrived-replay-label">${esc(opts.replayLabel)}</span></button>` : ""}
         </header>
         <div class="wf-arrived-actions">
           <button class="wf-arrived-done" type="button" autofocus>Plan another route<span class="ms" aria-hidden="true">arrow_forward</span></button>
+          ${opts.onReplay ? `<button class="wf-arrived-replay" type="button" aria-label="${esc(opts.replayLabel)}" title="${esc(opts.replayLabel)}"><span class="ms" aria-hidden="true">replay</span><span class="wf-arrived-replay-label">${esc(opts.replayLabel)}</span></button>` : ""}
           <button class="wf-arrived-explore" type="button">${isCampus() ? "Explore campus" : "Explore places"}</button>
         </div>
         <div class="wf-arrived-feedback">
@@ -4513,6 +4715,7 @@ function wfDbg(level, source, message, meta) {
     // A modal makes the rest of the document inert. Bring the live route
     // controls inside it, retaining their handlers and a single set of IDs.
     const panel=el.querySelector(".wf-arrived-route");
+    foldRoute(false);
     const fields=$("dirBox"), chips=$("chipsWrap");
     const previous=[fields,chips].map(node=>{
       const marker=document.createComment("route controls");
@@ -4533,7 +4736,7 @@ function wfDbg(level, source, message, meta) {
     };
     function editCompletedRoute(event){
       const target=event.target.closest("input,button");
-      if(!target || !panel.contains(target))return;
+      if(!target || target.id==="btnDollhouse" || !panel.contains(target))return;
       const from=start.value,to=end.value;
       hideArrivalCard();
       opts.onDone?.();
