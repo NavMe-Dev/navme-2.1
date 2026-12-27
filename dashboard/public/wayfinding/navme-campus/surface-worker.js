@@ -20,7 +20,7 @@ async function readPackage(url){
   if(!pending.has(url)){
     pending.set(url,readBytes(url).then(buffer=>{
       packages.set(url,buffer);
-      while(packages.size>2)packages.delete(packages.keys().next().value);
+      while(packages.size>(url.includes('/campus-model/travel/')?8:2))packages.delete(packages.keys().next().value);
       return buffer;
     }).finally(()=>pending.delete(url)));
   }
@@ -28,6 +28,20 @@ async function readPackage(url){
 }
 
 export function unpackTile(tile,buffer){
+  if(tile.detail){
+    // All cells share the same integer grid. Add the cell origin BEFORE
+    // conversion to float so both sides of a boundary round identically.
+    const {offset,lod,indices,min}=tile;
+    const end=offset+6*lod+2*indices;
+    if(end>buffer.byteLength)throw Error('Incomplete detail geometry');
+    const packed=new Uint16Array(buffer,offset,lod*3);
+    const positions=new Float32Array(packed.length);
+    for(let axis=0;axis<3;axis++){
+      const origin=Math.round(min[axis]*1000);
+      for(let i=axis;i<packed.length;i+=3)positions[i]=(origin+packed[i])*.001;
+    }
+    return {positions:positions.buffer,indices:buffer.slice(offset+6*lod,end)};
+  }
   if(!tile.file && !tile.supplemental && tile.batches){
     const count=tile.batches[0].vertices;
     if(buffer.byteLength!==count*20)throw Error('Invalid surface geometry');

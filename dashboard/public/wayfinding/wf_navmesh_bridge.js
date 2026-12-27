@@ -17,6 +17,13 @@
   var cfg = null;          // { floors:[{id,label,elevation}], modelToLL(x,y) }
   const entrances={"23527c94-d87d-44a6-a87f-a79bb5314261":{"x":177.5,"y":0.4,"z":-6.6},"triple-uncc-lift-ramp-50":{"x":178.2,"y":0.4,"z":-21.4}};
   var ready = false;
+  let activeMeshKey;
+  function meshKey(slug,profile,url,info){
+    return JSON.stringify([slug,profile,url,info.revision??null]);
+  }
+  function routeKey(key,from,to){
+    return JSON.stringify([key,from.x,from.y,from.z,to.x,to.y,to.z]);
+  }
   var profile = 'default';
   var elevatorLinks = [];
   var runtimePromise = null;
@@ -75,7 +82,8 @@
     // storage URLs continue to refer to the project's uploaded mesh.
     var meshUrl = /^\/[^/]+\.navmesh(?:\?.*)?$/.test(nm.url)
       ? new URL(nm.url.slice(1), document.baseURI).href : nm.url;
-    await window.WFNavmeshRoute.load(meshUrl, slug + ':' + profile + ':' + meshUrl);
+    activeMeshKey=meshKey(slug,profile,meshUrl,nm);
+    await window.WFNavmeshRoute.load(meshUrl,activeMeshKey);
     window.WFNavmeshRoute.setElevatorsEnabled(profile === 'step_free');
     elevatorLinks = profile === 'step_free'
       ? window.WFNavmeshRoute.getElevatorLinks() : [];
@@ -102,18 +110,18 @@
     for(const job of workerJobs.values()){clearTimeout(job.timer);job.reject(error);}
     workerJobs.clear();
   }
-  function workerEstimate(url,from,to,requested,corridor){
+  function workerEstimate(url,from,to,requested,corridor,meshKey){
     if(workerFailed || typeof Worker==='undefined')return null;
     try{
       if(!estimateWorker){
-        estimateWorker=new Worker(new URL('wf_navmesh_estimate_worker.js',document.baseURI));
+        estimateWorker=new Worker(new URL('wf_navmesh_estimate_worker.js?v=path1',document.baseURI));
         estimateWorker.onmessage=({data})=>{const job=workerJobs.get(data.id);if(!job)return;clearTimeout(job.timer);workerJobs.delete(data.id);data.error?job.reject(new Error(data.error)):job.resolve(data.result);};
         estimateWorker.onerror=()=>stopWorker(new Error('Route comparison worker unavailable'));
       }
       return new Promise((resolve,reject)=>{
         const id=++workerId,timer=setTimeout(()=>stopWorker(new Error('Route comparison timed out')),45000);
         workerJobs.set(id,{resolve,reject,timer});
-        estimateWorker.postMessage({id,url,from,to,profile:requested,corridor});
+        estimateWorker.postMessage({id,url,from,to,profile:requested,corridor,meshKey});
       });
     }catch(error){stopWorker(error);return null;}
   }
@@ -122,10 +130,18 @@
   // the active mesh used by navigation or a running preview.
   var estimateQueue = Promise.resolve();
   var estimateCache = new Map();
+  // Retain the calculated path for upcoming journey legs. The active mesh
+  // is still checked at handoff, and a miss falls back to the live router.
+  function remember(key,estimate){
+    if(!estimate)return null;
+    estimateCache.set(key,estimate);
+    if(estimateCache.size>24)estimateCache.delete(estimateCache.keys().next().value);
+    return {total_m:estimate.total_m,time_s:estimate.time_s};
+  }
   WF.estimateProfile = function (slug, from, to, requested, fromId, toId) {
     from=entrances[fromId]??from;to=entrances[toId]??to;
     const corridor=null;
-    var key = JSON.stringify([slug,from,to,requested,corridor]);
+
     // Re-resolve the uploaded mesh on every comparison; uploads replace its URL.
     var task = estimateQueue.then(async function () {
       await ensureRuntime();
@@ -133,24 +149,17 @@
       try {
         var info=await meshRecord(slug,requested);
         var url=/^\/[^/]+\.navmesh(?:\?.*)?$/.test(info.url)?new URL(info.url.slice(1),document.baseURI).href:info.url;
-        var versionKey=key+":"+url;
-        if(estimateCache.has(versionKey))return estimateCache.get(versionKey);
-        const background=workerEstimate(url,from,to,requested,corridor);
-        if(background){
-          const estimate=await background;
-          if(estimate)estimateCache.set(versionKey,estimate);
-          if(estimateCache.size>8)estimateCache.delete(estimateCache.keys().next().value);
-          return estimate;
-        }
+        const key=meshKey(slug,requested,url,info);
+        const versionKey=routeKey(key,from,to);
+        if(estimateCache.has(versionKey))return remember(versionKey,estimateCache.get(versionKey));
+        const background=workerEstimate(url,from,to,requested,corridor,key);
+        if(background)return remember(versionKey,await background);
         await new Promise(resolve=>setTimeout(resolve,0));
         await router.load(url,key);
         router.setElevatorsEnabled(requested==='step_free');
         var result=router.route(from,to,{corridor});
         if(!result.ok || result.partial)return null;
-        var estimate={time_s:Math.round(result.length_m/1.35),total_m:result.length_m};
-        estimateCache.set(versionKey,estimate);
-        if(estimateCache.size>8)estimateCache.delete(estimateCache.keys().next().value);
-        return estimate;
+        return remember(versionKey,{time_s:Math.round(result.length_m/1.35),total_m:result.length_m,route:result});
       } finally {router.dispose();}
     });
     estimateQueue=task.catch(function () {});
@@ -164,7 +173,9 @@
   WF.routeNavmesh = function (from, to, fromId, toId) {
     from=entrances[fromId]??from;to=entrances[toId]??to;
     if (!ready) return null;
-    var r = window.WFNavmeshRoute.route(from, to);
+    const prepared=estimateCache.get(routeKey(activeMeshKey,from,to))?.route;
+    // Guidance and image annotations can mutate their copy of the path.
+    var r = prepared ? {...prepared,path:prepared.path.map(p=>({...p}))} : window.WFNavmeshRoute.route(from,to);
     if (!r.ok) return { error: r.error };
 
     var floors = (cfg && cfg.floors) || [];

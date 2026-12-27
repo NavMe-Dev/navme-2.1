@@ -1117,7 +1117,7 @@ async function enterWalkthroughFromDollhouse(id,info={}){id=+id;if(!Number.isInt
   finally{dh?.finishEntry?.();dhEntering=false;}}
 let surfaceTravelLoading=null,surfacePose=null;
 function ensureSurfaceTravel(){
-  if(!surfaceTravelLoading)surfaceTravelLoading=import('./surface-travel.js?v=depthhq1')
+  if(!surfaceTravelLoading)surfaceTravelLoading=import('./surface-travel.js?v=detail2')
     .then(mod=>mod.createSurfaceTravel({host:$('#inside'),assetUrl:A,S,mobile:IS_MOBILE,loadScanDepth:loadDepth,detailFaces:id=>detailedFaces.get(id)?.blobs,preferPanoramaTiles:!!PB||!!hdBase,alignedTiles:!!hdBase,onPose:(point,view)=>{surfacePose=point?{flightId:view.flightId,segment:point.segment,sweep:view.flightId?point.scanId:cur,mode,position:point,rotation:{x:view.pitch,y:panoYaw(view.yaw,cur)},worldRotation:{x:view.pitch,y:view.yaw},hfov:view.hfov}:null;lastPose='';if(!point){const s=S[cur],pose={sweep:cur,mode,position:{x:s.x,y:s.y,z:s.z},rotation:{x:viewer.getPitch(),y:viewer.getYaw()},worldRotation:{x:viewer.getPitch(),y:worldYaw(viewer.getYaw(),cur)},hfov:viewer.getHfov()};OB['camera.pose'].set(pose);emit('camera.move',pose);}}}))
     .catch(error=>{surfaceTravelLoading=null;throw error;});
   return surfaceTravelLoading;
@@ -1378,19 +1378,6 @@ Promise.all([...sources.map(readJson),readJson('/triple/catalog.json')]).then(as
   // Saved links, tile folders and SDK callers use the original numeric IDs.
   S=new Array(meta.sweeps.length);
   for(const scan of activeScans) S[scan.id]=scan;
-  if(hdBase){
-    // Keep the already aligned campus coordinates and heading for each model.
-    // Pair calibration is optional and never blocks scene startup.
-    for(const source of new Set(activeScans.map(s=>s.source||'uncc-main-campus'))){
-      readJson(hdBase+source+'/rotations.json').then(rotations=>{
-        for(const s of activeScans){
-          if((s.source||'uncc-main-campus')!==source)continue;
-          const q=rotations[s.matterport_id];
-          if(q && Math.abs(Math.hypot(q.x,q.y,q.z,q.w)-1)<.001)s.captureRotation=q;
-        }
-      }).catch(()=>{});
-    }
-  }
   ROOMS=rooms.map(room=>({...room,sweeps:room.sweeps.filter(id=>S[id])}));
   TOUR=Array.isArray(tour)?tour.filter(stop=>S[stop.sweep]):tour;
   for(const floor of meta.floorplans) floor.scanCount=activeScans.filter(scan=>scan.floorId===floor.id).length;

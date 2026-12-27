@@ -4464,7 +4464,10 @@ function wfDbg(level, source, message, meta) {
       }).catch(() => { /* best-effort — never surface a failure to the user */ });
     } catch (_) { /* ignore */ }
   }
+  let restoreArrivalDirections=null;
   function hideArrivalCard() {
+    restoreArrivalDirections?.();
+    restoreArrivalDirections=null;
     $("wfArrivedCard")?.remove();
     document.body.classList.remove("route-arrived");
   }
@@ -4484,6 +4487,7 @@ function wfDbg(level, source, message, meta) {
     el.setAttribute("aria-labelledby", "wfArrivedTitle");
     if (destination) el.setAttribute("aria-describedby", "wfArrivedDestination");
     el.innerHTML = `
+      <div class="wf-arrived-route ui"></div>
       <div class="wf-arrived-card">
         <header class="wf-arrived-header">
           <span class="ms wf-arrived-ic" aria-hidden="true">check</span>
@@ -4506,6 +4510,46 @@ function wfDbg(level, source, message, meta) {
         </div>
       </div>`;
     document.body.appendChild(el);
+    // A modal makes the rest of the document inert. Bring the live route
+    // controls inside it, retaining their handlers and a single set of IDs.
+    const panel=el.querySelector(".wf-arrived-route");
+    const fields=$("dirBox"), chips=$("chipsWrap");
+    const previous=[fields,chips].map(node=>{
+      const marker=document.createComment("route controls");
+      node.before(marker);
+      const hidden=node.hidden;
+      panel.append(node);
+      node.hidden=false;
+      return ()=>{marker.replaceWith(node);node.hidden=hidden;};
+    });
+    const start=$("fromQ"), end=$("toQ");
+    const oldStart=start.value, oldEnd=end.value;
+    start.value=opts.fromName || nameOf(S.from) || oldStart;
+    end.value=destination || opts.toName || nameOf(arrivedPlace) || oldEnd;
+    restoreArrivalDirections=()=>{
+      for(const restore of previous)restore();
+      start.value=oldStart;
+      end.value=oldEnd;
+    };
+    function editCompletedRoute(event){
+      const target=event.target.closest("input,button");
+      if(!target || !panel.contains(target))return;
+      const from=start.value,to=end.value;
+      hideArrivalCard();
+      opts.onDone?.();
+      S.mode="dir";
+      document.body.classList.add("dir");
+      $("searchBox").hidden=true;
+      fields.hidden=false;
+      start.value=from;
+      end.value=to;
+      applyPadding();
+      if(target.matches("input"))target.focus();
+    }
+    panel.addEventListener("click",editCompletedRoute,true);
+    panel.addEventListener("focusin",event=>{
+      if(event.target.matches("input"))editCompletedRoute(event);
+    });
     if (journey && S.to?.id === journey.stops[journey.index+1]?.id && journey.index+2<journey.stops.length) {
       const next=document.createElement('button');
       next.type='button'; next.className='wf-arrived-next'; next.textContent='Continue to '+nameOf(journey.stops[journey.index+2]);
@@ -4523,14 +4567,14 @@ function wfDbg(level, source, message, meta) {
         if (lbl) lbl.textContent = t("viewer.thanksForFeedback") || "Thanks for the feedback!";
       };
     });
-    function leaveArrival(planRoute) {
+    function leaveArrival(action) {
       hideArrivalCard();
       opts.onDone?.();
       journey = null;
       S.from = S.to = null;
       S.locMeta = null;
       if (S.mode === "dir") closeDirections();
-      if (planRoute) {
+      if (action === "plan") {
         S.from = arrivedPlace || (wf.lastLoc ? "me" : null);
         openDirections();
       } else if (isCampus()) {
@@ -4540,7 +4584,7 @@ function wfDbg(level, source, message, meta) {
         showHome();
       }
     }
-    el.querySelector(".wf-arrived-done").onclick = () => leaveArrival(true);
+    el.querySelector(".wf-arrived-done").onclick = () => leaveArrival("plan");
     const replay = el.querySelector(".wf-arrived-replay");
     if (replay) replay.onclick = () => {
       hideArrivalCard();
@@ -4549,8 +4593,8 @@ function wfDbg(level, source, message, meta) {
         toast("Could not restart the route. Please try again.");
       });
     };
-    el.querySelector(".wf-arrived-explore").onclick = () => leaveArrival(false);
-    el.oncancel = event => { event.preventDefault(); leaveArrival(false); };
+    el.querySelector(".wf-arrived-explore").onclick = () => leaveArrival("explore");
+    el.oncancel = event => { event.preventDefault(); leaveArrival("explore"); };
     document.body.classList.add("route-arrived");
     el.showModal();
   }

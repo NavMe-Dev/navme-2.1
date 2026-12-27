@@ -98,12 +98,12 @@ class Vector {
   normalize(){return this;}
 }
 async function simulate(control,frame,vertical=false,ride=null){
-  const samples=[];
+  const samples=[],prepared=[];
   const S=ride?Object.fromEntries(ride.scans.map(s=>[s.id,s])):Array.from({length:9},(_,id)=>({id,x:vertical?0:3*id,y:0,z:vertical?1+3*id:1}));
   const positions=[],windows=[],arrivals=[],panoramas=new Map();
   let now=0;
   const noop=()=>{};
-  const ctx={window:{addEventListener:noop},S,panoramas,panoramaBlobs:new Map(),capturePoses:null,detailFaces:null,
+  const ctx={bindScan:noop,loadScanDepth:null,warmPanorama:async id=>prepared.push({id,now}),window:{addEventListener:noop},S,panoramas,panoramaBlobs:new Map(),capturePoses:null,detailFaces:null,
     camera:{position:new Vector(),aspect:1,lookAt:noop},THREE:{Vector3:Vector},
     bgUniforms:Object.fromEntries(['uForward','uRight','uUp','uTan'].map(k=>[k,{value:new Vector()}])),
     mobile:false,alignedTiles:false,holdUniforms:{uPhoto:{},uPhotoYaw:{},uOpacity:{}},background:{visible:true},eyeA:{},eyeB:{},depthUnits:{value:new Vector()},depthA:{},depthB:{},meshA:{},meshB:{},useMesh:{value:new Vector()},depthMix:{value:new Vector()},
@@ -112,7 +112,7 @@ async function simulate(control,frame,vertical=false,ride=null){
     prewarm:async points=>{windows.push(points.map(p=>p.id));},
     panorama:async id=>{
       if(id===3)await new Promise(()=>{});
-      const photo={faceSize:512,atlas:{dispose:noop},bytes:1};
+      const photo={completeDepth:true,faceSize:512,atlas:{dispose:noop},bytes:1};
       panoramas.set(id,photo);
       return photo;
     },
@@ -132,10 +132,11 @@ async function simulate(control,frame,vertical=false,ride=null){
   const release=await ctx.flyRoute(ride?.path??S.map(s=>s.id),{flightId:'test',control,levelLift:vertical,yaw:0,pitch:0,
     scanTiming:Array(8).fill(1000),scanHoldMs:200,glideMs:8000,hfov:90,...ride},8000,{},()=>arrivals.push(now));
   release();
-  return {positions,windows,arrivals,now,samples};
+  return {positions,windows,arrivals,now,samples,prepared};
 }
 test('each scan holds for 200 ms even when its photo stalls',async()=>{
-  const {positions,windows,arrivals,now}=await simulate({rate:1});
+  const {positions,windows,arrivals,now,prepared}=await simulate({rate:1});
+  assert.ok(prepared.some(p=>p.id===3 && p.now<1000));
   assert.equal(positions.at(-1),24);
   assert.ok(positions.slice(1).every((x,i)=>x>=positions[i]));
   for(let x=3;x<=21;x+=3){
