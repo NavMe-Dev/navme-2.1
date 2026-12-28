@@ -200,4 +200,12 @@ async function openCampus(){
   }
   await Promise.all(Array.from({length:8},overviewWorker));
 }
-openCampus().catch(e=>{$('status').textContent='Campus model unavailable';$('error').textContent=e.message;console.error(e);});
+async function start(){
+  const query=new URLSearchParams(location.search);
+  if(!query.has('legacy')){
+    location.replace((query.has('scan')?'./surface.html':'./architecture.html')+location.hash);
+    return;
+  }
+  await openCampus();
+}
+start().catch(e=>{$('status').textContent='Campus model unavailable';$('error').textContent=e.message;console.error(e);});

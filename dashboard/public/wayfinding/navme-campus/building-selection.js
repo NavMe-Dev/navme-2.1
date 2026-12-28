@@ -1,4 +1,5 @@
 import * as THREE from './vendor/three.module.min.js';
+import {loadBuildings} from './campus-buildings.js?v=theme-selection1';
 
 const aliases = {
   'Popp Martin Student Union': /^(Student Union)$/i,
@@ -29,6 +30,9 @@ export async function createBuildingSelection(scene, host, camera, project, z, o
   const group = new THREE.Group();
   const entries = [], tags = new Map();
   let selected = null, hovered = null, dirty = true, lastTap = null;
+  // The appearance setting lives on the wayfinding page, outside the map iframe.
+  const themeBody=window.parent.document.body;
+  let dark=themeBody.classList.contains('dark');
   // The campus marker layer owns the visible icon and label. Keep this
   // selection layer free of duplicate tooltips and photo-credit overlays.
   for (const building of selectionOutlines) {
@@ -54,13 +58,21 @@ export async function createBuildingSelection(scene, host, camera, project, z, o
     entries.push(entry); group.add(fill,outline);
   }
   scene.add(group);
+  let models=null,route=[];
+  loadBuildings(project,z,data.buildings).then(layer=>{
+    models=layer;
+    scene.add(layer.group);
+    paint();
+  }).catch(error=>console.warn('Using flat building outlines:',error.message));
   function paint() {
-    const active = hovered || selected;
+    const active = route.length?null:hovered || selected;
+    const light=!dark || !!hovered;
+    models?.highlight(active?.name,light);
     for (const entry of entries) {
-      const enabled = tags.has(entry.name);
+      const enabled = !models && tags.has(entry.name);
       entry.fill.visible = entry.outline.visible = entry.shadow.visible = enabled;
       const highlight = active?.name === entry.name;
-      entry.fill.material.color.setHex(highlight ? 0x72bdd2 : 0xf4faff);
+      entry.fill.material.color.setHex(highlight ? (light ? 0xc9eeff : 0x00516e) : 0xf4faff);
       entry.fill.material.opacity = highlight ? .87 : .75;
       entry.outline.material.opacity = highlight ? 1 : .85;
     }
@@ -73,11 +85,21 @@ export async function createBuildingSelection(scene, host, camera, project, z, o
     const repeat=lastTap && lastTap.name===entry.name && now-lastTap.at<=450 &&
       Math.hypot(point.x-lastTap.x,point.y-lastTap.y)<=24;
     lastTap=repeat||keyboard ? null : {name:entry.name,at:now,...point};
-    onSelect(tags.get(entry.name).id,{walkthrough:!!(repeat||keyboard)});
+    onSelect(tags.get(entry.name).id,{building:entry.name,walkthrough:!!repeat});
   }
   return {
+    homeCorners:data.buildings.filter(b=>b.name==='Popp Martin Student Union'||b.name==='Friday Hall')
+      .flatMap(b=>b.ring.map(ll=>{const {x,y}=project(...ll);return [x,y];})),
+    setRoute(points){
+      route=points;hovered=null;
+      if(route.length)selected=null;
+      paint();
+    },
     cancelTap() { lastTap=null; },
     setTags(next) {
+      const label=next[0]?.selectedBuilding;
+      selected=label ? entries.find(e=>aliases[e.name]?.test(label)) : null;
+      hovered=null;
       // Keep building targets when the directory replaces markers with room POIs.
       for (const tag of next.filter(t => t.campusLandmark)) {
         for (const [name, pattern] of Object.entries(aliases)) if (pattern.test(tag.sourceLabel || tag.label)) tags.set(name, tag);
@@ -85,7 +107,11 @@ export async function createBuildingSelection(scene, host, camera, project, z, o
       paint();
     },
     pick(ray) {
-      const hit = ray.intersectObjects(entries.filter(e=>tags.has(e.name)).map(e=>e.fill),false)[0];
+      if(models){
+        const hit=ray.intersectObjects(models.layers,false)[0];
+        if(hit&&(route.length||tags.has(hit.object.name)))return entries.find(e=>e.name===hit.object.name);
+      }
+      const hit = ray.intersectObjects(entries.filter(e=>route.length||tags.has(e.name)).map(e=>e.fill),false)[0];
       return hit?.object.userData.buildingEntry || null;
     },
     hover(entry) { if (hovered !== entry) { hovered=entry; paint(); } },
@@ -98,7 +124,8 @@ export async function createBuildingSelection(scene, host, camera, project, z, o
     },
     selectTag(id) { const entry=entries.find(e=>tags.get(e.name)?.id===id); selected=entry||null; hovered=null; paint(); },
     update() {
-      const active=hovered||selected;
+      const nextDark=themeBody.classList.contains('dark');
+      if(nextDark!==dark){dark=nextDark;paint();}
       const changed=dirty;dirty=false;return changed;
     },
   };

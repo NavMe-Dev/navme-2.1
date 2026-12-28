@@ -1,5 +1,5 @@
 import * as THREE from './vendor/three.module.min.js';
-import {createBuildingSelection} from './building-selection.js?v=soft1';
+import {createBuildingSelection} from './building-selection.js?v=theme-selection1';
 
 const worldImagery = 'https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer';
 
@@ -34,8 +34,11 @@ export async function addEsriOverview(scene,overview,host,cam,onBuildingSelect){
     return {x:(d*dx-b*dy)/det,y:(a*dy-c*dx)/det};
   };
   let buildings=null;
-  createBuildingSelection(scene,host,cam,toLocal,zPlane,onBuildingSelect).then(value=>{buildings=value;buildings.setTags(buildingTags);}).catch(error=>console.warn(error.message));
-  let buildingTags=[];
+  let buildingTags=[],route=[];
+  createBuildingSelection(scene,host,cam,toLocal,zPlane,onBuildingSelect).then(value=>{
+    if(value.homeCorners.length)overview.homeCorners=value.homeCorners;
+    buildings=value;buildings.setTags(buildingTags);buildings.setRoute(route);
+  }).catch(error=>console.warn(error.message));
   const ground=new THREE.Plane(new THREE.Vector3(0,0,1),-zPlane);
   const ray=new THREE.Raycaster(), hit=new THREE.Vector3();
   const halfWorld=20037508.342789244;
@@ -113,8 +116,12 @@ export async function addEsriOverview(scene,overview,host,cam,onBuildingSelect){
     if(!host.clientWidth||!host.clientHeight)return;
     cam.updateMatrixWorld();
     const altitude=Math.abs(cam.position.z-zPlane);
-    const far=Math.max(3000,altitude*5);
-    if(cam.far!==far){cam.far=far;cam.updateProjectionMatrix();tilesChanged=true;}
+    const far=Math.max(3000,altitude*8);
+    // Keep roof trim and slabs at distinct depths even on 16-bit mobile buffers.
+    const near=Math.max(.1,Math.min(50,(altitude-32)*.12));
+    if(cam.far!==far||cam.near!==near){
+      cam.near=near;cam.far=far;cam.updateProjectionMatrix();tilesChanged=true;
+    }
     const extent=new THREE.Box2();
     for(const x of [-1,1])for(const y of [-1,1]){
       ray.setFromCamera({x,y},cam);
@@ -129,8 +136,12 @@ export async function addEsriOverview(scene,overview,host,cam,onBuildingSelect){
       boot.mapTarget={longitude:center.x/6378137*180/Math.PI,latitude,
         z:span*Math.cos(latitude*Math.PI/180)/(2*Math.tan(55*Math.PI/360))};
     }
-    prepareGlobe();
-    if(globe){
+    // The globe camera has a separate projection. Keep local buildings, map
+    // tiles and routes on the same perspective camera throughout campus zoom.
+    if(span>8000)prepareGlobe();
+    else if(globeHost)globeHost.style.visibility='hidden';
+    group.visible=true;
+    if(globe&&span>8000){
       const active=host.offsetWidth>0 && host.offsetHeight>0;
       globeHost.style.visibility=active?'visible':'hidden';
       if(active){
@@ -155,7 +166,7 @@ export async function addEsriOverview(scene,overview,host,cam,onBuildingSelect){
       }
     }
     const pixels=Math.min(1600,Math.max(host.clientWidth,host.clientHeight));
-    const zoom=Math.max(0,Math.min(19,Math.round(Math.log2(2*halfWorld*pixels/(256*span)))));
+    const zoom=Math.max(0,Math.min(19,Math.ceil(Math.log2(2*halfWorld*pixels/(256*span)))));
     const count=2**zoom,size=2*halfWorld/count;
     const index=v=>Math.max(0,Math.min(count-1,Math.floor(v/size)));
     const left=index(extent.min.x+halfWorld),right=index(extent.max.x+halfWorld);
@@ -183,6 +194,7 @@ export async function addEsriOverview(scene,overview,host,cam,onBuildingSelect){
         geo.setIndex([0,1,2,1,3,2]);
         tile.mesh=new THREE.Mesh(geo,new THREE.MeshBasicMaterial({map:texture,side:THREE.DoubleSide,depthWrite:false,toneMapped:false}));
         tile.mesh.renderOrder=-100+zoom;group.add(tile.mesh);tilesChanged=true;tile.loading=false;active--;
+        tick.hasImagery=true;
       },()=>{tile.loading=false;tile.retry=performance.now()+5000;active--;});
     }
     tick.ready=complete;
@@ -203,6 +215,7 @@ export async function addEsriOverview(scene,overview,host,cam,onBuildingSelect){
     const changed=tilesChanged||buildingChanged;tilesChanged=false;return changed;
   };
   tick.setTags=tags=>{buildingTags=tags;buildings?.setTags(tags);};
+  tick.setRoute=points=>{route=points;buildings?.setRoute(points);};
   tick.pickBuilding=ray=>buildings?.pick(ray);
   tick.hoverBuilding=entry=>buildings?.hover(entry);
   tick.selectBuilding=(entry,point)=>buildings?.select(entry,point);

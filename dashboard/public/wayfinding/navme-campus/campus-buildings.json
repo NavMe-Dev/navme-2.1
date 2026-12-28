@@ -1,0 +1,76 @@
+{
+  "vertices": 259628,
+  "indices": 392400,
+  "anchors": [
+    [
+      -50.54,
+      -235.9,
+      -80.7342614,
+      35.3107329
+    ],
+    [
+      -173.62,
+      120.38,
+      -80.735617,
+      35.307529
+    ],
+    [
+      312.34,
+      246.79,
+      -80.730265,
+      35.3063922
+    ]
+  ],
+  "parts": [
+    {
+      "name": "Lynch Hall",
+      "first": 0,
+      "count": 48072
+    },
+    {
+      "name": "University Recreation Center",
+      "first": 48072,
+      "count": 26748
+    },
+    {
+      "name": "University Recreation Center",
+      "first": 74820,
+      "count": 27072
+    },
+    {
+      "name": "University Recreation Center",
+      "first": 101892,
+      "count": 8484
+    },
+    {
+      "name": "Popp Martin Student Union",
+      "first": 110376,
+      "count": 38400
+    },
+    {
+      "name": "Mebane Hall",
+      "first": 148776,
+      "count": 37068
+    },
+    {
+      "name": "Woodward Hall",
+      "first": 185844,
+      "count": 57516
+    },
+    {
+      "name": "Friday Hall",
+      "first": 243360,
+      "count": 23292
+    },
+    {
+      "name": "College of Health and Human Services",
+      "first": 266652,
+      "count": 59448
+    },
+    {
+      "name": "Atkins Library",
+      "first": 326100,
+      "count": 66300
+    }
+  ]
+}

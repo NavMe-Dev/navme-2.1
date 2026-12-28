@@ -7,6 +7,13 @@
     "node": ">=20"
   },
   "scripts": {
+    "build:floor-raw": "node scripts/build-floor-raw.mjs",
+    "build:campus-map": "node scripts/build-architecture.mjs --map-buildings && node scripts/build-map-sections.mjs && node scripts/build-map-floors.mjs",
+    "build:survey": "node --max-old-space-size=4096 scripts/build-survey-architecture.mjs",
+    "build:architecture-v2": "node scripts/cache-survey-photos.mjs && node --max-old-space-size=4096 scripts/build-architecture-v2.mjs && node scripts/finish-architecture-v2.mjs",
+    "build:photo-objects": "node scripts/build-architecture.mjs --objects && node scripts/build-photo-objects.mjs",
+    "build:floor-textures": "node scripts/build-floor-textures.mjs",
+    "build:campus": "node scripts/sample-campus.mjs && node scripts/build-campus-surface.mjs && node scripts/sample-cloud.mjs && node scripts/fill-campus-surface.mjs && node scripts/pack-campus-surface.mjs && node scripts/export-campus-glb.mjs",
     "dev": "concurrently -k -n dashboard,2d,3d -c blue,magenta,cyan \"vite\" \"npm run dev:2d\" \"npm run dev:3dview\"",
     "dev:dashboard": "vite",
     "dev:2d": "npm run dev --prefix mini3d-2d",
@@ -32,7 +39,9 @@
   "devDependencies": {
     "@types/qrcode": "^1.5.6",
     "concurrently": "^10.0.5",
+    "meshoptimizer": "^1.1.1",
     "sharp": "^0.35.6",
-    "vite": "^6.2.0"
+    "vite": "^6.2.0",
+    "yauzl": "^3.4.0"
   }
 }

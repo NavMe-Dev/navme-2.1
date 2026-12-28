@@ -53,9 +53,11 @@ body.ac-open #ui #top {z-index:45}
 #ui #acList .t b {font-size:var(--fs);white-space:normal;overflow-wrap:anywhere;font-weight:650}
 #ui #acList .t .s {white-space:normal;color:var(--txt2);font-size:var(--caption);margin-top:3px}
 #ui .chip {height:40px;font-size:var(--caption);padding-inline:13px!important;border-radius:18px!important}
-#ui .chip.on {color:var(--blue)!important;background:var(--wash)!important}
+#ui .chip.on {color:white!important;background:var(--accent)!important}
+#ui .chip.on .ms {color:inherit!important}
 #ui .fab:not(.flat) {min-width:48px;min-height:48px;border-radius:16px;box-shadow:var(--sh2)}
 #ui .dimension-toggle {background:var(--bg);color:var(--blue)}
+#ui #placeFloors{padding:3px 7px;margin-inline-start:6px;color:var(--blue);background:var(--bg2);border:1px solid var(--line);border-radius:8px;font:inherit;font-weight:650;white-space:nowrap;cursor:pointer}
 #ui .dimension-toggle .ms {font-size:16px!important}
 #ui .ctrls.ctop {top:calc(158px + env(safe-area-inset-top))}
 body.dir #ui .ctrls.ctop {top:calc(240px + env(safe-area-inset-top))}
@@ -601,6 +603,15 @@ body #ui #btnDollhouse {
   width:42px;height:42px;order:10;border-radius:50%;
   background:var(--bg);color:var(--blue);box-shadow:var(--sh2);
 }
+body #ui #btnDollhouse .ms:has(svg){display:grid;place-items:center;width:28px;height:28px}
+@media(max-width:767px){
+  body.visitor-campus.nav:not(.route-map-open):not(.preview-session-active) #ui:has(#navBar:not([hidden])) #ctrls.cbot{
+    bottom:var(--walk-controls-bottom,136px)!important;
+  }
+  body.visitor-campus.route-map-open:is(.nav,.preview-session-active) #ui #ctrls.cbot{
+    bottom:calc(14px + env(safe-area-inset-bottom))!important;
+  }
+}
 body #ui #ctrls.cbot {align-items:center;right:var(--edge)}
 @media(max-height:540px) and (orientation:landscape){body #ui #ctrls.cbot{right:calc(45vw + 16px)}}
 .preview-curve {display:none}
@@ -754,3 +765,28 @@ body :is(#accountSheet,#savePlaceSheet,#shareSheet,#locateChooser).loc-modal .di
 .dialog-shell .loc-actions>.pill {flex:1;min-width:0;justify-content:center;text-align:center}
 #accountForm #accountCancel {order:-1}
 .dialog-shell .loc-panel :is(input,select) {background:var(--bg)}
+
+body #overviewDirectory.campus-directory .directory-result[data-number]{grid-template-columns:32px minmax(0,1fr) 44px;gap:9px;padding:8px 5px}
+body #overviewDirectory.campus-directory [data-number] .directory-photo{grid-column:3;width:44px;height:44px}
+.directory-number{display:grid;place-items:center;grid-column:1;grid-row:1;width:28px;height:28px;border:2px solid white;border-radius:50%;background:#00546f;color:white;font:700 12px/1 system-ui;box-shadow:0 1px 4px #00263f42}
+body #overviewDirectory .directory-result.pin-focus{background:#d9f2fb}
+body.visitor-campus.dir.ac-open #ui #ctrls #btnDollhouse{visibility:visible;pointer-events:auto}
+body.visitor-campus.dir.ac-open #ui #ctrls.cbot{bottom:calc(14px + env(safe-area-inset-bottom))!important}
+#ui #acList.direction-results .direction-back{min-height:38px;color:var(--blue);font-size:var(--caption)}
+#ui #acList.direction-results [data-building] .s{display:block}
+#ui #acList.direction-results [data-building]>.ms{margin-inline-start:auto;font-size:18px;color:var(--blue)}
+#ui #acList.direction-results .ic:has(.directory-number){background:none;width:32px;height:32px}
+@media(max-width:767px){
+  body.visitor-campus.dir:not(.compact-results) #ui #acList.direction-results{
+    max-height:min(34dvh,calc(100dvh - var(--acTop) - 140px));padding:6px 10px
+  }
+}
+:is(.directory-result,#acList li):is(:hover,:focus-visible,.pin-focus) .directory-number{background:var(--accent,#00516e);box-shadow:0 0 0 3px #65c7e5}
+#ui #acList li.pin-focus{background:#d9f2fb}
+@media(max-width:767px){
+  body:not(.large) #overviewDirectory.campus-directory:has([data-number]) .overview-content{gap:6px;padding:4px 14px max(6px,env(safe-area-inset-bottom))}
+  body:not(.large) #overviewDirectory:has([data-number]) .overview-header{padding:0 14px}
+  body:not(.large) #overviewDirectory:has([data-number]) :is(.overview-collapse,.overview-back,.directory-search,.directory-filter-chip){min-height:36px;height:36px}
+  body:not(.large) #overviewDirectory.campus-directory [data-number].directory-result{padding-block:5px}
+  body:not(.large) #overviewDirectory.campus-directory [data-number] .directory-photo{width:36px;height:36px}
+}

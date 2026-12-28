@@ -1,0 +1,29 @@
+﻿#dh[data-stack] #dhlabels,.floor-stack[hidden],.floor-stack [hidden]{display:none!important}
+.floor-stack{position:absolute;inset:0;pointer-events:none;z-index:5;color:#f5fbff;font:600 14px/1.2 system-ui,sans-serif}
+.floor-stack button{font:inherit;color:inherit;cursor:pointer;pointer-events:auto;touch-action:manipulation}
+.floor-stack button:focus-visible{outline:3px solid #a6f4ff;outline-offset:3px}
+.floor-stack .stack-room{position:absolute;transform:translate(-50%,-50%);background:#0a1e31eb;border-radius:12px;box-shadow:0 2px 6px #00162650;border:1px solid #b1e6f99e;font-size:11px;padding:5px 8px;white-space:nowrap}
+.floor-stack .stack-room:hover{background:#116381}
+.stack-tools,.stack-message{position:absolute;white-space:nowrap;box-shadow:0 5px 19px #00141e5c;border:1px solid #95d9edbc;background:linear-gradient(135deg,#112b42f5,#071829f7);border-radius:13px}
+.stack-keyboard:not(:focus){position:absolute;clip-path:inset(50%);width:1px;height:1px;overflow:hidden}
+.stack-keyboard:focus{position:absolute;top:65px;left:50%;background:#00546f;padding:10px}
+.floor-stack .stack-pin{position:absolute;width:25px;height:25px;padding:0;transform:translate(-50%,-50%);border:none;background:transparent;isolation:isolate;font:700 12px/1 system-ui;color:#fff}
+.stack-pin:after{content:"";position:absolute;inset:0;z-index:-1;background:#00546f;border:2px solid #fff;box-shadow:0 2px 6px #04192890;border-radius:50%}
+.stack-leader{position:absolute;height:1px;background:white;box-shadow:0 1px 2px #062e43;transform-origin:left center;z-index:-1;pointer-events:none}
+.stack-leader:after{content:"";position:absolute;right:-2px;top:-2px;width:4px;height:4px;border-radius:50%;background:white;box-shadow:0 1px 3px #062e43}
+.stack-pin:is(.highlight,:focus-visible,:hover){z-index:3}
+.stack-pin:is(.highlight,:focus-visible,:hover):after{background:#ae400c;box-shadow:0 0 0 4px #ffad5175;inset:-2px}
+.stack-tools button:hover{background:#145477}
+.stack-tools,.stack-message{display:flex;align-items:center;gap:12px;transform:translateX(-50%);padding:4px;z-index:2}
+.stack-tools strong{padding:0 6px;font-weight:650}
+.stack-tools button{border:0;background:#294661;padding:8px 12px;font-size:13px;border-radius:9px}
+.stack-tools button:disabled{opacity:.6;cursor:wait}
+.stack-message{font-size:12px;padding:6px 12px}
+@media(max-width:760px),(max-height:550px){
+ .floor-stack{font-size:12px}
+ .stack-tools{gap:3px}
+ .stack-tools button{padding:9px 8px;font-size:11px}
+ .stack-tools strong{max-width:37vw;overflow:hidden;text-overflow:ellipsis}
+ .floor-stack .stack-pin{width:21px;height:21px;font-size:10px}
+}
+

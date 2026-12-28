@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { showToast } from './toast.js';
 import { vegetationColor } from './navmesh-obstacles.mjs';
+import { buildBridge } from './navmesh-bridge.mjs';
 import { paintConnectedBrush } from './navmesh-brush.mjs';
 import { createSurfaceIndex } from './navmesh-surface-index.mjs';
 import { init, importNavMesh, getNavMeshPositionsAndIndices } from 'recast-navigation';
@@ -56,7 +57,15 @@ export function mountNavmeshEditor(mapReady = Promise.resolve()) {
   const panel=document.createElement('section');
   panel.id='navmesh-editor';
   panel.style.cssText='position:fixed;z-index:1001;right:12px;top:12px;background:white;color:#172033;padding:12px;border-radius:12px;width:min(320px,calc(100vw - 48px));max-height:calc(100dvh - 48px);overflow:auto;box-shadow:0 2px 14px #0003';
-  panel.innerHTML='<strong>Update navigation mesh</strong><p><label>Route mesh <select data-profile disabled><option value="default">Normal route (stairs allowed)</option><option value="step_free">No stairs (accessible route)</option></select></label></p><p><label><input type="checkbox" data-wireframe> Wireframe</label> <button data-generate type="button">Generate from building</button></p><p><button data-fit disabled>Fit mesh</button> <label><input data-xray type="checkbox" checked> Show through building</label></p><p><select aria-label="Action"><option>Orbit</option><option>Go to</option><option>Draw</option><option>Erase</option><option>Set start</option><option>Set end</option><option>Elevator stop</option><option>Pick drawing height</option></select> <select aria-label="Shape"><option>Pencil</option><option>Rectangle</option><option>Circle</option></select> <label>Radius (m) <input type="number" value="0.6" min=".1" max="10" step=".1" style="width:4em"></label></p><p><label>Draw on <select data-draw-mode><option value="surface">Building surface</option><option value="space">Space / bridge gap</option></select></label></p><p data-plane-settings hidden><label>Height Y (m) <input data-height type="number" value="0" step=".05" style="width:5em"></label> <button data-pick-height>Pick floor height</button><br><small>Pick a floor first, then draw across the gap at that height. Use Orbit to change the viewing angle.</small></p><p><label>Generation <select data-quality><option value="fast">Fast (15 cm grid)</option><option value="detail">Detailed (7.5 cm grid)</option></select></label></p><div style="border-top:1px solid #ddd;padding:8px 0"><button type="button" data-goto disabled>Go to</button><p><strong>Test route</strong></p><div data-poi-endpoints hidden><label>From <select data-poi="start" disabled><option value="">Select POI</option></select></label> <label>To <select data-poi="end" disabled><option value="">Select POI</option></select></label></div><p style="display:flex;gap:6px;margin:6px 0"><button data-start disabled>Set Start</button><button data-end disabled>Set End</button><button data-navigate disabled>Navigate</button></p><label><input type="checkbox" data-widths> Show curve measurements</label><br><small data-width-key hidden>Cyan: measured width · White cross: midpoint · Orange cross: incomplete sample</small><br><small data-endpoints>Choose Start and End on the mesh.</small><p data-route-status aria-live="polite" style="margin:6px 0"></p></div><details open><summary>Elevators</summary><small>Place stops on each floor landing. Orbit to change floors, then choose Elevator stop to continue.</small><p><button data-elevator>Add elevator</button> <button data-finish-elevator disabled>Finish stops</button> <button data-cancel-elevator disabled>Cancel</button></p><div data-stops></div><div data-elevators></div></details><button data-undo disabled>Undo</button> <button data-save disabled>Save mesh</button> <button data-close>Close</button><p role="status"></p>';
+  panel.innerHTML='<strong>Update navigation mesh</strong><p><label>Route mesh <select data-profile disabled><option value="default">Normal route (stairs allowed)</option><option value="step_free">No stairs (accessible route)</option></select></label></p><p><label><input type="checkbox" data-wireframe> Wireframe</label> <button data-generate type="button">Generate from building</button></p><p><button data-fit disabled>Fit mesh</button> <label><input data-xray type="checkbox" checked> Show through building</label></p><p><select aria-label="Action"><option>Orbit</option><option>Go to</option><option value="Bridge">Bridge</option><option>Draw</option><option>Erase</option><option>Set start</option><option>Set end</option><option>Elevator stop</option><option>Pick drawing height</option></select> <select aria-label="Shape"><option>Pencil</option><option>Rectangle</option><option>Circle</option></select> <label>Radius (m) <input type="number" value="0.6" min=".1" max="10" step=".1" style="width:4em"></label></p><button type="button" data-bridge disabled>Bridge gap</button><div data-bridge-tools hidden style="background:#e5f7fa;padding:10px;border-radius:8px;margin:8px 0"><label>Width (m) <input data-bridge-width type="number" min=".6" max="10" step=".1" value="1.2" style="width:5em"></label><p data-bridge-message aria-live="polite"></p><button type="button" data-join disabled>Join mesh</button> <button type="button" data-cancel-bridge>Cancel</button></div><p><label>Draw on <select data-draw-mode><option value="surface">Building surface</option><option value="space">Space / bridge gap</option></select></label></p><p data-plane-settings hidden><label>Height Y (m) <input data-height type="number" value="0" step=".05" style="width:5em"></label> <button data-pick-height>Pick floor height</button><br><small>Pick a floor first, then draw across the gap at that height. Use Orbit to change the viewing angle.</small></p><p><label>Generation <select data-quality><option value="fast">Fast (15 cm grid)</option><option value="detail">Detailed (7.5 cm grid)</option></select></label></p><div style="border-top:1px solid #ddd;padding:8px 0"><button type="button" data-goto disabled>Go to</button><p><strong>Test route</strong></p><div data-poi-endpoints hidden><label>From <select data-poi="start" disabled><option value="">Select POI</option></select></label> <label>To <select data-poi="end" disabled><option value="">Select POI</option></select></label></div><p style="display:flex;gap:6px;margin:6px 0"><button data-start disabled>Set Start</button><button data-end disabled>Set End</button><button data-navigate disabled>Navigate</button></p><label><input type="checkbox" data-widths> Show curve measurements</label><br><small data-width-key hidden>Cyan: measured width · White cross: midpoint · Orange cross: incomplete sample</small><br><small data-endpoints>Choose Start and End on the mesh.</small><p data-route-status aria-live="polite" style="margin:6px 0"></p></div><details open><summary>Elevators</summary><small>Place stops on each floor landing. Orbit to change floors, then choose Elevator stop to continue.</small><p><button data-elevator>Add elevator</button> <button data-finish-elevator disabled>Finish stops</button> <button data-cancel-elevator disabled>Cancel</button></p><div data-stops></div><div data-elevators></div></details><button data-undo disabled>Undo</button> <button data-save disabled>Save mesh</button> <button data-close>Close</button><p role="status"></p>';
+  if (selected?.surface === 'uncc' || selected?.project === 'combined-local') {
+    const floorEditor = document.createElement('a');
+    floorEditor.href = '/campus-model/floor-editor.html';
+    floorEditor.target = '_blank';
+    floorEditor.rel = 'noopener';
+    floorEditor.textContent = 'Open floor editor';
+    panel.querySelector('strong').after(document.createElement('br'), floorEditor);
+  }
   document.body.append(panel);
   const [action,shape]=panel.querySelectorAll('select[aria-label]'), status=panel.querySelector('[role=status]');
   const undo=panel.querySelector('[data-undo]'),save=panel.querySelector('[data-save]'),generate=panel.querySelector('[data-generate]'),wireframe=panel.querySelector('[data-wireframe]');
@@ -73,6 +82,108 @@ export function mountNavmeshEditor(mapReady = Promise.resolve()) {
   let obstacleFaces;
   let worker=null,jobId=0,builtRevision=-1,generatedPreviewRevision=-1;
   const jobs=new Map();
+  const sharedCampus=selected.surface==='uncc' && selected.project==='Uncc_Navme';
+  if(sharedCampus){
+    const note=document.createElement('p');
+    note.textContent='Save mesh publishes this profile to UNCC wayfinding. Recalculate a route to see the change.';
+    undo.before(note);
+  }
+  const bridgeTools=panel.querySelector('[data-bridge-tools]');
+  const bridgeButton=panel.querySelector('[data-bridge]');
+  const bridgeWidth=panel.querySelector('[data-bridge-width]');
+  const bridgeApply=panel.querySelector('[data-join]');
+  const bridgeMessage=panel.querySelector('[data-bridge-message]');
+  const bridgePreview=new THREE.Group();
+  getMultisetAnchor().add(bridgePreview);
+  let bridgeA=null, bridgeB=null, bridgePatch=null;
+
+  function clearBridgePreview(){
+    for(const item of [...bridgePreview.children]){
+      item.removeFromParent();
+      item.geometry.dispose();
+      item.material.dispose();
+    }
+    bridgePatch=null;
+    bridgeApply.disabled=true;
+  }
+  function previewBridge(){
+    clearBridgePreview();
+    for(const point of [bridgeA,bridgeB]){
+      if(!point)continue;
+      const dot=new THREE.Mesh(new THREE.SphereGeometry(.15,16,10),
+        new THREE.MeshBasicMaterial({color:0xffffff,depthTest:false,depthWrite:false,transparent:true}));
+      dot.position.copy(point);
+      dot.renderOrder=112;
+      bridgePreview.add(dot);
+    }
+    if(!bridgeA || !bridgeB){
+      bridgeMessage.textContent=bridgeA ? 'Click the red surface across the gap.' :
+        'Click the red walkable surface just inside the first edge.';
+      return;
+    }
+    try{
+      const patch=buildBridge(bridgeA,bridgeB,bridgeWidth.valueAsNumber,profileSelect.value);
+      bridgePatch=patch.triangles.map(tri=>tri.map(p=>new THREE.Vector3().copy(p)));
+      const strip=new THREE.Mesh(new THREE.BufferGeometry().setFromPoints(bridgePatch.flat()),
+        new THREE.MeshBasicMaterial({color:0x00d4e5,side:THREE.DoubleSide,depthTest:false,depthWrite:false,transparent:true,opacity:.83}));
+      strip.renderOrder=111;
+      bridgePreview.add(strip);
+      bridgeMessage.textContent=patch.length.toFixed(2)+' m across, '+patch.slope.toFixed(1)+' degrees. Click again to move the far end.';
+      bridgeApply.disabled=false;
+    }catch(error){bridgeMessage.textContent=error.message;}
+  }
+  function setBridgeMode(active){
+    clearBridgePreview();
+    bridgeA=bridgeB=null;
+    bridgeTools.hidden=!active;
+    panel.querySelector('details').inert=active;
+    outline.visible=false;
+    if(active){
+      clearRoute();
+      previewBridge();
+      status.textContent='Only bridge real, walkable gaps. Check for walls and floor changes.';
+    }
+    setBusy(false);
+  }
+  bridgeButton.onclick=()=>{
+    action.value='Bridge';
+    setBridgeMode(true);
+  };
+  bridgeWidth.oninput=previewBridge;
+  panel.querySelector('[data-cancel-bridge]').onclick=()=>{
+    action.value='Orbit';
+    setBridgeMode(false);
+    status.textContent='Bridge canceled.';
+  };
+  bridgeApply.onclick=async()=>{
+    if(busy || !bridgePatch)return;
+    const previous=triangles;
+    triangles=previous.concat(bridgePatch);
+    repaint();
+    setBusy(true);
+    bridgeMessage.textContent='Checking the route across the gap...';
+    try{
+      const check=await runMeshJob('route',bridgeA,bridgeB);
+      if(events.signal.aborted)return;
+      const span=bridgeA.distanceTo(bridgeB);
+      if(bridgeA.distanceTo(check.start)>.3 || bridgeB.distanceTo(check.end)>.3 ||
+          check.metres>span*1.25+.3 || check.metres<span*.5){
+        throw Error('No direct crossing. Try a wider bridge or pick farther inside each surface.');
+      }
+      history.push(previous);
+      if(history.length>12)history.shift();
+      dirty=true;
+      action.value='Orbit';
+      setBridgeMode(false);
+      status.textContent='Bridge joined and route checked. Undo to remove it or Save mesh to publish.';
+    }catch(error){
+      if(events.signal.aborted)return;
+      triangles=previous;
+      repaint();
+      bridgeMessage.textContent='Bridge not applied. '+error.message;
+    }finally{if(!events.signal.aborted)setBusy(false);}
+  };
+
   const widths=panel.querySelector('[data-widths]');
   let widthLines=null;
   widths.onchange=()=>{
@@ -185,14 +296,14 @@ export function mountNavmeshEditor(mapReady = Promise.resolve()) {
   }
   panel.querySelector('[data-fit]').onclick=fitMesh;
   panel.querySelector('[data-xray]').onchange=e=>{if(overlay)overlay.material.depthTest=!e.target.checked;};
-  function runMeshJob(kind){
+  function runMeshJob(kind,from=routeStart,to=routeEnd){
     if(!worker){
       worker=new Worker(new URL('./navmesh-editor-worker.js',import.meta.url),{type:'module'});
       worker.onmessage=({data})=>{const job=jobs.get(data.id);if(!job)return;jobs.delete(data.id);if(job.revision===revision)showBuiltMesh(data.preview);if(data.error)job.reject(Error(data.error));else{builtRevision=job.buildKey;job.resolve(data);}};
       worker.onerror=()=>{for(const job of jobs.values())job.reject(Error('Mesh processing failed. Try again.'));jobs.clear();worker.terminate();worker=null;builtRevision=-1;};
     }
-    const id=++jobId,data={id,action:kind,revision,profile:profileSelect.value,from:routeStart,to:routeEnd,clearance,climb,links:kind==='build'?[]:links,cellSize:quality.value==='detail'?.075:.15,elevatorIds:elevators.flatMap(group=>group.linkIds)};
-    const buildKey=revision+(kind==='route'&&links.length?':test':'');
+    const id=++jobId,data={id,action:kind,revision,profile:profileSelect.value,from,to,clearance,climb,links:kind==='build'?[]:links,cellSize:quality.value==='detail'?.075:.15,elevatorIds:elevators.flatMap(group=>group.linkIds)};
+    const buildKey=revision+(kind!=='build'&&links.length?':linked':'');
     data.revision=buildKey;
     const transfers=[];
     if(builtRevision!==buildKey){
@@ -208,7 +319,15 @@ export function mountNavmeshEditor(mapReady = Promise.resolve()) {
     return new Promise((resolve,reject)=>{jobs.set(id,{resolve,reject,revision,buildKey});worker.postMessage(data,transfers);});
   }
   function setBusy(value){
-    busy=value;action.disabled=shape.disabled=value;panel.querySelector('[data-profile]').disabled=value;
+    busy=value;
+    const bridging=!bridgeTools.hidden;
+    bridgeButton.disabled=value||!overlay||!!draftStops||bridging;
+    action.querySelector('[value="Bridge"]').disabled=!!draftStops;
+    bridgeWidth.disabled=panel.querySelector('[data-cancel-bridge]').disabled=value;
+    bridgeApply.disabled=value||!bridgePatch;
+    action.disabled=value;
+    value=value||bridging;
+    shape.disabled=value;panel.querySelector('[data-profile]').disabled=value;
     for(const which of ['start','end'])panel.querySelector('[data-'+which+']').disabled=value||!overlay;
     panel.querySelector('[data-goto]').disabled=value||!overlay;
     for(const field of poiFields.querySelectorAll('select'))field.disabled=value||!overlay;
@@ -252,7 +371,7 @@ export function mountNavmeshEditor(mapReady = Promise.resolve()) {
     undo.disabled=!history.length;save.disabled=!dirty;
   }
   function hit(e) {
-    if(['Set start','Set end','Elevator stop','Pick drawing height'].includes(action.value)&&overlay){
+    if(['Bridge','Set start','Set end','Elevator stop','Pick drawing height'].includes(action.value)&&overlay){
       const rect=getCanvas().getBoundingClientRect(),ray=new THREE.Raycaster(),camera=getCamera();
       camera.updateMatrixWorld();overlay.updateWorldMatrix(true,false);
       ray.setFromCamera(new THREE.Vector2((e.clientX-rect.left)/rect.width*2-1,-(e.clientY-rect.top)/rect.height*2+1),camera);
@@ -483,6 +602,16 @@ export function mountNavmeshEditor(mapReady = Promise.resolve()) {
   function pointer(e) {
     if(busy || action.value==='Orbit' || !overlay)return;
     e.stopImmediatePropagation();e.preventDefault();
+    if(action.value==='Bridge'){
+      if(e.type==='pointerdown' && e.isPrimary!==false && e.button===0){
+        const point=hit(e);
+        if(!point){bridgeMessage.textContent='Pick a point on the red walkable surface.';return;}
+        if(!bridgeA)bridgeA=point;
+        else bridgeB=point;
+        previewBridge();
+      }
+      return;
+    }
     if(action.value==='Go to'){
       if(e.type==='pointerdown' && e.isPrimary!==false && e.button===0)goToClick(e);
       return;
@@ -535,7 +664,7 @@ export function mountNavmeshEditor(mapReady = Promise.resolve()) {
     }
   }
   undo.onclick=()=>{if(history.length){triangles=history.pop();dirty=true;repaint();}};
-  function dispose(){clearElevatorVisuals();elevatorVisuals.removeFromParent();events.abort();worker?.terminate();for(const job of jobs.values())job.reject(Error('Editor closed'));jobs.clear();clearRoute();for(const m of [startMarker,endMarker])if(m){m.removeFromParent();m.material.map.dispose();m.material.dispose();}cancelAnimationFrame(dragFrame);pendingMove=null;surfaceIndex=null;overlay?.removeFromParent();overlay?.geometry.dispose();overlay?.material.dispose();outline?.removeFromParent();outline?.geometry.dispose();outline?.material.dispose();panel.remove();}
+  function dispose(){clearBridgePreview();bridgePreview.removeFromParent();clearElevatorVisuals();elevatorVisuals.removeFromParent();events.abort();worker?.terminate();for(const job of jobs.values())job.reject(Error('Editor closed'));jobs.clear();clearRoute();for(const m of [startMarker,endMarker])if(m){m.removeFromParent();m.material.map.dispose();m.material.dispose();}cancelAnimationFrame(dragFrame);pendingMove=null;surfaceIndex=null;overlay?.removeFromParent();overlay?.geometry.dispose();overlay?.material.dispose();outline?.removeFromParent();outline?.geometry.dispose();outline?.material.dispose();panel.remove();}
   const mayLeave=()=>(!dirty&&!draftStops) || confirm('Discard unsaved mesh edits?');
   panel.querySelector('[data-close]').onclick=()=>{if(!busy && mayLeave()){dispose();location.assign('/access');}};
   async function load(){
@@ -630,7 +759,11 @@ export function mountNavmeshEditor(mapReady = Promise.resolve()) {
       setBusy(true);status.textContent='Preparing surface drawing…';
       try{await indexSurface();status.textContent='Ready to draw on building surfaces.';}catch(error){surfaceIndex=null;status.textContent=error.message;}finally{if(!events.signal.aborted)setBusy(false);}
     }
-    action.onchange=prepareDrawing;
+    action.onchange=()=>{
+      if(action.value==='Bridge')return setBridgeMode(true);
+      if(!bridgeTools.hidden){setBridgeMode(false);status.textContent='Bridge canceled.';}
+      prepareDrawing();
+    };
     drawMode.onchange=()=>{panel.querySelector('[data-plane-settings]').hidden=drawMode.value!=='space';prepareDrawing();};
     panel.querySelector('[data-pick-height]').onclick=()=>{if(busy)return;action.value='Pick drawing height';status.textContent='Click an existing floor to set the bridge height.';};
     quality.onchange=()=>{invalidateRoute();dirty=true;setBusy(false);status.textContent='Generation quality changed. Generate again for building geometry, or Save to rebuild edits.';};
@@ -643,7 +776,7 @@ export function mountNavmeshEditor(mapReady = Promise.resolve()) {
     else {setBusy(false);fitMesh();}
     canvas=getCanvas();
     for(const type of ['pointerdown','pointermove','pointerup','pointercancel'])canvas.addEventListener(type,pointer,{capture:true,signal:events.signal});
-    if(!generatedOnly)status.textContent='Draw on the building, or choose Space / bridge gap to connect missing surfaces. Orbit to change the view.';
+    if(!generatedOnly)status.textContent='Choose Bridge gap to join two walkable edges, or Draw to paint a surface.';
   }
   async function saveMesh(){
     if(busy||!overlay)return;
@@ -664,7 +797,7 @@ export function mountNavmeshEditor(mapReady = Promise.resolve()) {
       if(!updated?.length)throw Error('The mesh was not saved. Check project access and retry.');
       row=updated[0];dirty=false;
       sessionStorage.setItem('navme-edit-mesh',JSON.stringify({...selected,id:row.id,profile}));
-      savedBytes=bytes;loadedMeshUrl=row.media_url;history.length=0;status.textContent=(profile==='step_free'?'Without stairs':'Stairs allowed')+' mesh saved for this project.';
+      savedBytes=bytes;loadedMeshUrl=row.media_url;history.length=0;status.textContent=(profile==='step_free'?'Without stairs':'Stairs allowed')+(sharedCampus?' mesh published to UNCC. Recalculate your route.':' mesh saved for this project.');
       showToast(status.textContent,'success');return true;
     }catch(e){status.textContent='Mesh save failed. '+e.message;showToast(status.textContent,'error');return false;}finally{if(!events.signal.aborted)setBusy(false);}
   };

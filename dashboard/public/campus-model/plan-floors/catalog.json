@@ -1,0 +1,288 @@
+[
+  {
+    "id": "LL",
+    "building": "Student-Union",
+    "title": "Popp Martin Student Union",
+    "bounds": [
+      -55,
+      -42,
+      52,
+      39
+    ],
+    "center": [
+      0,
+      0
+    ],
+    "elevation": -4.54,
+    "name": "Lower level",
+    "plan": "S00",
+    "fit": [
+      -28,
+      -15,
+      1.2,
+      0
+    ],
+    "score": 0.3152094435125881,
+    "samples": 2478,
+    "dir": "./plan-floors/LL/"
+  },
+  {
+    "id": "L1",
+    "building": "Student-Union",
+    "title": "Popp Martin Student Union",
+    "name": "First floor",
+    "dir": "./union-first/"
+  },
+  {
+    "id": "M",
+    "building": "Student-Union",
+    "title": "Popp Martin Student Union",
+    "name": "Mezzanine",
+    "model": "./architecture-v2/M.glb"
+  },
+  {
+    "id": "L2",
+    "building": "Student-Union",
+    "title": "Popp Martin Student Union",
+    "bounds": [
+      -55,
+      -42,
+      52,
+      39
+    ],
+    "center": [
+      0,
+      0
+    ],
+    "elevation": 7.06,
+    "name": "Second floor",
+    "plan": "S02",
+    "fit": [
+      -2.6,
+      -10.6,
+      1,
+      0
+    ],
+    "score": 0.326643382135549,
+    "samples": 6547,
+    "dir": "./plan-floors/L2/"
+  },
+  {
+    "id": "L3",
+    "building": "Student-Union",
+    "title": "Popp Martin Student Union",
+    "name": "Third floor",
+    "model": "./architecture-v2/L3.glb"
+  },
+  {
+    "id": "U1",
+    "building": "UREC",
+    "title": "University Recreation",
+    "bounds": [
+      -197,
+      14,
+      -65,
+      59
+    ],
+    "center": [
+      -131,
+      36.5
+    ],
+    "elevation": -14.81,
+    "name": "Floor 1",
+    "plan": "U1",
+    "fit": [
+      -31.995000000000005,
+      -12.975,
+      1.01824,
+      -0.006479999999999998
+    ],
+    "score": 0.39933800554294513,
+    "samples": 4538,
+    "registration": "pool-and-stair",
+    "dir": "./plan-floors/U1/"
+  },
+  {
+    "id": "U2",
+    "building": "UREC",
+    "title": "University Recreation",
+    "name": "Floor 2",
+    "model": "./architecture-v2/U2.glb"
+  },
+  {
+    "id": "U3",
+    "building": "UREC",
+    "title": "University Recreation",
+    "bounds": [
+      -197,
+      14,
+      -65,
+      59
+    ],
+    "center": [
+      -131,
+      36.5
+    ],
+    "elevation": -4.68,
+    "name": "Floor 3",
+    "plan": "U3",
+    "fit": [
+      2.3,
+      -8.5,
+      1.02358,
+      -0.0176
+    ],
+    "score": 0.6841986863305175,
+    "samples": 3614,
+    "dir": "./plan-floors/U3/"
+  },
+  {
+    "id": "U4",
+    "building": "UREC",
+    "title": "University Recreation",
+    "name": "Floor 4",
+    "model": "./architecture-v2/U4.glb"
+  },
+  {
+    "id": "U5",
+    "building": "UREC",
+    "title": "University Recreation",
+    "name": "Floor 5",
+    "model": "./architecture-v2/U5.glb"
+  },
+  {
+    "id": "E0",
+    "building": "Mebane",
+    "title": "Mebane Hall",
+    "bounds": [
+      -61,
+      83,
+      -12,
+      151
+    ],
+    "center": [
+      -36.5,
+      117
+    ],
+    "elevation": -7.08,
+    "name": "Lower level",
+    "plan": "E0",
+    "fit": [
+      0.05,
+      -10.375,
+      1.0765,
+      0
+    ],
+    "score": 0.8154126725084393,
+    "samples": 2534,
+    "dir": "./plan-floors/E0/"
+  },
+  {
+    "id": "E1",
+    "building": "Mebane",
+    "title": "Mebane Hall",
+    "bounds": [
+      -61,
+      83,
+      -12,
+      151
+    ],
+    "center": [
+      -36.5,
+      117
+    ],
+    "elevation": -1.81,
+    "name": "Floor 1",
+    "plan": "E1",
+    "fit": [
+      -0.675,
+      -10.375,
+      1.0450000000000002,
+      0.0024000000000000002
+    ],
+    "score": 0.6831848116327867,
+    "samples": 3633,
+    "dir": "./plan-floors/E1/"
+  },
+  {
+    "id": "E2",
+    "building": "Mebane",
+    "title": "Mebane Hall",
+    "bounds": [
+      -61,
+      83,
+      -12,
+      151
+    ],
+    "center": [
+      -36.5,
+      117
+    ],
+    "elevation": 2.86,
+    "name": "Floor 2",
+    "plan": "E2",
+    "fit": [
+      0.09499999999999999,
+      -10.405,
+      1.03492,
+      0.0004800000000000002
+    ],
+    "score": 0.7489325869439067,
+    "samples": 3978,
+    "dir": "./plan-floors/E2/"
+  },
+  {
+    "id": "E3",
+    "building": "Mebane",
+    "title": "Mebane Hall",
+    "bounds": [
+      -61,
+      83,
+      -12,
+      151
+    ],
+    "center": [
+      -36.5,
+      117
+    ],
+    "elevation": 7.12,
+    "name": "Floor 3",
+    "plan": "E3",
+    "fit": [
+      0.175,
+      -10.405,
+      0.991,
+      0.00064
+    ],
+    "score": 0.848678556070414,
+    "samples": 3748,
+    "dir": "./plan-floors/E3/"
+  },
+  {
+    "id": "E4",
+    "building": "Mebane",
+    "title": "Mebane Hall",
+    "bounds": [
+      -61,
+      83,
+      -12,
+      151
+    ],
+    "center": [
+      -36.5,
+      117
+    ],
+    "elevation": 11.42,
+    "name": "Floor 4",
+    "plan": "E4",
+    "fit": [
+      -1.825,
+      -10.375,
+      0.9865,
+      0.0024000000000000002
+    ],
+    "score": 0.7833247528097712,
+    "samples": 2405,
+    "dir": "./plan-floors/E4/"
+  }
+]

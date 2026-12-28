@@ -430,13 +430,25 @@ function wfDbg(level, source, message, meta) {
     try{$("mpFrame")?.contentWindow?.navmeOverheadProgress?.(null);}catch{}
   }
   let walkthroughBreadcrumbsEnabled=false;
-  function updateStep() {
+  function updateWalkthroughArrows() {
     try{
-      const leg=walkthroughBreadcrumbsEnabled && document.body.classList.contains('nav') && stepI<sweepIds.length-1
-        ? {from:sweepIds[stepI],to:sweepIds[stepI+1]} : null;
-      document.getElementById('mpFrame')?.contentWindow?.navmeWalkthroughBreadcrumbs?.(leg);
+      const frame=$("mpFrame"), player=frame?.contentWindow;
+      if(!player?.navmeWalkthroughBreadcrumbs)return;
+      if(!walkthroughBreadcrumbsEnabled || !document.body.classList.contains('nav') || stepI>=sweepIds.length-1){
+        player.navmeWalkthroughBreadcrumbs(null);
+        return;
+      }
+      const view=frame.getBoundingClientRect(),bar=$("navBar")?.getBoundingClientRect();
+      const center=view.left+view.width/2;
+      const inset=bar?.height && bar.left<center && center<bar.right ? Math.max(0,view.bottom-bar.top) : 0;
+      player.navmeWalkthroughBreadcrumbs({
+        from:sweepIds[stepI],ahead:sweepIds.slice(stepI+1,stepI+9),inset
+      });
     }catch{}
-
+  }
+  window.addEventListener('resize',()=>{if(walkthroughBreadcrumbsEnabled)updateWalkthroughArrows();});
+  function updateStep() {
+    updateWalkthroughArrows();
     const el = $("mpStep");
     if (!el) return;
     if (!sweepIds.length) { el.textContent = ""; return; }
@@ -3768,12 +3780,33 @@ function wfDbg(level, source, message, meta) {
     if (homeToggleTask && homeToggleTask.sdk === sdk && homeToggleTask.epoch === epoch && homeToggleTask.session === session) {
       return homeToggleTask.promise;
     }
+    const campus=navmeTourUrl && window.WF?.building?.slug==="uncc-main-campus";
+    let local;
+    if(campus){
+      try{
+        const player=$("mpFrame")?.contentWindow;
+        if(player?.navmeSwitchView)local=player;
+      }catch(_){ /* External tour providers use the SDK fallback below. */ }
+    }
     if(playing){mapPausedPreview=playbackGeneration;mapWasNav=document.body.classList.contains('nav');pause();}
     const entry = { sdk, epoch, session };
     const stale = () => ({ active: false, ok: false, stale: true });
     const run = async () => {
       let inOverview = !!homeTogglePose;
       try {
+        if(local){
+          inOverview=local.navmeOverviewMode();
+          const active=await local.navmeSwitchView(!inOverview);
+          if(!current())return stale();
+          document.body.classList.toggle("route-map-open",active);
+          window.dispatchEvent(new Event("navme-view-change"));
+          if(!active){
+            const resume=mapPausedPreview;
+            mapPausedPreview=null;mapWasNav=false;
+            if(resume!==null && playbackCurrent(resume))void play(resume);
+          }
+          return {active,ok:true};
+        }
         // Finish the current camera hop before changing mode; the paused loop
         // cannot launch another hop or spend the remaining preview countdown.
         if(pendingRawMove)await pendingRawMove.catch(()=>{});
@@ -5210,7 +5243,8 @@ function wfDbg(level, source, message, meta) {
       embed.searchParams.set("ui", "0");
       embed.searchParams.set("novoice", "1");
       embed.searchParams.set("embed", "1");
-      embed.searchParams.set("mode", campus ? "inside" : "dollhouse");
+      embed.searchParams.set("mode", "dollhouse");
+      if(campus)embed.searchParams.set("basemap","esri");
       return embed.toString();
     })() : showcaseUrl(applicationKey, null, { nativeStartup });
     const iframe = $("mpFrame");
@@ -5465,25 +5499,29 @@ function wfDbg(level, source, message, meta) {
     const observe = (observable, callback) => {
       try { if (observable && observable.subscribe) subscriptions.push(observable.subscribe(callback)); } catch (_) {}
     };
-    if (navmeTourUrl && window.WF?.building?.slug !== "uncc-main-campus") observe(sdk.Mode?.current, mode => {
+    if (navmeTourUrl) observe(sdk.Mode?.current, mode => {
       const button = $("btnMe");
       if (!button || !current() || !mode) return;
       const inside = mode === "mode.inside" || mode === "inside";
-      const key = inside ? "viewer.overview" : "viewer.startPreview";
-      const label = inside ? "Show 2D map" : "Show 3D panorama";
-      button.querySelector(".ms").textContent = inside ? "2D" : "3D";
-      button.classList.add("dimension-toggle");
-      button.classList.toggle("on", inside);
+      const campus=window.WF?.building?.slug==="uncc-main-campus";
+      const label = inside ? (campus ? "Show campus map" : "Show 2D map") : "Show 3D panorama";
+      // Use vector outlines so the icon is available before any webfont loads.
+      const map='<svg viewBox="0 0 24 24" width="23" height="23" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" stroke-linecap="round" aria-hidden="true"><path d="m2.5 5 6-2.5 7 2.5 6-2.5V19l-6 2.5-7-2.5-6 2.5zM8.5 2.5V19m7-14v16.5"/></svg>';
+      const panorama='<svg viewBox="0 0 28 28" width="28" height="28" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 10V5.5q10 4 20 0V10M5 20q8-3 18 0M20 17l3 3-3 2.5"/><path d="M5 11q1-1 2.7-.4c1.3.6 1.1 2.3-.5 2.7 2 .1 2.1 2.6.3 3q-1.5.4-2.7-.5M14 10.4q-3.6 0-3.6 4c0 2.6 3.8 2.6 3.8.2 0-2.2-2.9-2.1-3.8-.6M16.4 12.4c0-2.8 3.9-2.8 3.9 0v2c0 2.8-3.9 2.8-3.9 0z" stroke-width="1.4"/><circle cx="23" cy="11" r="1.1" stroke-width="1.3"/></svg>';
+      const render=el=>{
+        const icon=el.querySelector('.ms');
+        if(campus)icon.innerHTML=inside?map:panorama;
+        else icon.textContent=inside?"2D":"3D";
+        icon.setAttribute('aria-hidden','true');
+        el.classList.add('dimension-toggle');
+        el.setAttribute('aria-label',label);
+        el.title=label;
+      };
+      button.classList.toggle('on',inside);
       button.removeAttribute("data-i18n-aria-label");
-      button.setAttribute("aria-label", label);
-      button.title = label;
-      const toggle = $("btnDollhouse");
-      if (toggle) {
-        toggle.querySelector(".ms").textContent = inside ? "2D" : "3D";
-        toggle.classList.add("dimension-toggle");
-        toggle.setAttribute("aria-label", label);
-        toggle.title = label;
-      }
+      render(button);
+      const toggle=$("btnDollhouse");
+      if(toggle)render(toggle);
     });
     observe(sdk.App && sdk.App.state, state => {
       if (!current() || !state || state.phase === phase) return;

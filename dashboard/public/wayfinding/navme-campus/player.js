@@ -158,20 +158,53 @@ let breadcrumbLeg=null;
 const breadcrumbLogo=new Image();
 breadcrumbLogo.src=new URL('../img/navme-blue-arrow.png',document.currentScript.src).href;
 breadcrumbLogo.onload=()=>{dirty=true;};
+// Cache nearby route segments per stop. Never extend a straight line through
+// a corner, across an elevator ride, or beyond the last stop.
+function breadcrumbPath(scans,leg){
+  if(!leg)return null;
+  const from=Number(leg.from),origin=scans[from],segments=[];
+  let start=origin,total=0;
+  for(const id of leg.ahead || [leg.to]){
+    const end=scans[Number(id)];
+    if(!start || !end || Math.abs(end.z-origin.z)>=1.5)break;
+    const dx=end.x-start.x,dy=end.y-start.y,length=Math.hypot(dx,dy);
+    if(length>.01){
+      const forward=[dx/length,dy/length,0];
+      segments.push({start,offset:total,length,forward,right:[forward[1],-forward[0],0]});
+      total+=length;
+    }
+    start=end;
+  }
+  return total>=.8 ? {from,segments,total,inset:leg.inset||0} : null;
+}
 window.navmeWalkthroughBreadcrumbs=leg=>{
-  breadcrumbLeg=leg && S[Number(leg.to)] ? {from:Number(leg.from),to:Number(leg.to)} : null;
+  breadcrumbLeg=breadcrumbPath(S,leg);
   dirty=true;
 };
 
-// Two local floor footprints, always directed from the occupied scan to the next stop.
-function breadcrumbFootprints(current,target,floor){
-  const dx=target.x-current.x,dy=target.y-current.y,length=Math.hypot(dx,dy);
-  if(length<.8)return [];
-  const forward=[dx/length,dy/length,0],right=[forward[1],-forward[0],0];
-  return [.38,.72].map(t=>({
-    point:[current.x+forward[0]*Math.min(length,5)*t,current.y+forward[1]*Math.min(length,5)*t,floor],
-    forward,right,half:Math.min(.42,length*.13)
-  }));
+function breadcrumbFootprints(path,floor,B){
+  const {segments,total,inset}=path;
+  const span=Math.min(segments[0].length,5);
+  // Skip the old first and second positions (.38 and .72 of a hop).
+  // Draw only slots three and four, with the same spacing on long hops.
+  const spacing=Math.max(.8,.34*span);
+  const pitch=B.F[2],horizontal=Math.hypot(B.F[0],B.F[1]);
+  const bottom=(B.H/2-inset-12)/B.f;
+  const down=bottom*horizontal-pitch;
+  if(down<=0)return [];
+  const eye=segments[0].start.z-floor;
+  const near=Math.max(0,eye*(horizontal+bottom*pitch)/down);
+  const available=total-near;
+  if(available<.36)return [];
+  const half=Math.min(.42,Math.max(.26,span*.13),available/4.6);
+  const gap=Math.min(spacing,available-2*half);
+  const first=Math.min(total-half-gap,Math.max(near+half,span*1.06));
+  return [first,first+gap].map(distance=>{
+    const seg=segments.find(s=>distance<s.offset+s.length);
+    const {start,offset,forward,right}=seg;
+    const d=distance-offset;
+    return {point:[start.x+forward[0]*d,start.y+forward[1]*d,floor],forward,right,half};
+  });
 }
 
 // Project a subdivided floor image, rather than stretching three corners of a
@@ -236,9 +269,8 @@ function drawOverlay(){
     ctx.lineWidth=2;ctx.strokeStyle=L.live?'#ffd54f':'#ffc107';ctx.setLineDash(L.live?[6,4]:[]);ctx.beginPath();ctx.moveTo(p[0],p[1]);ctx.lineTo(q[0],q[1]);ctx.stroke();ctx.setLineDash([]);
     for(const e of [p,q]){ctx.fillStyle='#ffc107';ctx.beginPath();ctx.arc(e[0],e[1],4,0,7);ctx.fill();}
     if(L.t){const mx=(p[0]+q[0])/2,my=(p[1]+q[1])/2,w=ctx.measureText(L.t).width+12;ctx.fillStyle='rgba(0,0,0,.75)';ctx.fillRect(mx-w/2,my-11,w,22);ctx.fillStyle='#ffc107';ctx.textAlign='center';ctx.textBaseline='middle';ctx.fillText(L.t,mx,my);}}
-  if(breadcrumbLeg && cur===breadcrumbLeg.from && cur!==breadcrumbLeg.to){
-    const current=S[cur],target=S[breadcrumbLeg.to];
-    for(const footprint of breadcrumbFootprints(current,target,scanRingHeight(current))){
+  if(breadcrumbLeg && cur===breadcrumbLeg.from){
+    for(const footprint of breadcrumbFootprints(breadcrumbLeg,scanRingHeight(S[cur]),B)){
       let {point,forward,right,half}=footprint;
       // Use the current panorama's measured surface when available. Never lerp
       // toward a distant floor height: that puts nearby arrows in mid-air.
@@ -248,7 +280,7 @@ function drawOverlay(){
         point=[...hit.position];point[2]+=.035;
       }
       const q=project(point,B);
-      if(!q||q[0]<0||q[0]>W||q[1]<0||q[1]>H)continue;
+      if(!q||q[0]<0||q[0]>W||q[1]<0||q[1]>H-breadcrumbLeg.inset)continue;
       drawFloorBreadcrumb(point,forward,right,half,B);
     }
   }
@@ -1074,8 +1106,16 @@ window.navmeShowOverview=()=>{
   if(mode!==MODES.DOLLHOUSE) setMode(MODES.DOLLHOUSE,{transition:'instant'}).catch(console.warn);
 };
 window.navmeOverviewMode=()=>mode===MODES.DOLLHOUSE && !!dh;
+window.navmeShowPanorama=()=>setMode(MODES.INSIDE,{transition:'instant'}).catch(console.warn);
+// Both renderers live in this frame. Toggle their layers without reloading
+// a sweep or disturbing the paused surface flight and panorama orientation.
+window.navmeSwitchView=async map=>{
+  if(map && !dh)await ensureDollhouse();
+  await setMode(map?MODES.DOLLHOUSE:MODES.INSIDE,{transition:'instant'});
+  return mode===MODES.DOLLHOUSE;
+};
 window.navmeOverheadRoute=(route,steps)=>dh?.setOverheadRoute(route,steps);
-window.navmeOverheadProgress=progress=>dh?.overhead?.setProgress(progress);
+window.navmeOverheadProgress=progress=>dh?.setMapProgress(progress);
 let followingRouteOnMap=false;
 window.navmeRouteBackground=(enabled,route,steps)=>{
   if(enabled){
@@ -1127,7 +1167,7 @@ function ensureSurfaceTravel(){
 }
 function ensureDollhouse(){if(dh)return Promise.resolve(dh);if(dhLoading)return dhLoading;
   const dhFile=/^dh[2345]$/.test(Q.get('dh')||'')?Q.get('dh'):undefined;
-  dhLoading=import('./dollhouse.js?v=sat3').then(mod=>mod.createDollhouse($('#dh'),{assetUrl:A,M,S,ROOMS,PLAN,dhFile,mobile:IS_MOBILE,touch:IS_TOUCH,onSweep:(id,info)=>enterWalkthroughFromDollhouse(id,Object.assign({source:'click'},info||{})),
+  dhLoading=import('./dollhouse.js?v=theme-selection1').then(mod=>mod.createDollhouse($('#dh'),{assetUrl:A,M,S,ROOMS,PLAN,dhFile,mobile:IS_MOBILE,touch:IS_TOUCH,onSweep:(id,info)=>enterWalkthroughFromDollhouse(id,Object.assign({source:'click'},info||{})),
     onTag:(id,options)=>String(id).startsWith('category:overviewpoi:')?window.parent.dispatchEvent(new CustomEvent(options?.walkthrough?'navme-overview-walkthrough':'navme-overview-poi',{detail:String(id).slice(21)})):String(id).startsWith('category:')?emit('category.select',{id:String(id).slice(9)}):navigateTag(id),onTrimDrawn:b=>{trimAdd([Object.assign(b,{label:'Trim '+(OB['trim.data'].get().length+1)})]);}})).then(d=>{dh=d;d.setCurrent(cur);d.setTags(overviewMarkers||OB['tag.data'].get());d.setLabelsVisible(labelsVisible);
     d.setTrims(OB['trim.data'].get(),trimUI);$('#loading').style.display='none';return d;});
   return dhLoading;}

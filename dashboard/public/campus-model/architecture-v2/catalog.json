@@ -1,0 +1,777 @@
+{
+  "LL": {
+    "building": "Student-Union",
+    "title": "Popp Martin Student Union",
+    "name": "Lower level",
+    "elevation": -4.54,
+    "markers": [],
+    "stats": {
+      "flat": 1551,
+      "aligned": 3335,
+      "photos": 800,
+      "repairs": {
+        "holes": 5,
+        "triangles": 6
+      },
+      "rebuilt": 167,
+      "atlas": {
+        "width": 4096,
+        "height": 4028,
+        "scale": 54
+      },
+      "input": 19431,
+      "triangles": 17315,
+      "dropped": 1258,
+      "caps": 17,
+      "sectionTriangles": 8750
+    },
+    "evidence": "Photo mesh"
+  },
+  "L1": {
+    "building": "Student-Union",
+    "title": "Popp Martin Student Union",
+    "name": "First floor",
+    "elevation": 0.37,
+    "markers": [],
+    "stats": {
+      "flat": 17867,
+      "aligned": 18321,
+      "photos": 1911,
+      "repairs": {
+        "holes": 87,
+        "triangles": 108
+      },
+      "rebuilt": 2666,
+      "atlas": {
+        "width": 4096,
+        "height": 3948,
+        "scale": 20
+      },
+      "input": 213658,
+      "triangles": 183633,
+      "dropped": 19190,
+      "caps": 141,
+      "sectionTriangles": 37467
+    },
+    "evidence": "Photo mesh"
+  },
+  "M": {
+    "building": "Student-Union",
+    "title": "Popp Martin Student Union",
+    "name": "Mezzanine",
+    "elevation": 3.6,
+    "markers": [],
+    "stats": {
+      "flat": 2839,
+      "aligned": 14640,
+      "photos": 2038,
+      "repairs": {
+        "holes": 18,
+        "triangles": 26
+      },
+      "rebuilt": 3285,
+      "atlas": {
+        "width": 4096,
+        "height": 3876,
+        "scale": 23
+      },
+      "input": 241744,
+      "triangles": 213345,
+      "dropped": 14194,
+      "caps": 210,
+      "sectionTriangles": 45721
+    },
+    "evidence": "Photo mesh"
+  },
+  "L2": {
+    "building": "Student-Union",
+    "title": "Popp Martin Student Union",
+    "name": "Second floor",
+    "elevation": 7.06,
+    "markers": [],
+    "stats": {
+      "flat": 7743,
+      "aligned": 15951,
+      "photos": 1530,
+      "repairs": {
+        "holes": 18,
+        "triangles": 25
+      },
+      "rebuilt": 1708,
+      "atlas": {
+        "width": 4096,
+        "height": 3948,
+        "scale": 26
+      },
+      "input": 125400,
+      "triangles": 108335,
+      "dropped": 10303,
+      "caps": 47,
+      "sectionTriangles": 34679
+    },
+    "evidence": "Photo mesh"
+  },
+  "L3": {
+    "building": "Student-Union",
+    "title": "Popp Martin Student Union",
+    "name": "Third floor",
+    "elevation": 12.55,
+    "markers": [],
+    "stats": {
+      "flat": 4951,
+      "aligned": 8544,
+      "photos": 806,
+      "repairs": {
+        "holes": 24,
+        "triangles": 29
+      },
+      "rebuilt": 923,
+      "atlas": {
+        "width": 4096,
+        "height": 3992,
+        "scale": 29
+      },
+      "input": 72843,
+      "triangles": 63601,
+      "dropped": 4171,
+      "caps": 40,
+      "sectionTriangles": 19279
+    },
+    "evidence": "Photo mesh"
+  },
+  "U1": {
+    "building": "UREC",
+    "title": "University Recreation",
+    "name": "Floor 1",
+    "elevation": -14.81,
+    "markers": [],
+    "stats": {
+      "flat": 8275,
+      "aligned": 5500,
+      "photos": 623,
+      "repairs": {
+        "holes": 34,
+        "triangles": 41
+      },
+      "rebuilt": 1027,
+      "atlas": {
+        "width": 4096,
+        "height": 4080,
+        "scale": 30
+      },
+      "input": 90932,
+      "triangles": 83288,
+      "dropped": 3797,
+      "caps": 93,
+      "sectionTriangles": 19444
+    },
+    "evidence": "Photo mesh"
+  },
+  "U2": {
+    "building": "UREC",
+    "title": "University Recreation",
+    "name": "Floor 2",
+    "elevation": -9.72,
+    "markers": [],
+    "stats": {
+      "flat": 6271,
+      "aligned": 6116,
+      "photos": 928,
+      "repairs": {
+        "holes": 11,
+        "triangles": 14
+      },
+      "rebuilt": 829,
+      "atlas": {
+        "width": 4096,
+        "height": 4088,
+        "scale": 42
+      },
+      "input": 72181,
+      "triangles": 63403,
+      "dropped": 4283,
+      "caps": 39,
+      "sectionTriangles": 11816
+    },
+    "evidence": "Photo mesh"
+  },
+  "U3": {
+    "building": "UREC",
+    "title": "University Recreation",
+    "name": "Floor 3",
+    "elevation": -4.68,
+    "markers": [],
+    "stats": {
+      "flat": 11383,
+      "aligned": 6665,
+      "photos": 1354,
+      "repairs": {
+        "holes": 9,
+        "triangles": 9
+      },
+      "rebuilt": 635,
+      "atlas": {
+        "width": 4096,
+        "height": 3976,
+        "scale": 26
+      },
+      "input": 63375,
+      "triangles": 59195,
+      "dropped": 1453,
+      "caps": 52,
+      "sectionTriangles": 16499
+    },
+    "evidence": "Photo mesh"
+  },
+  "U4": {
+    "building": "UREC",
+    "title": "University Recreation",
+    "name": "Floor 4",
+    "elevation": 0.38,
+    "markers": [],
+    "stats": {
+      "flat": 5008,
+      "aligned": 8621,
+      "photos": 1446,
+      "repairs": {
+        "holes": 7,
+        "triangles": 10
+      },
+      "rebuilt": 1045,
+      "atlas": {
+        "width": 4096,
+        "height": 4076,
+        "scale": 33
+      },
+      "input": 81475,
+      "triangles": 71403,
+      "dropped": 5278,
+      "caps": 119,
+      "sectionTriangles": 13761
+    },
+    "evidence": "Photo mesh"
+  },
+  "U5": {
+    "building": "UREC",
+    "title": "University Recreation",
+    "name": "Floor 5",
+    "elevation": 5.5,
+    "markers": [],
+    "stats": {
+      "flat": 1777,
+      "aligned": 4157,
+      "photos": 1368,
+      "repairs": {
+        "holes": 4,
+        "triangles": 6
+      },
+      "rebuilt": 725,
+      "atlas": {
+        "width": 4096,
+        "height": 3912,
+        "scale": 36
+      },
+      "input": 61114,
+      "triangles": 52175,
+      "dropped": 5398,
+      "caps": 162,
+      "sectionTriangles": 12228
+    },
+    "evidence": "Photo mesh"
+  },
+  "E0": {
+    "building": "Mebane",
+    "title": "Mebane Hall",
+    "name": "Lower level",
+    "elevation": -7.08,
+    "markers": [],
+    "stats": {
+      "flat": 2036,
+      "aligned": 4210,
+      "photos": 469,
+      "repairs": {
+        "holes": 0,
+        "triangles": 0
+      },
+      "rebuilt": 111,
+      "atlas": {
+        "width": 4096,
+        "height": 4056,
+        "scale": 53
+      },
+      "input": 13809,
+      "triangles": 12178,
+      "dropped": 620,
+      "caps": 10,
+      "sectionTriangles": 7424
+    },
+    "evidence": "Photo mesh"
+  },
+  "E1": {
+    "building": "Mebane",
+    "title": "Mebane Hall",
+    "name": "Floor 1",
+    "elevation": -1.81,
+    "markers": [],
+    "stats": {
+      "flat": 3633,
+      "aligned": 5717,
+      "photos": 1113,
+      "repairs": {
+        "holes": 13,
+        "triangles": 14
+      },
+      "rebuilt": 442,
+      "atlas": {
+        "width": 4096,
+        "height": 4068,
+        "scale": 46
+      },
+      "input": 38706,
+      "triangles": 34506,
+      "dropped": 1799,
+      "caps": 31,
+      "sectionTriangles": 13961
+    },
+    "evidence": "Photo mesh"
+  },
+  "E2": {
+    "building": "Mebane",
+    "title": "Mebane Hall",
+    "name": "Floor 2",
+    "elevation": 2.86,
+    "markers": [],
+    "stats": {
+      "flat": 2001,
+      "aligned": 7201,
+      "photos": 1205,
+      "repairs": {
+        "holes": 2,
+        "triangles": 2
+      },
+      "rebuilt": 455,
+      "atlas": {
+        "width": 4096,
+        "height": 4036,
+        "scale": 50
+      },
+      "input": 44054,
+      "triangles": 40829,
+      "dropped": 827,
+      "caps": 22,
+      "sectionTriangles": 12718
+    },
+    "evidence": "Photo mesh"
+  },
+  "E3": {
+    "building": "Mebane",
+    "title": "Mebane Hall",
+    "name": "Floor 3",
+    "elevation": 7.12,
+    "markers": [],
+    "stats": {
+      "flat": 2096,
+      "aligned": 5656,
+      "photos": 841,
+      "repairs": {
+        "holes": 0,
+        "triangles": 0
+      },
+      "rebuilt": 170,
+      "atlas": {
+        "width": 4096,
+        "height": 4032,
+        "scale": 54
+      },
+      "input": 19997,
+      "triangles": 18070,
+      "dropped": 715,
+      "caps": 15,
+      "sectionTriangles": 11360
+    },
+    "evidence": "Photo mesh"
+  },
+  "E4": {
+    "building": "Mebane",
+    "title": "Mebane Hall",
+    "name": "Floor 4",
+    "elevation": 11.42,
+    "markers": [],
+    "stats": {
+      "flat": 1686,
+      "aligned": 4164,
+      "photos": 468,
+      "repairs": {
+        "holes": 1,
+        "triangles": 3
+      },
+      "rebuilt": 274,
+      "atlas": {
+        "width": 4096,
+        "height": 3996,
+        "scale": 56
+      },
+      "input": 21401,
+      "triangles": 19827,
+      "dropped": 187,
+      "caps": 5,
+      "sectionTriangles": 8964
+    },
+    "evidence": "Photo mesh"
+  },
+  "H0": {
+    "building": "CHHS",
+    "title": "CHHS Center",
+    "name": "Lower level",
+    "elevation": -6,
+    "markers": [],
+    "stats": {
+      "flat": 400,
+      "aligned": 1025,
+      "photos": 139,
+      "repairs": {
+        "holes": 1,
+        "triangles": 1
+      },
+      "rebuilt": 34,
+      "atlas": {
+        "width": 4092,
+        "height": 1628,
+        "scale": 56
+      },
+      "input": 2954,
+      "triangles": 2742,
+      "dropped": 0,
+      "caps": 1,
+      "sectionTriangles": 2234
+    },
+    "evidence": "Photo mesh"
+  },
+  "H1": {
+    "building": "CHHS",
+    "title": "CHHS Center",
+    "name": "Floor 1",
+    "elevation": -1.82,
+    "markers": [],
+    "stats": {
+      "flat": 7273,
+      "aligned": 9650,
+      "photos": 1455,
+      "repairs": {
+        "holes": 20,
+        "triangles": 24
+      },
+      "rebuilt": 780,
+      "atlas": {
+        "width": 4096,
+        "height": 4064,
+        "scale": 29
+      },
+      "input": 73696,
+      "triangles": 66207,
+      "dropped": 3271,
+      "caps": 55,
+      "sectionTriangles": 29329
+    },
+    "evidence": "Photo mesh"
+  },
+  "H2": {
+    "building": "CHHS",
+    "title": "CHHS Center",
+    "name": "Floor 2",
+    "elevation": 2.96,
+    "markers": [],
+    "stats": {
+      "flat": 4054,
+      "aligned": 12556,
+      "photos": 2063,
+      "repairs": {
+        "holes": 9,
+        "triangles": 10
+      },
+      "rebuilt": 778,
+      "atlas": {
+        "width": 4096,
+        "height": 3900,
+        "scale": 34
+      },
+      "input": 63458,
+      "triangles": 54946,
+      "dropped": 4204,
+      "caps": 35,
+      "sectionTriangles": 25645
+    },
+    "evidence": "Photo mesh"
+  },
+  "H3": {
+    "building": "CHHS",
+    "title": "CHHS Center",
+    "name": "Floor 3",
+    "elevation": 7.18,
+    "markers": [],
+    "stats": {
+      "flat": 3383,
+      "aligned": 10870,
+      "photos": 1074,
+      "repairs": {
+        "holes": 3,
+        "triangles": 3
+      },
+      "rebuilt": 439,
+      "atlas": {
+        "width": 4096,
+        "height": 3980,
+        "scale": 37
+      },
+      "input": 43740,
+      "triangles": 40462,
+      "dropped": 1369,
+      "caps": 25,
+      "sectionTriangles": 24665
+    },
+    "evidence": "Photo mesh"
+  },
+  "W0": {
+    "building": "Woodward",
+    "title": "Woodward Hall",
+    "name": "Lower level",
+    "elevation": -7.27,
+    "markers": [],
+    "stats": {
+      "flat": 5126,
+      "aligned": 6708,
+      "photos": 635,
+      "repairs": {
+        "holes": 8,
+        "triangles": 10
+      },
+      "rebuilt": 548,
+      "atlas": {
+        "width": 4096,
+        "height": 3936,
+        "scale": 28
+      },
+      "input": 48148,
+      "triangles": 43375,
+      "dropped": 2541,
+      "caps": 67,
+      "sectionTriangles": 15582
+    },
+    "evidence": "Photo mesh"
+  },
+  "W1": {
+    "building": "Woodward",
+    "title": "Woodward Hall",
+    "name": "Floor 1",
+    "elevation": -2.67,
+    "markers": [],
+    "stats": {
+      "flat": 10481,
+      "aligned": 11422,
+      "photos": 1874,
+      "repairs": {
+        "holes": 23,
+        "triangles": 26
+      },
+      "rebuilt": 1106,
+      "atlas": {
+        "width": 4096,
+        "height": 4032,
+        "scale": 24
+      },
+      "input": 126024,
+      "triangles": 114108,
+      "dropped": 6478,
+      "caps": 77,
+      "sectionTriangles": 36782
+    },
+    "evidence": "Photo mesh"
+  },
+  "W2": {
+    "building": "Woodward",
+    "title": "Woodward Hall",
+    "name": "Floor 2",
+    "elevation": 2.03,
+    "markers": [],
+    "stats": {
+      "flat": 4741,
+      "aligned": 13611,
+      "photos": 2160,
+      "repairs": {
+        "holes": 18,
+        "triangles": 21
+      },
+      "rebuilt": 2708,
+      "atlas": {
+        "width": 4096,
+        "height": 3952,
+        "scale": 20
+      },
+      "input": 202514,
+      "triangles": 178842,
+      "dropped": 12747,
+      "caps": 81,
+      "sectionTriangles": 46393
+    },
+    "evidence": "Photo mesh"
+  },
+  "W3": {
+    "building": "Woodward",
+    "title": "Woodward Hall",
+    "name": "Floor 3",
+    "elevation": 6.7,
+    "markers": [],
+    "stats": {
+      "flat": 3913,
+      "aligned": 9604,
+      "photos": 1529,
+      "repairs": {
+        "holes": 6,
+        "triangles": 6
+      },
+      "rebuilt": 691,
+      "atlas": {
+        "width": 4096,
+        "height": 3908,
+        "scale": 26
+      },
+      "input": 64270,
+      "triangles": 54868,
+      "dropped": 5982,
+      "caps": 23,
+      "sectionTriangles": 26784
+    },
+    "evidence": "Photo mesh"
+  },
+  "F1": {
+    "building": "Friday",
+    "title": "Friday Building",
+    "name": "Entrance area",
+    "elevation": 16.88,
+    "markers": [],
+    "stats": {
+      "flat": 1584,
+      "aligned": 595,
+      "photos": 171,
+      "repairs": {
+        "holes": 1,
+        "triangles": 1
+      },
+      "rebuilt": 30,
+      "atlas": {
+        "width": 4096,
+        "height": 1632,
+        "scale": 56
+      },
+      "input": 5474,
+      "triangles": 5316,
+      "dropped": 46,
+      "caps": 6,
+      "sectionTriangles": 2279
+    },
+    "evidence": "Photo mesh"
+  },
+  "N1": {
+    "building": "Lynch",
+    "title": "Lynch Hall",
+    "name": "Entrance area",
+    "elevation": -8.12,
+    "markers": [],
+    "stats": {
+      "flat": 713,
+      "aligned": 634,
+      "photos": 335,
+      "repairs": {
+        "holes": 1,
+        "triangles": 1
+      },
+      "rebuilt": 80,
+      "atlas": {
+        "width": 4088,
+        "height": 2080,
+        "scale": 56
+      },
+      "input": 7123,
+      "triangles": 4636,
+      "dropped": 2029,
+      "caps": 2,
+      "sectionTriangles": 1519
+    },
+    "evidence": "Photo mesh"
+  },
+  "site": {
+    "name": "Scanned areas",
+    "markers": [
+      {
+        "name": "Popp Martin Student Union",
+        "icon": "union",
+        "pos": [
+          0,
+          0
+        ],
+        "height": 3.37,
+        "target": "L1"
+      },
+      {
+        "name": "University Recreation",
+        "icon": "building",
+        "pos": [
+          -131,
+          36.5
+        ],
+        "height": 3.38,
+        "target": "U4"
+      },
+      {
+        "name": "Mebane Hall",
+        "icon": "building",
+        "pos": [
+          -36.5,
+          117
+        ],
+        "height": 1.19,
+        "target": "E1"
+      },
+      {
+        "name": "CHHS Center",
+        "icon": "building",
+        "pos": [
+          38.5,
+          134.5
+        ],
+        "height": 1.18,
+        "target": "H1"
+      },
+      {
+        "name": "Woodward Hall",
+        "icon": "building",
+        "pos": [
+          -145,
+          154
+        ],
+        "height": 0.33000000000000007,
+        "target": "W1"
+      },
+      {
+        "name": "Friday Building",
+        "icon": "building",
+        "pos": [
+          336.5,
+          252
+        ],
+        "height": 19.88,
+        "target": "F1"
+      },
+      {
+        "name": "Lynch Hall",
+        "icon": "building",
+        "pos": [
+          -1,
+          -200
+        ],
+        "height": -5.119999999999999,
+        "target": "N1"
+      }
+    ]
+  }
+}

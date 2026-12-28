@@ -5,6 +5,35 @@ import vm from 'node:vm';
 import {walkEnd,planPreview} from '../public/preview-schedule.mjs';
 import {planLiftDolly} from '../public/lift-route.js';
 
+for(const running of [true,false]){
+  test('campus map round trip preserves '+(running?'playing':'paused')+' preview during a pending move',async()=>{
+    const source=readFileSync(new URL('../public/wayfinding/mp_preview.js',import.meta.url),'utf8');
+    const toggle=source.slice(source.indexOf('  function toggleHomeView()'),source.indexOf('  async function currentScanPoint()'));
+    const calls=[];
+    let map=false;
+    const frame={
+      navmeOverviewMode:()=>map,
+      navmeSwitchView:async next=>{calls.push(next?'map':'pano');map=next;return map;}
+    };
+    const context=vm.createContext({
+      window:{WF:{building:{slug:'uncc-main-campus'}},dispatchEvent:()=>{}},
+      Event,document:{body:{classList:{contains:()=>false,toggle:()=>{}}}},
+      $:()=>({contentWindow:frame}),navmeTourUrl:'/wayfinding/navme-campus/',
+      viewerEpoch:4,backgroundSession:{},mpSdk:{},homeToggleTask:null,homeTogglePose:null,
+      playing:running,playbackGeneration:7,mapPausedPreview:null,mapWasNav:false,
+      pendingRawMove:{catch(){throw Error('Switch cannot wait for the dolly');}},
+      pause(){calls.push('pause');context.playing=false;},
+      playbackCurrent:run=>run===7,play:run=>calls.push('resume '+run)
+    });
+    vm.runInContext(toggle,context);
+    const first=context.toggleHomeView();
+    assert.equal(context.toggleHomeView(),first);
+    assert.equal((await first).active,true);
+    assert.equal((await context.toggleHomeView()).active,false);
+    assert.deepEqual(calls,running?['pause','map','pano','resume 7']:['map','pano']);
+  });
+}
+
 test('an elevator link uses the same timing as a walking segment',()=>{
   const moves=[true,false].map(elevator=>({moveMs:1000,dwellMs:0,elevator,final:false}));
   const {legs}=planPreview(moves,0,1);

@@ -1,5 +1,54 @@
 import * as THREE from './vendor/three.module.min.js';
 
+// Fit a tilted map to the part of the viewport not occupied by the search
+// panel and route sheet. Solve the four perspective frustum limits per point.
+export function frameCampusMap(camera,orbit,points,rect,width,height,ground,route=false,options={}){
+  if(!width||!height||!points.length)return false;
+  const r=rect||{left:0,top:0,width,height};
+  if(r.width<40||r.height<40)return false;
+  const pad=Math.min(options.padding??(route?24:36),r.width*.1,r.height*.1);
+  const slope=Math.tan(camera.fov*Math.PI/360)/camera.zoom;
+  const sx=slope*camera.aspect;
+  const u=(2*(r.left+r.width/2)/width-1)*sx;
+  const v=(1-2*(r.top+r.height/2)/height)*slope;
+  const halfX=(r.width-2*pad)*sx/width, halfY=(r.height-2*pad)*slope/height;
+  const angle=options.tilt??(route?.36:.89),c=Math.cos(angle),s=Math.sin(angle);
+  const heading=options.heading??(route?0:-.31),a=Math.cos(heading),b=Math.sin(heading);
+  const center=new THREE.Box3().setFromPoints(points).getCenter(new THREE.Vector3());
+  let distance=route?56:100;
+  let left=Infinity,right=-Infinity,bottom=Infinity,top=-Infinity;
+  for(const p of points){
+    const dx=(p.x-center.x)*a+(p.y-center.y)*b,dy=(p.y-center.y)*a-(p.x-center.x)*b,dz=p.z-ground;
+    const depth=dy*s-dz*c;
+    const x=dx-u*depth,y=dy*c+dz*s-v*depth;
+    left=Math.min(left,x+halfX*depth);
+    right=Math.max(right,x-halfX*depth);
+    bottom=Math.min(bottom,y+halfY*depth);
+    top=Math.max(top,y-halfY*depth);
+  }
+  // In perspective the near roofs occupy more pixels. Balance the limiting
+  // edges in camera space for the campus, leaving route/POI targets centered.
+  const panX=options.tight?(left+right)/2:0,panY=options.tight?(bottom+top)/2:0;
+  distance=Math.max(distance,(right-panX)/halfX,(panX-left)/halfX,(top-panY)/halfY,(panY-bottom)/halfY);
+  const altitude=distance*(c-v*s)+panY*s;
+  camera.position.set(center.x+(b*(s+v*c)-a*u)*distance+a*panX-b*c*panY,
+    center.y-(a*(s+v*c)+b*u)*distance+b*panX+a*c*panY,ground+altitude);
+  orbit.target.set(camera.position.x-b*altitude*s/c,camera.position.y+a*altitude*s/c,ground);
+  orbit.update();
+  return true;
+}
+
+export function frameCampusHome(camera,orbit,corners,rect,w,h,ground){
+  const {width,height}=rect||{width:w,height:h};
+  // Orient the Union-to-Friday diagonal along the available screen area.
+  const tilt=.78,heading=Math.atan2(height,width*Math.cos(tilt))-.60;
+  const points=corners.flatMap(([x,y])=>[
+    new THREE.Vector3(x,y,ground),new THREE.Vector3(x,y,ground+24)
+  ]);
+  return frameCampusMap(camera,orbit,points,rect,w,h,ground,false,
+    {tilt,heading,tight:true,padding:width<600?19:30});
+}
+
 export function campusGeometry(t,box,buffer,low){
     const n=low?t.lod:t.n,indices=low?t.indices:0;
     if(buffer.byteLength!==9*n+4*indices)throw new Error('Invalid tile '+t.id);

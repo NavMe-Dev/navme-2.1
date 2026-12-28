@@ -1,5 +1,6 @@
 import path from 'node:path';
 import {localMeshSave} from './scripts/local-mesh-save.mjs';
+import {configureDashboardStorage} from './scripts/dashboard-storage.mjs';
 import {campusImagery} from './server/campus-imagery.js';
 import fs from 'node:fs';
 import { fileURLToPath, pathToFileURL } from 'node:url';
@@ -293,7 +294,8 @@ function matterportTagsProxyPlugin() {
   };
 }
 
-export default defineConfig(({ mode }) => {
+export default defineConfig(({ mode,command }) => {
+  if(command==='serve')configureDashboardStorage(__dirname,mode);
   const env = loadEnv(mode, __dirname, '');
   // Frontend-only development uses the same public publication as the hosted
   // viewer. Backend developers can opt into their own API without mixed sources.
@@ -307,6 +309,10 @@ export default defineConfig(({ mode }) => {
   worker: { format: 'es' },
   plugins: [
     localMeshSave(),
+    {name:'local-campus-textures',async configureServer(server){
+      const {serveCampusTextures}=await import('./scripts/campus-paks.mjs');
+      serveCampusTextures(server);
+    }},
     {name:'photo-locator-hosted-config',writeBundle(){
       const endpoint = process.env.VITE_PHOTO_LOCATE_URL || '';
       if(endpoint && new URL(endpoint).protocol !== 'https:') throw new Error('Hosted photo locator must use HTTPS');
@@ -367,6 +373,9 @@ export default defineConfig(({ mode }) => {
   /** Always load `.env` from this app folder, even if the shell cwd is elsewhere. */
   envDir: __dirname,
   server: {
+    // Keep raw architectural source documents and intermediate exports local.
+    watch: {ignored: ['**/campus.local/**']},
+    fs: {deny: ['.env', '.env.*', '*.{crt,pem}', '**/.git/**', '**/campus.local/plans/**', '**/campus.local/drawings.json']},
     port: 3001,
     /** If 3001 is taken, exit instead of hopping ports — avoids "failed to fetch" when the app/proxy origin doesn't match. */
     strictPort: true,

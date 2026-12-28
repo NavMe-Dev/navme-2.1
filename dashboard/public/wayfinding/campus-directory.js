@@ -28,6 +28,23 @@ window.CampusDirectory = (() => {
     const category = normalize(p.category);
     return buildings.find(([key])=>key === category)?.[0];
   }
+  // Assign IDs before filtering by search, floor or the opposite route endpoint.
+  function buildingNumbers(pois,key,placeLabel,includeEntrance=false) {
+    const entry=buildings.find(([k])=>k===key);
+    const places=[],entrances=[];
+    for(const p of pois){
+      if(building(p)!==key || p._remote || ![p.x,p.y,p.z].every(Number.isFinite))continue;
+      const label=placeLabel(p).trim();
+      const entrance=entry?.[2].test((p.base_name || p.name || "").trim()) || entry?.[2].test(label) ||
+        label.toLowerCase()===entry?.[1].toLowerCase();
+      (entrance ? entrances : places).push(p);
+    }
+    const sort=(a,b)=>Math.round(a.z)-Math.round(b.z) ||
+      placeLabel(a).localeCompare(placeLabel(b),'en',{numeric:true}) || String(a.id).localeCompare(String(b.id));
+    const ordered=places.sort(sort);
+    if(includeEntrance)ordered.push(...entrances.sort(sort));
+    return new Map(ordered.map((p,i)=>[p.id,i+1]));
+  }
   function nearby(anchor,p) {
     if (!anchor || building(p) || ![anchor.x,anchor.y,p.x,p.y].every(Number.isFinite)) return null;
     // mp_app converts SDK positions to horizontal model metres in x/y.
@@ -148,5 +165,5 @@ window.CampusDirectory = (() => {
       return hits.sort((a,b)=>rank(a)-rank(b)).slice(0,limit).map(r=>r.p);
     };
   }
-  return {americanEnglish,buildings,landmarks,building,nearby,kind,placeName,withoutRoomSuffix,placeFloor,locationDetail,index};
+  return {americanEnglish,buildings,landmarks,building,buildingNumbers,nearby,kind,placeName,withoutRoomSuffix,placeFloor,locationDetail,index};
 })();

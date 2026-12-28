@@ -1,0 +1,427 @@
+{
+  "LL": {
+    "building": "Student-Union",
+    "title": "Popp Martin Student Union",
+    "name": "Lower level",
+    "elevation": -4.54,
+    "markers": [],
+    "stats": {
+      "flat": 1551,
+      "aligned": 3335,
+      "area": 403,
+      "triangles": 19827
+    },
+    "evidence": "Scanned area"
+  },
+  "L1": {
+    "building": "Student-Union",
+    "title": "Popp Martin Student Union",
+    "name": "First floor",
+    "elevation": 0.37,
+    "markers": [],
+    "stats": {
+      "flat": 18120,
+      "aligned": 18537,
+      "area": 3040,
+      "triangles": 220373
+    },
+    "evidence": "Scanned area"
+  },
+  "M": {
+    "building": "Student-Union",
+    "title": "Popp Martin Student Union",
+    "name": "Mezzanine",
+    "elevation": 3.6,
+    "markers": [],
+    "stats": {
+      "flat": 2934,
+      "aligned": 15008,
+      "area": 240,
+      "triangles": 248527
+    },
+    "evidence": "Scanned area"
+  },
+  "L2": {
+    "building": "Student-Union",
+    "title": "Popp Martin Student Union",
+    "name": "Second floor",
+    "elevation": 7.06,
+    "markers": [],
+    "stats": {
+      "flat": 7866,
+      "aligned": 16207,
+      "area": 1213,
+      "triangles": 128859
+    },
+    "evidence": "Scanned area"
+  },
+  "L3": {
+    "building": "Student-Union",
+    "title": "Popp Martin Student Union",
+    "name": "Third floor",
+    "elevation": 12.55,
+    "markers": [],
+    "stats": {
+      "flat": 4956,
+      "aligned": 8620,
+      "area": 1042,
+      "triangles": 74123
+    },
+    "evidence": "Scanned area"
+  },
+  "U1": {
+    "building": "UREC",
+    "title": "University Recreation",
+    "name": "Floor 1",
+    "elevation": -14.81,
+    "markers": [],
+    "stats": {
+      "flat": 8335,
+      "aligned": 5567,
+      "area": 1641,
+      "triangles": 92524
+    },
+    "evidence": "Scanned area"
+  },
+  "U2": {
+    "building": "UREC",
+    "title": "University Recreation",
+    "name": "Floor 2",
+    "elevation": -9.72,
+    "markers": [],
+    "stats": {
+      "flat": 6280,
+      "aligned": 6148,
+      "area": 1120,
+      "triangles": 73789
+    },
+    "evidence": "Scanned area"
+  },
+  "U3": {
+    "building": "UREC",
+    "title": "University Recreation",
+    "name": "Floor 3",
+    "elevation": -4.68,
+    "markers": [],
+    "stats": {
+      "flat": 11511,
+      "aligned": 6701,
+      "area": 2864,
+      "triangles": 64444
+    },
+    "evidence": "Scanned area"
+  },
+  "U4": {
+    "building": "UREC",
+    "title": "University Recreation",
+    "name": "Floor 4",
+    "elevation": 0.38,
+    "markers": [],
+    "stats": {
+      "flat": 5045,
+      "aligned": 8730,
+      "area": 1037,
+      "triangles": 83444
+    },
+    "evidence": "Scanned area"
+  },
+  "U5": {
+    "building": "UREC",
+    "title": "University Recreation",
+    "name": "Floor 5",
+    "elevation": 5.5,
+    "markers": [],
+    "stats": {
+      "flat": 1809,
+      "aligned": 4205,
+      "area": 339,
+      "triangles": 62373
+    },
+    "evidence": "Scanned area"
+  },
+  "E0": {
+    "building": "Mebane",
+    "title": "Mebane Hall",
+    "name": "Lower level",
+    "elevation": -7.08,
+    "markers": [],
+    "stats": {
+      "flat": 2039,
+      "aligned": 4266,
+      "area": 515,
+      "triangles": 13984
+    },
+    "evidence": "Scanned area"
+  },
+  "E1": {
+    "building": "Mebane",
+    "title": "Mebane Hall",
+    "name": "Floor 1",
+    "elevation": -1.81,
+    "markers": [],
+    "stats": {
+      "flat": 3646,
+      "aligned": 5801,
+      "area": 737,
+      "triangles": 39366
+    },
+    "evidence": "Scanned area"
+  },
+  "E2": {
+    "building": "Mebane",
+    "title": "Mebane Hall",
+    "name": "Floor 2",
+    "elevation": 2.86,
+    "markers": [],
+    "stats": {
+      "flat": 2008,
+      "aligned": 7265,
+      "area": 409,
+      "triangles": 44737
+    },
+    "evidence": "Scanned area"
+  },
+  "E3": {
+    "building": "Mebane",
+    "title": "Mebane Hall",
+    "name": "Floor 3",
+    "elevation": 7.12,
+    "markers": [],
+    "stats": {
+      "flat": 2096,
+      "aligned": 5666,
+      "area": 469,
+      "triangles": 20300
+    },
+    "evidence": "Scanned area"
+  },
+  "E4": {
+    "building": "Mebane",
+    "title": "Mebane Hall",
+    "name": "Floor 4",
+    "elevation": 11.42,
+    "markers": [],
+    "stats": {
+      "flat": 1695,
+      "aligned": 4164,
+      "area": 341,
+      "triangles": 21596
+    },
+    "evidence": "Scanned area"
+  },
+  "H0": {
+    "building": "CHHS",
+    "title": "CHHS Center",
+    "name": "Lower level",
+    "elevation": -6,
+    "markers": [],
+    "stats": {
+      "flat": 400,
+      "aligned": 1025,
+      "area": 115,
+      "triangles": 2953
+    },
+    "evidence": "Scanned area"
+  },
+  "H1": {
+    "building": "CHHS",
+    "title": "CHHS Center",
+    "name": "Floor 1",
+    "elevation": -1.82,
+    "markers": [],
+    "stats": {
+      "flat": 7326,
+      "aligned": 9791,
+      "area": 1582,
+      "triangles": 75366
+    },
+    "evidence": "Scanned area"
+  },
+  "H2": {
+    "building": "CHHS",
+    "title": "CHHS Center",
+    "name": "Floor 2",
+    "elevation": 2.96,
+    "markers": [],
+    "stats": {
+      "flat": 4063,
+      "aligned": 12656,
+      "area": 842,
+      "triangles": 65123
+    },
+    "evidence": "Scanned area"
+  },
+  "H3": {
+    "building": "CHHS",
+    "title": "CHHS Center",
+    "name": "Floor 3",
+    "elevation": 7.18,
+    "markers": [],
+    "stats": {
+      "flat": 3392,
+      "aligned": 10912,
+      "area": 812,
+      "triangles": 44241
+    },
+    "evidence": "Scanned area"
+  },
+  "W0": {
+    "building": "Woodward",
+    "title": "Woodward Hall",
+    "name": "Lower level",
+    "elevation": -7.27,
+    "markers": [],
+    "stats": {
+      "flat": 5192,
+      "aligned": 6777,
+      "area": 1053,
+      "triangles": 49762
+    },
+    "evidence": "Scanned area"
+  },
+  "W1": {
+    "building": "Woodward",
+    "title": "Woodward Hall",
+    "name": "Floor 1",
+    "elevation": -2.67,
+    "markers": [],
+    "stats": {
+      "flat": 10618,
+      "aligned": 11659,
+      "area": 2605,
+      "triangles": 128684
+    },
+    "evidence": "Scanned area"
+  },
+  "W2": {
+    "building": "Woodward",
+    "title": "Woodward Hall",
+    "name": "Floor 2",
+    "elevation": 2.03,
+    "markers": [],
+    "stats": {
+      "flat": 4829,
+      "aligned": 13694,
+      "area": 904,
+      "triangles": 207643
+    },
+    "evidence": "Scanned area"
+  },
+  "W3": {
+    "building": "Woodward",
+    "title": "Woodward Hall",
+    "name": "Floor 3",
+    "elevation": 6.7,
+    "markers": [],
+    "stats": {
+      "flat": 3916,
+      "aligned": 9623,
+      "area": 916,
+      "triangles": 66124
+    },
+    "evidence": "Scanned area"
+  },
+  "F1": {
+    "building": "Friday",
+    "title": "Friday Building",
+    "name": "Entrance area",
+    "elevation": 16.88,
+    "markers": [],
+    "stats": {
+      "flat": 1584,
+      "aligned": 612,
+      "area": 384,
+      "triangles": 5579
+    },
+    "evidence": "Scanned area"
+  },
+  "N1": {
+    "building": "Lynch",
+    "title": "Lynch Hall",
+    "name": "Entrance area",
+    "elevation": -8.12,
+    "markers": [],
+    "stats": {
+      "flat": 713,
+      "aligned": 648,
+      "area": 150,
+      "triangles": 7307
+    },
+    "evidence": "Scanned area"
+  },
+  "site": {
+    "name": "Scanned areas",
+    "markers": [
+      {
+        "name": "Popp Martin Student Union",
+        "icon": "union",
+        "pos": [
+          0,
+          0
+        ],
+        "height": 3.37,
+        "target": "L1"
+      },
+      {
+        "name": "University Recreation",
+        "icon": "building",
+        "pos": [
+          -131,
+          36.5
+        ],
+        "height": 3.38,
+        "target": "U4"
+      },
+      {
+        "name": "Mebane Hall",
+        "icon": "building",
+        "pos": [
+          -36.5,
+          117
+        ],
+        "height": 1.19,
+        "target": "E1"
+      },
+      {
+        "name": "CHHS Center",
+        "icon": "building",
+        "pos": [
+          38.5,
+          134.5
+        ],
+        "height": 1.18,
+        "target": "H1"
+      },
+      {
+        "name": "Woodward Hall",
+        "icon": "building",
+        "pos": [
+          -145,
+          154
+        ],
+        "height": 0.33000000000000007,
+        "target": "W1"
+      },
+      {
+        "name": "Friday Building",
+        "icon": "building",
+        "pos": [
+          336.5,
+          252
+        ],
+        "height": 19.88,
+        "target": "F1"
+      },
+      {
+        "name": "Lynch Hall",
+        "icon": "building",
+        "pos": [
+          -1,
+          -200
+        ],
+        "height": -5.119999999999999,
+        "target": "N1"
+      }
+    ]
+  }
+}

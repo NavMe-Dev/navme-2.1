@@ -1,0 +1,42 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<link rel="icon" href="data:,">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>UNC Charlotte · NavMe 3D</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#e3edf2;color:#153949;font:14px/1.4 system-ui,sans-serif}
+canvas{display:block;position:fixed;inset:0;width:100%;height:100%}
+header,footer{position:fixed;left:16px;right:16px;display:flex;align-items:center;gap:10px;pointer-events:none}
+header{top:max(16px,env(safe-area-inset-top));justify-content:space-between}footer{bottom:max(16px,env(safe-area-inset-bottom))}
+section{display:flex;gap:10px;align-items:center;pointer-events:auto;background:#f9fdffef;border:1px solid white;box-shadow:0 4px 20px #0e384523;border-radius:19px;padding:9px}
+h1{font-size:16px;letter-spacing:-.4px;margin:0 8px}h1 span{display:block;font-size:11px;color:#066277;letter-spacing:.05em}
+select,button{border:none;background:#e6f1f5;color:inherit;border-radius:11px;min-height:40px;font:inherit;font-weight:600;cursor:pointer;padding:0 12px}
+button{background:#005873;color:white}select{max-width:175px}
+label{display:flex;gap:8px;align-items:center;font-weight:600;padding:0 6px}
+input{accent-color:#006780;width:132px}output{min-width:44px;text-align:end}
+#status{font-size:12px;color:#355665;padding:0 6px;max-width:260px}
+#note{margin-left:auto;max-width:240px;padding:10px 14px;font-size:12px}
+@media(max-width:760px){header,footer{left:8px;right:8px;flex-wrap:wrap;gap:6px}header section,footer section{width:100%;justify-content:space-between;padding:6px;gap:4px}#note{display:none}h1{font-size:14px}select,button{font-size:12px;padding:0 7px}footer section{flex-wrap:wrap}label{flex:1}input{flex:1;min-width:70px}#status{width:100%;text-align:center;max-width:none}}
+</style>
+<canvas id="scene" aria-label="3D campus mesh"></canvas>
+<header>
+  <section><h1><span>NavMe 3D</span>UNC Charlotte</h1>
+    <select id="view" aria-label="Camera view">
+      <option value="all">Campus overview</option><option value="union">Student Union</option>
+      <option value="cafe">Starbucks</option><option value="road">Craver Road</option>
+      <option value="lift">Lift and ramp</option>
+    </select>
+    <button id="reset">Reset</button>
+  </section>
+  <section>
+    <select id="layer" aria-label="Scan source"><option value="-1">All scans</option><option value="0">Main campus</option><option value="1">Craver Road</option><option value="2">Lift and ramp</option></select>
+    <select id="style" aria-label="Surface style"><option value="photo">Photographic</option><option value="clay">Solid mesh</option><option value="wire">Wireframe</option></select>
+  </section>
+</header>
+<footer>
+  <section><label>Cutaway <input id="cut" type="range" min="-18" max="35" value="35" step=".25"><output id="height">Full</output></label><div id="status" role="status">Loading campus…</div></section>
+  <section id="note">Drag to orbit · Pinch or scroll to zoom · Double-click a surface to move closer</section>
+</footer>
+<script type="module" src="./surface.js"></script>
+</html>

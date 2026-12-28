@@ -13,7 +13,7 @@ export function createOverheadRoute(host,camera,controls,planeZ){
     current=route;cursor=null;lastView='';progress=null;progressKey='';
     points=(route?.navPath?.length?route.navPath:route?.smoothed)||[];
     layer.hidden=points.length<2;
-    if(layer.hidden)return;
+    if(layer.hidden){ctx.clearRect(0,0,layer.width,layer.height);return;}
     total=0;
     const bounds=new THREE.Box3();
     points.forEach((p,i)=>{
@@ -48,7 +48,7 @@ export function createOverheadRoute(host,camera,controls,planeZ){
   function follow(point){
     if(layer.hidden || !point || !Number.isFinite(point.x)||!Number.isFinite(point.y))return;
     if(cursor?.x===point.x && cursor?.y===point.y)return;
-    cursor={x:point.x,y:point.y};
+    cursor={x:point.x,y:point.y,z:point.z};
     controls.target.set(point.x,point.y,planeZ);
     camera.position.set(point.x,point.y-.01,planeZ+Math.max(45,Math.min(105,total*.4))/Math.min(1,camera.aspect));
     controls.update();
@@ -66,13 +66,30 @@ export function createOverheadRoute(host,camera,controls,planeZ){
     }
     ctx.setTransform(scale,0,0,scale,0,0);ctx.clearRect(0,0,w,h);
     function screen(p){projected.set(p.x,p.y,planeZ).project(camera);return [(1+projected.x)*w/2,(1-projected.y)*h/2];}
-    ctx.lineJoin='round';ctx.lineCap='round';ctx.beginPath();
-    points.forEach((p,i)=>{const [x,y]=screen(p);if(i)ctx.lineTo(x,y);else ctx.moveTo(x,y);});
-    ctx.strokeStyle='white';ctx.lineWidth=7;ctx.stroke();ctx.strokeStyle='#1967da';ctx.lineWidth=4;ctx.stroke();
+    ctx.lineJoin='round';ctx.lineCap='round';
+    const path=points.map(screen);
+    ctx.beginPath();
+    for(const [x,y] of path)ctx.lineTo(x,y);
+    ctx.strokeStyle='white';ctx.lineWidth=7;ctx.stroke();
+    ctx.strokeStyle='#1967da';ctx.lineWidth=4;ctx.stroke();
     function dot(p,r,color,label){
       const [x,y]=screen(p);ctx.beginPath();ctx.arc(x,y,r,0,Math.PI*2);ctx.fillStyle=color;ctx.fill();
       ctx.lineWidth=2;ctx.strokeStyle='white';ctx.stroke();
       if(label){ctx.font='bold 11px system-ui';ctx.fillStyle='white';ctx.textAlign='center';ctx.textBaseline='middle';ctx.fillText(label,x,y);}
+    }
+    {
+      // Endpoint names are drawn by the campus marker layer.
+      let travel=0;
+      for(let i=1;i<path.length;i++){
+        const [x,y]=path[i-1],dx=path[i][0]-x,dy=path[i][1]-y;
+        const length=Math.hypot(dx,dy);
+        travel+=length;
+        if(travel<65||length<13)continue;
+        ctx.save();ctx.translate(x+dx/2,y+dy/2);ctx.rotate(Math.atan2(dy,dx));
+        ctx.beginPath();ctx.moveTo(-3,-4);ctx.lineTo(2,0);ctx.lineTo(-3,4);
+        ctx.strokeStyle='white';ctx.lineWidth=2;ctx.stroke();ctx.restore();
+        travel=0;
+      }
     }
     if(progress){
       const positions=stops;
@@ -90,9 +107,10 @@ export function createOverheadRoute(host,camera,controls,planeZ){
       });
       if(!progress.finished && progress.stops[progress.index])dot(progress.stops[progress.index],7,'#1967da','●');
       // Compact, non-interactive key: symbols communicate status without color alone.
-      const width=Math.min(w-24,310),x=(w-width)/2,y=h-54;
+      // Leave the lower right corner free for the panorama button.
+      const mobile=w<500,width=Math.min(w-(mobile?80:24),310),x=mobile?10:(w-width)/2,y=h-54;
       ctx.fillStyle='rgba(255,255,255,.96)';ctx.fillRect(x,y,width,36);
-      ctx.font='600 11px system-ui';ctx.textAlign='center';ctx.textBaseline='middle';
+      ctx.font='600 '+Math.min(11,width/25)+'px system-ui';ctx.textAlign='center';ctx.textBaseline='middle';
       [['✓ Visited','#087f5b'],['● You are here','#1967da'],['○ Upcoming','#374151']].forEach(([label,color],i)=>{ctx.fillStyle=color;ctx.fillText(label,x+width*(i+.5)/3,y+18);});
       layer.setAttribute('aria-label',`${progress.finished?positions.length:instructionScans.filter(n=>n<=progress.index+1e-6).length} instruction points passed. Current section ${currentInstruction+1} of ${positions.length}.`);
     }

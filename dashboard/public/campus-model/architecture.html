@@ -1,0 +1,79 @@
+﻿<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#0d1723"><link rel="icon" href="data:,">
+<title>UNC Charlotte · NavMe Architectural Model</title>
+<style>
+*{box-sizing:border-box}html,body{height:100%;margin:0}body{margin:0;background:radial-gradient(ellipse at 50% 44%,#283747,#101b29 63%,#070f1a);font:14px/1.4 "Segoe UI",system-ui,sans-serif;color:white;overflow:hidden}
+canvas,#labels{position:absolute;inset:0;width:100%;height:100%;touch-action:none}#labels{pointer-events:none;overflow:hidden}
+button,select,a{font:inherit;color:inherit;background:transparent;border:none;cursor:pointer;border-radius:10px;padding:9px 12px;text-decoration:none}button:hover,select:hover,a:hover{background:#ffffff20}button:focus-visible,select:focus-visible{outline:2px solid #54cdff}button[aria-pressed=true]{background:#24516a;color:#b9f3ff}
+header,footer,.bar,.stack{display:flex;gap:6px;align-items:center}header,footer{position:fixed;left:22px;right:22px;justify-content:space-between;pointer-events:none}header{top:20px}footer{bottom:max(20px,env(safe-area-inset-bottom))}
+.bar,.stack,dialog{pointer-events:auto;padding:5px;background:#0e1a29ed;box-shadow:0 7px 24px #0004;border:1px solid #91b1ce47;border-radius:15px;backdrop-filter:blur(16px)}
+.stack{position:fixed;flex-direction:column;right:22px;top:50%;transform:translateY(-50%)}
+.stack button{width:42px;font-weight:600;font-size:16px}.stack span{height:1px;width:26px;background:#fff2}
+.brand{display:flex;gap:12px;align-items:center;pointer-events:auto;text-shadow:0 2px 6px #000;background:#0d1724e0;padding:10px 16px;border:1px solid #91b1ce40;border-radius:15px}
+.brand b{display:block;font-size:16px;font-weight:600;letter-spacing:-.4px}.brand small{font-size:10px;color:#83dce8;letter-spacing:1.6px;font-weight:700;text-transform:uppercase}
+select{max-width:190px}option{color:white;background:#101e30}svg{vertical-align:middle}
+.pin{--c:#7ce4e2;pointer-events:auto;position:absolute;background:#0b1525eb;border:1px solid color-mix(in srgb,var(--c) 64%,transparent);box-shadow:0 5px 14px #0006,0 0 14px #0d193b33;padding:7px 11px 7px 8px;transform:translate(-50%,-100%);display:flex;align-items:center;text-align:left;gap:8px;font-weight:600;font-size:13px;white-space:nowrap}
+.pin:hover{background:#183348}.pin small{display:block;font-size:10px;color:var(--c);font-weight:500;margin-top:1px}
+.pin i{color:var(--c);border:1px solid;border-radius:50%;padding:5px;display:grid;place-items:center}.pin:before,.pin:after{content:'';position:absolute;top:100%;left:50%;background:var(--c);width:1px;height:18px}.pin:before{height:var(--line);transform-origin:top center;transform:rotate(var(--angle))}.pin:after{transform:translateX(var(--dot));margin:16px 0 0 -2px;width:5px;height:5px;box-shadow:0 0 9px var(--c);border-radius:9px}
+footer>div:first-child{font-size:12px;color:#b9c9d6;text-shadow:0 1px 4px #000;background:#0d1724ed;border-radius:12px;padding:7px 12px;pointer-events:auto}footer a{color:#92d8ed;padding:3px}
+dialog{max-width:min(92vw,460px);padding:24px;color:white}dialog::backdrop{background:#09131db0}dialog p{color:#cedcea}dialog a{color:#77dbf5}dialog button{background:#27516c}dialog h2{margin:0}
+#status{position:fixed;top:45%;left:50%;transform:translate(-50%,-50%);padding:12px 18px;background:#0b1826;border-radius:16px}
+[hidden]{display:none!important}
+@media(max-width:800px){header,footer{left:10px;right:10px;flex-direction:column;gap:6px;align-items:stretch}header{top:10px}.brand{padding:6px 10px}.brand small{font-size:9px}.brand b{font-size:14px}
+.bar{justify-content:space-between;font-size:12px;padding:3px;gap:0}.bar button,select,.bar a{padding:9px 7px}select{max-width:130px}.stack{right:8px;gap:1px;padding:3px}.stack button{width:33px;padding:8px 0;font-size:14px}footer{bottom:max(9px,env(safe-area-inset-bottom))}footer>div:first-child{font-size:10px;text-align:center;padding:5px}.pin{font-size:11px;padding:5px;gap:4px}.pin i{padding:3px}.pin small{display:none}}
+#building{display:block;max-width:100%;padding:2px 5px 2px 0;font-size:16px;font-weight:600}
+select option{background:#112234;color:white}#level{min-width:0}#level:disabled{opacity:.7}button:disabled{opacity:.5;cursor:default}
+@media(max-width:850px){#building{font-size:14px}#level{flex:1;max-width:145px}nav button{white-space:nowrap}}
+@media(max-width:370px){.bar button,.bar a,select{padding:9px 5px;font-size:11px}}
+#tools{position:fixed;left:22px;top:100px;display:flex;gap:2px}
+#tools button{display:flex;align-items:center;gap:7px;font-weight:600}
+#tools svg{width:17px;height:17px;fill:none;stroke:currentColor;stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round}
+#erase[aria-pressed=true]{background:#823734;color:#fff1e8}
+#editHint{position:fixed;bottom:86px;left:50%;transform:translateX(-50%);padding:8px 15px;border-radius:12px;background:#0e1a29f2;color:#fff;font-size:13px;text-align:center;pointer-events:none;width:max-content;max-width:90vw}
+@media(max-width:850px){#tools{left:10px;top:126px}#editHint{bottom:100px;font-size:11px}footer .bar button,footer .bar a{padding:9px 5px;white-space:nowrap}}
+@media(max-width:380px){footer .bar{font-size:10px}footer .bar button,footer .bar a{font-size:10px;padding:9px 3px}}
+</style></head>
+<body>
+<canvas id="scene" aria-label="Interactive architectural model. Drag to orbit, right-drag to pan, scroll or pinch to zoom."></canvas>
+<div id="labels"></div>
+<header>
+<div class="brand"><svg viewBox="0 0 32 32" width="34" fill="none" stroke="#67d8ea" stroke-width="1.7"><path d="M2 11 16 4l14 7-14 7zM2 16l14 7 14-7M2 21l14 7 14-7M16 18v10"/></svg>
+<div><small>NavMe &nbsp; / &nbsp; UNC Charlotte</small><select id="building" aria-label="Choose building"></select></div></div>
+<nav class="bar"><button id="campus">Campus</button><button id="stack">All levels</button><select id="level" aria-label="Choose a floor"></select><button id="reset">Fit view</button></nav>
+</header>
+<div class="stack"><button id="plus" aria-label="Zoom in">+</button><button id="minus" aria-label="Zoom out">−</button><span></span><button id="plan" title="Overhead view" aria-label="Overhead view">⌖</button><button id="turn" title="Rotate 45 degrees" aria-label="Rotate 45 degrees">↻</button></div>
+<div id="status" role="status">Building the cutaway…</div>
+<div class="bar" id="tools" hidden>
+<button id="erase" aria-pressed="false"><svg viewBox="0 0 24 24"><path d="M4 16a2 2 0 0 1 0-3L14 3a2 2 0 0 1 3 0l4 4a2 2 0 0 1 0 3L10 21H9zM8 9l7 7M9 21h12"/></svg>Eraser</button>
+<button id="undo" title="Undo last erase (Ctrl or Command + Z)" disabled><svg viewBox="0 0 24 24"><path d="M9 5l-6 6 6 6M3 11h12a6 6 0 0 1 6 6v2"/></svg>Undo</button>
+</div>
+<div id="editHint" role="status" hidden></div>
+<footer>
+<div><span id="note"></span> &nbsp; <a id="poolPlan" hidden href="./union-first.html?floor=U1&view=plan">Pool floor plan</a> <a href="#" id="about">Model details</a></div>
+<div class="bar"><button id="detail">Rotunda</button><button id="photos" aria-pressed="true" title="Show photos on the rebuilt geometry" hidden>Photos</button><button id="tags" aria-pressed="true">Labels</button><button id="path" aria-pressed="true">Path</button><a id="save" download>Download GLB ↓</a></div>
+</footer>
+<dialog id="info"><h2>UNC Charlotte</h2>
+<div id="surveyInfo" hidden>
+<div id="objectInfo" hidden>
+<p>The editable view combines Version 1 architectural objects with MatterPak photos on matching floors and wall panels. Rooms and furniture in the illustrated layouts are approximate. Surfaces without matching imagery retain the study finishes. Other levels use simplified solids derived from the scans.</p>
+<p>Use Eraser and click a highlighted object to remove it. Drag to orbit. Undo or Ctrl/Command + Z restores the latest removal in this view. Changes stay in this browser. Download GLB includes your edits and photos. The blue path is illustrative.</p>
+</div>
+<p id="v2Info" hidden>Version 2 projects the MatterPak images onto rebuilt surface patches. Small enclosed gaps use nearby colors. Solid cut edges show where the model has been sliced. Turn off Photos to inspect the geometry. Select one floor for the sharpest photos.</p>
+<p id="surveyDescription">These cutaways use the combined MatterPak scans. Floor surfaces are leveled, nearby wall faces aligned and cut edges highlighted. The colors come from the scans with simplified shading.</p>
+<p id="coverageInfo">Dark gaps indicate missing scans or geometry excluded by the cut or cleanup. No rooms were filled in from floor plans. Friday and Lynch show entrance areas only.</p>
+<p>Campus shows one slice per building. All levels separates the slices for inspection. The building download uses their measured elevations. Level names and cut heights are approximate.</p>
+<p>Drag to rotate, right-drag to pan, and scroll or pinch to zoom.</p>
+</div>
+<div id="studyInfo" hidden>
+<p>Explore the Student Union rotunda or select a building and level. All levels separates the available floors vertically. The downloaded GLB uses estimated elevations.</p>
+<p>Student Union has a diagram and scan model plus three separate floor drawings. Recreation, Mebane and Dubois use supplied drawings. Dubois is off campus. Some levels are missing.</p>
+<p>CHHS and Woodward show partial scan studies with inferred rooms. Friday, Lynch and Atkins show illustrative concepts inside mapped outlines. The Atkins study is scaled to fit. No concept represents a verified room layout.</p>
+<p>Walls, glazing, furniture, labels, alignment and dimensions are approximate. The blue line is illustrative. Use the wayfinding app for directions.</p>
+<p>Building footprints © <a href="https://www.openstreetmap.org/copyright">OpenStreetMap contributors</a> (ODbL). Plans from <a href="https://studentunion.charlotte.edu/about/floor-plans/">UNC Charlotte</a>.</p>
+</div>
+<form method="dialog"><button>Close</button></form></dialog>
+<script type="module" src="./architecture.js"></script>
+</body></html>
