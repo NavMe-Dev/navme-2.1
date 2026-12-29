@@ -494,7 +494,7 @@ export async function createSurfaceTravel({host,assetUrl,S,mobile,onPose,loadSca
   el.addEventListener('webglcontextrestored',()=>{lost=false;compiled=false;});
   const distance=(t,p)=>Math.hypot(Math.max(t.min[0]-p.x,0,p.x-t.max[0]),Math.max(t.min[1]-p.y,0,p.y-t.max[1]),Math.max(t.min[2]-p.z,0,p.z-t.max[2]));
   const gpu=tile=>tile.file?tile.lod*12+tile.indices*(tile.detail?2:4):(tile.n??tile.batches[0].vertices)*12;
-  async function loadGeometry(tile,stats,current){
+  async function decodeGeometry(tile){
     const url=tile.file?packBase+tile.file:tile.supplemental?'/triple/travel/'+tile.id+'.bin.gz':
       campus?modelBase+tile.id+'.bin.gz':assetUrl('surface-v1/'+tile.batches[0].geometry);
     const request=++sequence;
@@ -512,7 +512,17 @@ export async function createSurfaceTravel({host,assetUrl,S,mobile,onPose,loadSca
       const {decodeTile}=await import('./surface-worker.js?v=detail1');
       data=await decodeTile(input);
     }
-    if(!current())return;
+    return data;
+  }
+  const pendingGeometry=new Map();
+  async function loadGeometry(tile,current){
+    let pending=pendingGeometry.get(tile.id);
+    if(!pending){
+      pending=decodeGeometry(tile).finally(()=>pendingGeometry.delete(tile.id));
+      pendingGeometry.set(tile.id,pending);
+    }
+    const data=await pending;
+    if(!current() || cache.has(tile.id))return;
     const geometry=new THREE.BufferGeometry();
     geometry.setAttribute('position',new THREE.BufferAttribute(new Float32Array(data.positions),3));
     if(data.indices){
@@ -591,7 +601,7 @@ export async function createSurfaceTravel({host,assetUrl,S,mobile,onPose,loadSca
         const tile=queue[next++];
         if(!cache.has(tile.id)){
           try {
-            await loadGeometry(tile,stats,current);
+            await loadGeometry(tile,current);
           } catch (error) {
             stats.failedTileCount=(stats.failedTileCount||0)+1;
             stats.tileError=String(error.message||error);
@@ -674,7 +684,7 @@ export async function createSurfaceTravel({host,assetUrl,S,mobile,onPose,loadSca
     if(panoramas.get(id)?.faceSize>=size)return Promise.resolve();
     if(!pendingPhotos.has(id)){
       const task=panorama(id,stats,size).then(photo=>{
-        if(!wantedPhotos.has(id)){photo.atlas.dispose();panoramas.delete(id);panoramaBlobs.delete(id);}
+        if(!wantedPhotos.has(id)){photo.atlas.dispose();panoramas.delete(id);}
         else {bindScan(id,photo);renderer.initTexture(photo.atlas);}
       }).finally(()=>pendingPhotos.delete(id));
       pendingPhotos.set(id,task);
@@ -691,7 +701,7 @@ export async function createSurfaceTravel({host,assetUrl,S,mobile,onPose,loadSca
     const plan=planMotion(points);
     return {metres:plan.metres,durationMs:plan.durationMs};
   }
-  let startupWarm=null,downloadWorker=null;
+  let startupWarm=null,downloadWorker=null,routeGeometryStarted=false;
   async function downloadCampus(){
     if(typeof Worker!=='function')return;
     const extra=await supplementalSections().catch(()=>[]);
@@ -704,15 +714,19 @@ export async function createSurfaceTravel({host,assetUrl,S,mobile,onPose,loadSca
   }
   window.addEventListener('pagehide',()=>downloadWorker?.terminate(),{once:true});
   function warmStart(id){
-    if(!startupWarm && S[id]){
+    if(!routeGeometryStarted && !startupWarm && S[id]){
       const stats={};
-      startupWarm=prewarm([capturePose(S[id])],stats,undefined,()=>true,8)
-        .then(()=>{window.navmeGeometryWarmup={ready:true,tiles:stats.cachedTiles};if(window.NAVME_TOUR_CONFIG?.preloadEntireCampus)void downloadCampus().catch(()=>{});})
+      startupWarm=prewarm([capturePose(S[id])],stats,undefined,()=>!routeGeometryStarted,8)
+        .then(()=>{if(!routeGeometryStarted){window.navmeGeometryWarmup={ready:true,tiles:stats.cachedTiles};if(window.NAVME_TOUR_CONFIG?.preloadEntireCampus)void downloadCampus().catch(()=>{});}})
         .catch(error=>{window.navmeGeometryWarmup={ready:false,error:String(error.message||error)};});
     }
     return startupWarm;
   }
-  async function flyRoute(ids,pose,T,stats,onStart){await startupWarm;if(lost)throw new Error('Surface renderer context lost');
+  async function flyRoute(ids,pose,T,stats,onStart){
+    // A timed preview needs its own corridor, which may be far from the startup scan.
+    if(!pose.flightId)await startupWarm;
+    routeGeometryStarted=true;
+    if(lost)throw new Error('Surface renderer context lost');
     const centers=pose.cameraPath||ids.map(id=>capturePose(S[id]));
     const points=centers;
     // Keep the mesh active across stops. A timed stop has no required
@@ -782,7 +796,7 @@ export async function createSurfaceTravel({host,assetUrl,S,mobile,onPose,loadSca
       if(windowIds.length<3 && pose.nextPhoto!=null && S[pose.nextPhoto])windowIds.push(S[pose.nextPhoto].id);
       wantedPhotos=new Set([activeFrom,activeTo,...windowIds]);
       for(const [id,p] of panoramas)if(!wantedPhotos.has(id)){
-        p.atlas.dispose();panoramas.delete(id);panoramaBlobs.delete(id);
+        p.atlas.dispose();panoramas.delete(id);
       }
       // Only the first photographed pair gates entry. Later segments can
       // always draw from the most recent loaded capture while assets arrive.
@@ -792,12 +806,13 @@ export async function createSurfaceTravel({host,assetUrl,S,mobile,onPose,loadSca
       }
     }
     wantedPhotos=new Set(photos.slice(0,3).map(p=>p.id));
-    const firstPair=Promise.all(photos.slice(0,2).map(p=>requestPhoto(p.id,stats,true)));
+    const firstPair=Promise.all(photos.slice(0,2).map(p=>requestPhoto(p.id,stats,true)))
+      .then(()=>{stats.firstPanoramaPairMs=Math.round(performance.now()-begin);});
     advanceWindow(0);
     const generation=++meshGeneration;
     // Keep the departure panorama visible until the selected route geometry is ready.
     const geometryReady=prewarm(points.slice(0,geometryEnd),stats,undefined,()=>generation===meshGeneration)
-      .then(()=>true,error=>{
+      .then(()=>{stats.initialGeometryMs=Math.round(performance.now()-begin);return true;},error=>{
         stats.rangeFallback=String(error.message||error);
         return false;
       });
@@ -1044,7 +1059,11 @@ export async function createSurfaceTravel({host,assetUrl,S,mobile,onPose,loadSca
         // Begin at rest even if loading the next panorama delayed the first frame.
         if(pose.control?.cancel){resolve();return;}
         if(pose.control?.paused){lastFrame=null;requestAnimationFrame(tick);return;}
-        if(lastFrame!==null)elapsed+=Math.min(50,Math.max(0,now-lastFrame))*(pose.control?.rate||playbackRate)*timeScale;
+        if(lastFrame!==null){
+          const frameMs=Math.max(0,now-lastFrame);
+          stats.bufferingMs+=Math.max(0,frameMs-50);
+          elapsed+=Math.min(50,frameMs)*(pose.control?.rate||playbackRate)*timeScale;
+        }
         lastFrame=now;
         const t=Math.min(1,elapsed/duration);
         if(!destinationStarted && (1-t)*visibleDuration <= 1800*(pose.control?.rate||playbackRate))prepareArrival();
@@ -1074,7 +1093,7 @@ export async function createSurfaceTravel({host,assetUrl,S,mobile,onPose,loadSca
         }
         draw(point,true,t*track.duration);frames++;if(t<1)requestAnimationFrame(tick);else{stats.frames=frames;stats.flightMs=Math.round(now-animationStart);resolve();}
       }catch(error){reject(error);}};requestAnimationFrame(tick);});
-      return ()=>{if(pose.flightId)meshGeneration++;el.style.display='none';panoramaBlobs.clear();if(onPose)onPose(null);};
+      return ()=>{if(pose.flightId)meshGeneration++;el.style.display='none';if(onPose)onPose(null);};
     }catch(error){el.style.display='none';if(onPose)onPose(null);throw error;}
   }
   return{flyRoute,capturePose,measureRoute,warmStart};

@@ -5,6 +5,29 @@ import vm from 'node:vm';
 import {walkEnd,planPreview} from '../public/preview-schedule.mjs';
 import {planLiftDolly} from '../public/lift-route.js';
 
+test('a route without saved scans keeps the live viewer during lookup and on failure',async()=>{
+  const source=readFileSync(new URL('../public/wayfinding/mp_preview.js',import.meta.url),'utf8');
+  const status=source.slice(source.indexOf('  function setStatus('),source.indexOf('  let mapProgressActive'));
+  const open=source.slice(source.indexOf('  async function openUsingLiveConnection('),source.indexOf('  // Hybrid lifecycle'));
+  const noop=()=>{};
+  const messages=[];
+  const elements={mpBgLoading:{hidden:true,classList:{toggle:noop}},mpBgLoadingText:{}};
+  const context=vm.createContext({
+    window:{WFStartup:{pending:false}},document:{body:{classList:{contains:()=>true,add:noop}}},
+    $:id=>elements[id],toast:msg=>messages.push(msg),openGen:0,navmeTourUrl:'campus',
+    cancelPlayback:noop,cancelWalkTo:noop,hideDistHud:noop,updateStep:noop,updateDest:noop,
+    prepareRoute:()=>[],sweepIds:[],alignSweepIds:async()=>[],
+    fillSweepIdsFromNavPath:async()=>{
+      assert.equal(elements.mpBgLoading.hidden,true);
+      assert.equal(messages.length,0);
+    }
+  });
+  vm.runInContext(status+open,context);
+  await context.openUsingLiveConnection({navPath:[{}]},{sdk:{}});
+  assert.equal(elements.mpBgLoading.hidden,true);
+  assert.equal(messages.length,1);
+});
+
 for(const running of [true,false]){
   test('campus map round trip preserves '+(running?'playing':'paused')+' preview during a pending move',async()=>{
     const source=readFileSync(new URL('../public/wayfinding/mp_preview.js',import.meta.url),'utf8');
@@ -129,7 +152,7 @@ class Vector {
   crossVectors(){return this;}
   normalize(){return this;}
 }
-async function simulate(control,frame,vertical=false,ride=null){
+async function simulate(control,frame,vertical=false,ride=null,stallStartup=false){
   const samples=[],prepared=[];
   const S=ride?Object.fromEntries(ride.scans.map(s=>[s.id,s])):Array.from({length:9},(_,id)=>({id,x:vertical?0:3*id,y:0,z:vertical?1+3*id:1}));
   const positions=[],windows=[],arrivals=[],panoramas=new Map();
@@ -141,7 +164,14 @@ async function simulate(control,frame,vertical=false,ride=null){
     mobile:false,alignedTiles:false,holdUniforms:{uPhoto:{},uPhotoYaw:{},uOpacity:{}},background:{visible:true},eyeA:{},eyeB:{},depthUnits:{value:new Vector()},depthA:{},depthB:{},meshA:{},meshB:{},useMesh:{value:new Vector()},depthMix:{value:new Vector()},
     panoUniforms:{uBlend:{}},holdView:{},world:{},el:{style:{}},scene:{},compiled:true,lost:false,
     renderer:{initTexture:noop,render:noop},resize:noop,prepareRanges:noop,applyPair:noop,
-    prewarm:async points=>{windows.push(points.map(p=>p.id));},
+    prewarm:async (points,stats,onReady,current,radius)=>{
+      if(stallStartup && radius===8){
+        await new Promise(resolve=>{ctx.finishStartup=resolve;});
+        assert.equal(current(),false);
+        return;
+      }
+      windows.push(points.map(p=>p.id));
+    },
     panorama:async id=>{
       if(id===3)await new Promise(()=>{});
       const photo={completeDepth:true,faceSize:512,atlas:{dispose:noop},bytes:1};
@@ -162,11 +192,18 @@ async function simulate(control,frame,vertical=false,ride=null){
       f(now);
     })};
   vm.runInNewContext(flight,ctx);
+  const startup=stallStartup && ctx.warmStart(0);
   const release=await ctx.flyRoute(ride?.path??S.map(s=>s.id),{flightId:'test',control,levelLift:vertical,yaw:0,pitch:0,
     scanTiming:Array(8).fill(1000),scanHoldMs:200,glideMs:8000,hfov:90,...ride},8000,{},()=>arrivals.push(now));
   release();
+  if(startup){ctx.finishStartup();await startup;}
   return {positions,windows,arrivals,now,samples,prepared};
 }
+test('an unfinished map warmup does not block timed preview geometry',async()=>{
+  const {positions,windows}=await simulate({rate:1},null,false,null,true);
+  assert.equal(positions.at(-1),24);
+  assert.deepEqual([...windows[0]],[0,1,2,3,4]);
+});
 test('each scan holds for 200 ms even when its photo stalls',async()=>{
   const {positions,windows,arrivals,now,prepared}=await simulate({rate:1});
   assert.ok(prepared.some(p=>p.id===3 && p.now<1000));

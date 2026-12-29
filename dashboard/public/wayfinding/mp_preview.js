@@ -412,8 +412,11 @@ function wfDbg(level, source, message, meta) {
     // scoped to mp-bg-mode only so normal Tour interior (which still has .mp-status) is
     // unaffected.
     if (document.body.classList.contains("mp-bg-mode")) {
-      if (window.WFStartup && window.WFStartup.pending) {
-        window.WFStartup.status(msg, isErr);
+      // The startup error screen hides the iframe and controls. A route error
+      // must leave the running viewer available for retry and exit.
+      if (window.WFStartup) {
+        if (window.WFStartup.pending) window.WFStartup.status(msg, isErr);
+        else if (isErr && msg) toast(msg);
         return;
       }
       const bg = $("mpBgLoading"), bgText = $("mpBgLoadingText");
@@ -3921,10 +3924,7 @@ function wfDbg(level, source, message, meta) {
     const stillBad = mapped.filter(id => !known.has(id));
     sweepIds = mapped;
     sweepNodes = sweepIds.map((id, i) => Object.assign({}, sweepNodes[i] || {}, { id }));
-    if (stillBad.length === sweepIds.length) {
-      setStatus("We couldn't find the information needed to guide you through this building. Please try again later.", true);
-      return [];
-    }
+    if (stillBad.length === sweepIds.length) return [];
     if (stillBad.length) {
       sweepNodes = sweepNodes.filter(node => known.has(node.id));
       sweepIds = sweepNodes.map(node => node.id);
@@ -4770,12 +4770,9 @@ function wfDbg(level, source, message, meta) {
     document.body.classList.add("nav"); // hide search/top chrome — see ui.css body.nav rule
     { const d = $("mpDock"); if (d) d.hidden = false; }
     setStatus("");
-    const ids = prepareRoute(route || {});
+    prepareRoute(route || {});
     updateStep();
     updateDest();
-    if (!ids.length) {
-      setStatus("We couldn't find the information needed to guide you through this building. Please try again later.", true);
-    }
     if ((!sweepIds.length || (navmeTourUrl && route?.navPath?.length)) && route && (route.navPath || route.smoothed || route.nodes)) {
       await fillSweepIdsFromNavPath(mpSdk, route);
       if (gen !== openGen) return;
@@ -4784,7 +4781,7 @@ function wfDbg(level, source, message, meta) {
     if (gen !== openGen) return;
     updateStep();
     if (!aligned.length) {
-      setStatus("We couldn't find the information needed to guide you through this building. Please try again later.");
+      setStatus("We couldn't find the information needed to guide you through this building. Please try again later.", true);
       return;
     }
     await startRoutePlayback(Math.round(2000 * tourPaceScale));
@@ -5053,10 +5050,6 @@ function wfDbg(level, source, message, meta) {
     const startedOutdoors = !!(route && route.nodes && route.nodes.length && route.nodes[0].kind !== "sweep" && ids.length);
     if (startedOutdoors) toast("Starting at building entrance");
 
-    if (!ids.length) {
-      setStatus("We couldn't find the information needed to guide you through this building. Please try again later.", true);
-    }
-
     // No starting sweep on the MAIN iframe load — Matterport's own default with no ss=
     // param is Dollhouse with no floor selected (confirmed against a bare /show/?m= link),
     // which is exactly the opening shot we want. Forcing ss=<sweep> here was what caused
@@ -5138,7 +5131,7 @@ function wfDbg(level, source, message, meta) {
     updateStep();
 
     if (!aligned.length) {
-      setStatus("We couldn't find the information needed to guide you through this building. Please try again later.");
+      setStatus("We couldn't find the information needed to guide you through this building. Please try again later.", true);
       return;
     }
 
