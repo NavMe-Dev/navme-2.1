@@ -1,7 +1,9 @@
+import { scanInputs, openScanEditor } from './navmesh-scan-route.js';
 import * as THREE from 'three';
 import { showToast } from './toast.js';
 import { vegetationColor } from './navmesh-obstacles.mjs';
-import { buildBridge } from './navmesh-bridge.mjs';
+import { stepFreeSurface, stepFreeLinks } from './navmesh-step-free.mjs';
+import { buildBridge, subtract } from './navmesh-bridge.mjs';
 import { paintConnectedBrush } from './navmesh-brush.mjs';
 import { createSurfaceIndex } from './navmesh-surface-index.mjs';
 import { init, importNavMesh, getNavMeshPositionsAndIndices } from 'recast-navigation';
@@ -16,34 +18,14 @@ function getEditableMapRoot() {
   return anchor?.getObjectByName('MapMesh') || anchor?.getObjectByName('triple-mapset');
 }
 
-// Clip against each side of the convex brush, retaining the outside pieces.
-function subtract(triangle, brush) {
-  let inside = triangle;
-  const keep = [];
-  for (let i = 0; i < brush.length && inside.length; i++) {
-    const a = brush[i], b = brush[(i + 1) % brush.length];
-    const side = p => (b.x-a.x)*(p.z-a.z)-(b.z-a.z)*(p.x-a.x);
-    const next = [], outside = [];
-    for (let j = 0; j < inside.length; j++) {
-      const p = inside[j], q = inside[(j+1)%inside.length], d = side(p), e = side(q);
-      (d >= 0 ? next : outside).push(p);
-      if ((d >= 0) !== (e >= 0)) {
-        const cross = p.clone().lerp(q,d/(d-e));
-        next.push(cross); outside.push(cross);
-      }
-    }
-    for (let j=2;j<outside.length;j++) keep.push([outside[0],outside[j-1],outside[j]]);
-    inside = next;
-  }
-  return inside.length ? keep : [triangle];
-}
-
 function elevatorLinks(mesh) {
   const links = [];
   for (let i=0;i<mesh.getMaxTiles();i++) {
     const tile=mesh.getTile(i), header=tile.header();
     for (let j=0;j<(header?.offMeshConCount() || 0);j++) {
       const link=tile.offMeshCons(j), poly=tile.polys(link.poly());
+      // A local layer's coincident seams belong to its strip, not elevators.
+      if((poly.areaAndType()&63)===62 && link.userId()===0)continue;
       const point=k=>({x:link.pos(k),y:link.pos(k+1),z:link.pos(k+2)});
       links.push({startPosition:point(0),endPosition:point(3),radius:link.rad(),bidirectional:!!(link.flags()&1),userId:link.userId(),flags:poly.flags(),area:poly.areaAndType()&63});
     }
@@ -57,7 +39,7 @@ export function mountNavmeshEditor(mapReady = Promise.resolve()) {
   const panel=document.createElement('section');
   panel.id='navmesh-editor';
   panel.style.cssText='position:fixed;z-index:1001;right:12px;top:12px;background:white;color:#172033;padding:12px;border-radius:12px;width:min(320px,calc(100vw - 48px));max-height:calc(100dvh - 48px);overflow:auto;box-shadow:0 2px 14px #0003';
-  panel.innerHTML='<strong>Update navigation mesh</strong><p><label>Route mesh <select data-profile disabled><option value="default">Normal route (stairs allowed)</option><option value="step_free">No stairs (accessible route)</option></select></label></p><p><label><input type="checkbox" data-wireframe> Wireframe</label> <button data-generate type="button">Generate from building</button></p><p><button data-fit disabled>Fit mesh</button> <label><input data-xray type="checkbox" checked> Show through building</label></p><p><select aria-label="Action"><option>Orbit</option><option>Go to</option><option value="Bridge">Bridge</option><option>Draw</option><option>Erase</option><option>Set start</option><option>Set end</option><option>Elevator stop</option><option>Pick drawing height</option></select> <select aria-label="Shape"><option>Pencil</option><option>Rectangle</option><option>Circle</option></select> <label>Radius (m) <input type="number" value="0.6" min=".1" max="10" step=".1" style="width:4em"></label></p><button type="button" data-bridge disabled>Bridge gap</button><div data-bridge-tools hidden style="background:#e5f7fa;padding:10px;border-radius:8px;margin:8px 0"><label>Width (m) <input data-bridge-width type="number" min=".6" max="10" step=".1" value="1.2" style="width:5em"></label><p data-bridge-message aria-live="polite"></p><button type="button" data-join disabled>Join mesh</button> <button type="button" data-cancel-bridge>Cancel</button></div><p><label>Draw on <select data-draw-mode><option value="surface">Building surface</option><option value="space">Space / bridge gap</option></select></label></p><p data-plane-settings hidden><label>Height Y (m) <input data-height type="number" value="0" step=".05" style="width:5em"></label> <button data-pick-height>Pick floor height</button><br><small>Pick a floor first, then draw across the gap at that height. Use Orbit to change the viewing angle.</small></p><p><label>Generation <select data-quality><option value="fast">Fast (15 cm grid)</option><option value="detail">Detailed (7.5 cm grid)</option></select></label></p><div style="border-top:1px solid #ddd;padding:8px 0"><button type="button" data-goto disabled>Go to</button><p><strong>Test route</strong></p><div data-poi-endpoints hidden><label>From <select data-poi="start" disabled><option value="">Select POI</option></select></label> <label>To <select data-poi="end" disabled><option value="">Select POI</option></select></label></div><p style="display:flex;gap:6px;margin:6px 0"><button data-start disabled>Set Start</button><button data-end disabled>Set End</button><button data-navigate disabled>Navigate</button></p><label><input type="checkbox" data-widths> Show curve measurements</label><br><small data-width-key hidden>Cyan: measured width · White cross: midpoint · Orange cross: incomplete sample</small><br><small data-endpoints>Choose Start and End on the mesh.</small><p data-route-status aria-live="polite" style="margin:6px 0"></p></div><details open><summary>Elevators</summary><small>Place stops on each floor landing. Orbit to change floors, then choose Elevator stop to continue.</small><p><button data-elevator>Add elevator</button> <button data-finish-elevator disabled>Finish stops</button> <button data-cancel-elevator disabled>Cancel</button></p><div data-stops></div><div data-elevators></div></details><button data-undo disabled>Undo</button> <button data-save disabled>Save mesh</button> <button data-close>Close</button><p role="status"></p>';
+  panel.innerHTML='<strong>Update navigation mesh</strong><p><label>Route mesh <select data-profile disabled><option value="default">Normal route (stairs allowed)</option><option value="step_free">No stairs (accessible route)</option></select></label></p><p><label><input type="checkbox" data-wireframe> Wireframe</label> <button data-generate type="button">Generate from building</button></p><p><button data-fit disabled>Fit mesh</button> <label><input data-xray type="checkbox" checked> Show through building</label></p><p><select aria-label="Action"><option>Orbit</option><option>Go to</option><option value="Bridge">Bridge</option><option>Draw</option><option>Erase</option><option>Set start</option><option>Set end</option><option>Elevator stop</option><option>Pick drawing height</option></select> <select aria-label="Shape"><option>Pencil</option><option>Rectangle</option><option>Circle</option></select> <label>Radius (m) <input type="number" value="0.6" min=".1" max="10" step=".1" style="width:4em"></label></p><button type="button" data-bridge disabled>Bridge gap</button><div data-bridge-tools hidden style="background:#e5f7fa;padding:10px;border-radius:8px;margin:8px 0"><label>Width (m) <input data-bridge-width type="number" min=".6" max="10" step=".1" value="1.2" style="width:5em"></label><p data-bridge-message aria-live="polite"></p><button type="button" data-join disabled>Join mesh</button> <button type="button" data-cancel-bridge>Cancel</button></div><p><label>Draw on <select data-draw-mode><option value="surface">Building surface</option><option value="space">Space / bridge gap</option></select></label></p><p data-plane-settings hidden><label>Height Y (m) <input data-height type="number" value="0" step=".05" style="width:5em"></label> <button data-pick-height>Pick floor height</button><br><small>Pick a floor first, then draw across the gap at that height. Use Orbit to change the viewing angle.</small></p><p><label>Generation <select data-quality><option value="fast">Fast (15 cm grid)</option><option value="detail">Detailed (7.5 cm grid)</option></select></label></p><div style="border-top:1px solid #ddd;padding:8px 0"><button type="button" data-goto disabled>Go to</button><p><strong>Test route</strong></p><div data-poi-endpoints hidden><label>From <select data-poi="start" disabled><option value="">Select POI</option></select></label> <label>To <select data-poi="end" disabled><option value="">Select POI</option></select></label></div><p style="display:flex;gap:6px;margin:6px 0"><button data-start disabled>Set Start</button><button data-end disabled>Set End</button><button data-navigate disabled>Navigate</button></p><label><input type="checkbox" data-widths> Road orientations</label><br><small data-width-key hidden>Cyan: measured width · White cross: midpoint · Orange cross: incomplete sample</small><br><small data-endpoints>Choose Start and End on the mesh.</small><p data-route-status aria-live="polite" style="margin:6px 0"></p></div><details open><summary>Elevators</summary><small>Place stops on each floor landing. Orbit to change floors, then choose Elevator stop to continue.</small><p><button data-elevator>Add elevator</button> <button data-finish-elevator disabled>Finish stops</button> <button data-cancel-elevator disabled>Cancel</button></p><div data-stops></div><div data-elevators></div></details><button data-undo disabled>Undo</button> <button data-save disabled>Save mesh</button> <button data-close>Close</button><p role="status"></p>';
   if (selected?.surface === 'uncc' || selected?.project === 'combined-local') {
     const floorEditor = document.createElement('a');
     floorEditor.href = '/campus-model/floor-editor.html';
@@ -70,10 +52,20 @@ export function mountNavmeshEditor(mapReady = Promise.resolve()) {
   const [action,shape]=panel.querySelectorAll('select[aria-label]'), status=panel.querySelector('[role=status]');
   const undo=panel.querySelector('[data-undo]'),save=panel.querySelector('[data-save]'),generate=panel.querySelector('[data-generate]'),wireframe=panel.querySelector('[data-wireframe]');
   let savedBytes, loadedMeshUrl;
+  // Triangle arrays are immutable between strokes. Keep their exact
+  // serialized surface for route tests, bridge additions, save and undo.
+  const exactSurfaces=new WeakMap();
+  function rememberSurface(bytes){
+    exactSurfaces.set(triangles,{bytes,links,count:links.length});
+  }
+  function exactSurface(){
+    const value=exactSurfaces.get(triangles);
+    return value?.links===links && value.count===links.length?value.bytes:null;
+  }
   let row, overlay, outline, canvas, triangles, generatedSurfaceTriangles, links=[], clearance=1.6, climb=.25, start, last, snapshot, busy=false;
   const drawMode=panel.querySelector('[data-draw-mode]'),heightInput=panel.querySelector('[data-height]'),quality=panel.querySelector('[data-quality]');
   let profileSelect, dirty=false;
-  let elevators=[], draftStops=null;
+  let elevators=[], draftStops=null, stairCuts=[];
   const elevatorVisuals=new THREE.Group();
   getMultisetAnchor().add(elevatorVisuals);
   const history=[], events=new AbortController();
@@ -95,7 +87,7 @@ export function mountNavmeshEditor(mapReady = Promise.resolve()) {
   const bridgeMessage=panel.querySelector('[data-bridge-message]');
   const bridgePreview=new THREE.Group();
   getMultisetAnchor().add(bridgePreview);
-  let bridgeA=null, bridgeB=null, bridgePatch=null;
+  let bridgeA=null, bridgeB=null, bridgePatch=null, bridgeSpan=null;
 
   function clearBridgePreview(){
     for(const item of [...bridgePreview.children]){
@@ -122,7 +114,10 @@ export function mountNavmeshEditor(mapReady = Promise.resolve()) {
       return;
     }
     try{
-      const patch=buildBridge(bridgeA,bridgeB,bridgeWidth.valueAsNumber,profileSelect.value);
+      const patch=buildBridge(bridgeA,bridgeB,bridgeWidth.valueAsNumber,profileSelect.value,{
+        surface:walkableIndex(),cellSize:quality.value==='detail'?.075:.15
+      });
+      bridgeSpan=patch;
       bridgePatch=patch.triangles.map(tri=>tri.map(p=>new THREE.Vector3().copy(p)));
       const strip=new THREE.Mesh(new THREE.BufferGeometry().setFromPoints(bridgePatch.flat()),
         new THREE.MeshBasicMaterial({color:0x00d4e5,side:THREE.DoubleSide,depthTest:false,depthWrite:false,transparent:true,opacity:.83}));
@@ -157,29 +152,28 @@ export function mountNavmeshEditor(mapReady = Promise.resolve()) {
   };
   bridgeApply.onclick=async()=>{
     if(busy || !bridgePatch)return;
-    const previous=triangles;
-    triangles=previous.concat(bridgePatch);
-    repaint();
+    const previous=triangles,wasDirty=dirty;
     setBusy(true);
-    bridgeMessage.textContent='Checking the route across the gap...';
+    bridgeMessage.textContent='Checking the local bridge in both directions...';
     try{
-      const check=await runMeshJob('route',bridgeA,bridgeB);
+      // Pending freehand/elevator edits need their own baseline first.
+      if(!exactSurface())rememberSurface((await runMeshJob('save')).bytes);
       if(events.signal.aborted)return;
-      const span=bridgeA.distanceTo(bridgeB);
-      if(bridgeA.distanceTo(check.start)>.3 || bridgeB.distanceTo(check.end)>.3 ||
-          check.metres>span*1.25+.3 || check.metres<span*.5){
-        throw Error('No direct crossing. Try a wider bridge or pick farther inside each surface.');
-      }
-      history.push(previous);
+      const result=await runMeshJob('bridge-local',bridgeA,bridgeB);
+      if(events.signal.aborted)return;
+      history.push({triangles:previous,dirty:wasDirty,stairCuts});
+      triangles=previous.concat(bridgePatch);
+      rememberSurface(result.bytes);
+      invalidateRoute();
+      builtRevision=-1;
+      if(bridgeSpan.stairCut)stairCuts=[...stairCuts,bridgeSpan.stairCut];
       if(history.length>12)history.shift();
       dirty=true;
       action.value='Orbit';
       setBridgeMode(false);
-      status.textContent='Bridge joined and route checked. Undo to remove it or Save mesh to publish.';
+      status.textContent='Bridge joined locally. Checked in both directions. Undo to remove it or Save mesh to publish.';
     }catch(error){
       if(events.signal.aborted)return;
-      triangles=previous;
-      repaint();
       bridgeMessage.textContent='Bridge not applied. '+error.message;
     }finally{if(!events.signal.aborted)setBusy(false);}
   };
@@ -197,6 +191,10 @@ export function mountNavmeshEditor(mapReady = Promise.resolve()) {
       colors.push(...color,...color);
     };
     for(const {p,nx,nz,left,right} of samples){
+      // The cross section normal is (-dz, dx), so (nz, -nx) points forward.
+      for(const side of [-1,1]){
+        line(p.x+.26*nz,p.z-.26*nx,p.x-.21*nz+side*.28*nx,p.z+.21*nx+side*.28*nz,p.y+.18,[1,.94,.12]);
+      }
       const full=left!=null && right!=null;
       const offset=full?(left-right)/2:0;
       const x=p.x+(nx||0)*offset,z=p.z+(nz||0)*offset,y=p.y+.11;
@@ -224,9 +222,15 @@ export function mountNavmeshEditor(mapReady = Promise.resolve()) {
     const sprite=new THREE.Sprite(new THREE.SpriteMaterial({map:new THREE.CanvasTexture(image),depthTest:false}));
     sprite.position.copy(point);sprite.position.y+=.5;sprite.scale.set(1.5,.56,1);sprite.renderOrder=110;getMultisetAnchor().add(sprite);return sprite;
   }
+  let scanEditor=null;
+  const scanButton=document.createElement('button');
+  scanButton.type='button';scanButton.disabled=true;scanButton.textContent='Scan point route';
+  scanButton.style.cssText='width:100%;background:#07506d;color:white;padding:8px;border:none;border-radius:8px;margin-bottom:6px';
+  const routePois=new Map();
   const poiFields=panel.querySelector('[data-poi-endpoints]');
   if(selected.surface==='uncc'||selected.project==='combined-local'){
     poiFields.hidden=false;
+    navigate.parentElement.after(scanButton);
     (async()=>{
       const directoryUrl='/wayfinding/department-categories.js';
       await import(/* @vite-ignore */ directoryUrl);
@@ -237,6 +241,7 @@ export function mountNavmeshEditor(mapReady = Promise.resolve()) {
       const rows=[...publication.pois,...(publication.facilities||[]),...(window.WF_LOCAL_POI_ADDITIONS?.pois||[]),...(window.combinedEditorPois||[])];
       window.applyUnccPoiDirectory(rows,publication.categories||[]);
       const entries=new Map(rows.filter(p=>[p.x,p.y,p.z].every(Number.isFinite)).map(p=>[String(p.id),p]));
+      for(const [id,p] of entries)routePois.set(id,{id,name:p.name,x:p.x,y:p.y,z:p.z,camera_viewpoint:p.camera_viewpoint});
       for(const field of poiFields.querySelectorAll('select')){
         field.style.maxWidth='100%';
         for(const p of [...entries.values()].sort((a,b)=>a.name.localeCompare(b.name)))field.add(new Option(p.name,p.id));
@@ -252,6 +257,7 @@ export function mountNavmeshEditor(mapReady = Promise.resolve()) {
     else{routeEnd=point.clone();endMarker=marker(point,'End','#dc2626',endMarker);}
     const coords=p=>p?[p.x,p.y,p.z].map(n=>n.toFixed(1)).join(', '):'not set';
     panel.querySelector('[data-endpoints]').textContent='Start: '+coords(routeStart)+' · End: '+coords(routeEnd);
+    scanButton.disabled=!!draftStops || !(routeStart&&routeEnd);
     navigate.disabled=!(routeStart&&routeEnd);routeStatus.textContent=routeStart&&routeEnd?'Click Navigate to test the edited mesh.':'Choose the other endpoint.';
     action.value='Orbit';outline.visible=false;
   }
@@ -296,17 +302,25 @@ export function mountNavmeshEditor(mapReady = Promise.resolve()) {
   }
   panel.querySelector('[data-fit]').onclick=fitMesh;
   panel.querySelector('[data-xray]').onchange=e=>{if(overlay)overlay.material.depthTest=!e.target.checked;};
-  function runMeshJob(kind,from=routeStart,to=routeEnd){
+  function runMeshJob(kind,from=routeStart,to=routeEnd,scanInput){
     if(!worker){
       worker=new Worker(new URL('./navmesh-editor-worker.js',import.meta.url),{type:'module'});
       worker.onmessage=({data})=>{const job=jobs.get(data.id);if(!job)return;jobs.delete(data.id);if(job.revision===revision)showBuiltMesh(data.preview);if(data.error)job.reject(Error(data.error));else{builtRevision=job.buildKey;job.resolve(data);}};
       worker.onerror=()=>{for(const job of jobs.values())job.reject(Error('Mesh processing failed. Try again.'));jobs.clear();worker.terminate();worker=null;builtRevision=-1;};
     }
-    const id=++jobId,data={id,action:kind,revision,profile:profileSelect.value,from,to,clearance,climb,links:kind==='build'?[]:links,cellSize:quality.value==='detail'?.075:.15,elevatorIds:elevators.flatMap(group=>group.linkIds)};
+    const id=++jobId,data={id,action:kind,scanInput,revision,profile:profileSelect.value,from,to,clearance,climb,links:kind==='build'?[]:links,cellSize:quality.value==='detail'?.075:.15,elevatorIds:elevators.flatMap(group=>group.linkIds)};
     const buildKey=revision+(kind!=='build'&&links.length?':linked':'');
     data.revision=buildKey;
     const transfers=[];
-    if(builtRevision!==buildKey){
+    const exact=kind==='build'?null:exactSurface();
+    if(kind==='bridge-local' || (exact && builtRevision!==buildKey)){
+      data.baseBytes=exact.slice();
+      transfers.push(data.baseBytes.buffer);
+      if(kind==='bridge-local'){
+        data.bridgePatch=Float32Array.from(bridgePatch.flat().flatMap(p=>[p.x,p.y,p.z]));
+        transfers.push(data.bridgePatch.buffer);
+      }
+    }else if(builtRevision!==buildKey){
       // The overlay may show the baked/indexed result; always build from edits.
       if(generatedPreviewRevision===revision)data.positions=generatedSurfaceTriangles.slice();
       else if(triangles instanceof Float32Array)data.positions=triangles.slice();
@@ -332,15 +346,23 @@ export function mountNavmeshEditor(mapReady = Promise.resolve()) {
     panel.querySelector('[data-goto]').disabled=value||!overlay;
     for(const field of poiFields.querySelectorAll('select'))field.disabled=value||!overlay;
     navigate.disabled=value||!routeStart||!routeEnd;
+    scanButton.disabled=navigate.disabled||!!draftStops;
     undo.disabled=value||!history.length;save.disabled=value||!dirty;
     for(const button of panel.querySelectorAll('[data-elevator],[data-finish-elevator],[data-cancel-elevator]'))button.disabled=value||(button.hasAttribute('data-elevator')?!!draftStops:!draftStops);
     panel.querySelector('[data-fit]').disabled=value||!overlay?.geometry.getAttribute('position')?.count;
     generate.disabled=value;quality.disabled=value;drawMode.disabled=value;heightInput.disabled=value;panel.querySelector('[data-pick-height]').disabled=value||!overlay;
   }
-  navigate.onclick=async()=>{
+  navigate.onclick=()=>navigateRoute(false);
+  scanButton.onclick=()=>navigateRoute(true);
+  async function navigateRoute(editScans){
     if(busy||!routeStart||!routeEnd)return;setBusy(true);clearRoute();routeStatus.textContent='Checking the edited mesh…';
     try{
-      const result=await runMeshJob('route');if(events.signal.aborted)return;
+      const poi=which=>routePois.get(poiFields.querySelector('[data-poi="'+which+'"]').value);
+      if(editScans){action.value='Orbit';outline.visible=false;routeStatus.textContent='Finding scan stops on the route...';}
+      const input=editScans?await scanInputs(poi('start'),poi('end')):undefined;
+      if(events.signal.aborted)return;
+      const result=await runMeshJob(editScans?'scan-route':'route',routeStart,routeEnd,input);
+      if(events.signal.aborted)return;
       drawWidths(result.measurements||[]);
       const points=result.path.map(p=>new THREE.Vector3(p.x,p.y+.08,p.z));
       // Tube width is visible on mobile, unlike platform-dependent line widths.
@@ -349,7 +371,20 @@ export function mountNavmeshEditor(mapReady = Promise.resolve()) {
         routeLine.renderOrder=105;getMultisetAnchor().add(routeLine);}
       startMarker=marker(new THREE.Vector3(result.start.x,result.start.y,result.start.z),'Start','#15803d',startMarker);
       endMarker=marker(new THREE.Vector3(result.end.x,result.end.y,result.end.z),'End','#dc2626',endMarker);
-      routeStatus.textContent='Connected route · '+result.metres.toFixed(1)+' m · '+(profileSelect.value==='step_free'?'Without stairs':'Stairs allowed')+'. Save mesh to publish these edits.';
+      routeStatus.textContent='Connected route · '+result.metres.toFixed(1)+' m · '+(profileSelect.value==='step_free'?'Without stairs':'Stairs allowed')+(dirty?'. Save mesh to publish these edits.':'.');
+      if(editScans){
+        const camera=getCamera();
+        scanEditor=await openScanEditor({panel,input,route:result.scanRoute,profile:profileSelect.value,
+          copies:row?.metadata?.route_scan_copies,anchor:getMultisetAnchor(),canvas:getCanvas(),camera,signal:events.signal,
+          options:selection=>runMeshJob('scan-options',routeStart,routeEnd,selection),
+          focus:target=>{
+            const offset=camera.getWorldDirection(new THREE.Vector3()).multiplyScalar(-10);
+            flyTo(target.x,target.y,target.z,{endTarget:target,endPos:target.clone().add(offset),durationMs:400});
+          },
+          onClose:()=>{scanEditor=null;startMarker.visible=endMarker.visible=true;}
+        });
+        if(scanEditor)startMarker.visible=endMarker.visible=false;
+      }
     }catch(error){routeStatus.textContent=error.message;}finally{if(!events.signal.aborted)setBusy(false);}
   };
 
@@ -375,7 +410,24 @@ export function mountNavmeshEditor(mapReady = Promise.resolve()) {
       const rect=getCanvas().getBoundingClientRect(),ray=new THREE.Raycaster(),camera=getCamera();
       camera.updateMatrixWorld();overlay.updateWorldMatrix(true,false);
       ray.setFromCamera(new THREE.Vector2((e.clientX-rect.left)/rect.width*2-1,-(e.clientY-rect.top)/rect.height*2+1),camera);
-      const intersection=ray.intersectObject(overlay,false)[0];
+      let intersection=ray.intersectObject(overlay,false)[0];
+      // Thin triangle tips can be smaller than a finger or a pointer. Only
+      // snap to another red surface, never to the building underneath it.
+      if(!intersection && action.value==='Bridge'){
+        const originRay=ray.ray.clone();
+        for(const radius of [4,9,15]){
+          for(let k=0;k<8;k++){
+            const dx=radius*Math.cos(k*Math.PI/4),dy=radius*Math.sin(k*Math.PI/4);
+            ray.setFromCamera(new THREE.Vector2((e.clientX+dx-rect.left)/rect.width*2-1,
+              1-(e.clientY+dy-rect.top)/rect.height*2),camera);
+            const candidate=ray.intersectObject(overlay,false)[0];
+            if(candidate && originRay.distanceToPoint(candidate.point)<.25){
+              intersection=candidate;break;
+            }
+          }
+          if(intersection)break;
+        }
+      }
       if(intersection)return getMultisetAnchor().worldToLocal(intersection.point);
       if(action.value!=='Pick drawing height')return null;
     }
@@ -473,23 +525,80 @@ export function mountNavmeshEditor(mapReady = Promise.resolve()) {
     // Retain walls/ceilings: Recast needs them for obstacles and headroom.
     return result;
   }
+  async function readProfile(source,profile){
+    let url=source && (resolveMediaDisplayUrl(source)||source.media_url);
+    let groups=source?.metadata?.elevators||[];
+    if(sharedCampus){
+      if(source?.metadata?.mapset==='uncc-abc' && source.metadata.editor_published)url=source.media_url;
+      else{
+        const response=await fetch('/triple/profiles.json',{cache:'no-store'});
+        if(!response.ok)throw Error('Combined mesh profiles could not load ('+response.status+').');
+        const fallback=(await response.json()).find(item=>item.id===profile);
+        url=fallback?.media_url;groups=fallback?.metadata?.elevators||[];
+      }
+    }
+    if(!url)throw Error('Save the normal mesh first, then generate the no-stairs mesh.');
+    const response=await fetch(url,{cache:'no-store'});
+    if(!response.ok)throw Error('Could not download the selected mesh (HTTP '+response.status+').');
+    if((response.headers.get('content-type')||'').includes('text/html'))throw Error('The mesh URL returned a web page instead of navigation data.');
+    let bytes=new Uint8Array(await response.arrayBuffer());
+    if(bytes[0]===31 && bytes[1]===139)bytes=new Uint8Array(await new Response(new Blob([bytes]).stream().pipeThrough(new DecompressionStream('gzip'))).arrayBuffer());
+    await init();
+    const mesh=importNavMesh(bytes).navMesh;
+    try{
+      let height=1.6,step=.25;
+      for(let i=0;i<mesh.getMaxTiles();i++){
+        const header=mesh.getTile(i).header();
+        if(header){height=header.walkableHeight();step=header.walkableClimb();break;}
+      }
+      const [positions,indices]=getNavMeshPositionsAndIndices(mesh,65535);
+      return {url,bytes,positions,indices,height,step,links:elevatorLinks(mesh),elevators:structuredClone(groups)};
+    }finally{mesh.destroy();}
+  }
+  function editableTriangles(positions,indices){
+    const result=[];
+    for(let i=0;i<indices.length;i+=3)result.push([0,1,2].map(k=>new THREE.Vector3().fromArray(positions,indices[i+k]*3)));
+    return result;
+  }
   async function generateMesh(){
-    dirty=true;
-    status.textContent='Building navigation mesh in background…';
-    generatedSurfaceTriangles ||= await collectSurfaceTriangles();
-    const previous=triangles;triangles=generatedSurfaceTriangles;
+    const noStairs=profileSelect.value==='step_free';
+    const previous={triangles,links,elevators,clearance,climb,stairCuts};
+    status.textContent=noStairs?'Reading the saved normal mesh and removing stairs...':'Building navigation mesh in background...';
+    let normal;
+    if(noStairs){
+      const media=await fetchAllMedia({poiType:selected.project});
+      const source=media.find(r=>isNavmeshMediaRow(r) && navmeshProfile(r)==='default' && r.is_active!==false);
+      normal=await readProfile(source,'default');
+      generatedSurfaceTriangles=stepFreeSurface(normal.positions,normal.indices,source?.metadata?.stair_cuts);
+    }else generatedSurfaceTriangles ||= await collectSurfaceTriangles();
+    if(events.signal.aborted)return;
+    triangles=generatedSurfaceTriangles;
     invalidateRoute();
     let result;
-    try{result=await runMeshJob('build');}catch(error){triangles=previous;repaint();throw error;}
+    try{result=await runMeshJob('build');}catch(error){triangles=previous.triangles;repaint();throw error;}
     if(events.signal.aborted)return;
     const {positions,indices}=result.preview;
-    triangles=[];
-    for(let i=0;i<indices.length;i+=3)triangles.push([0,1,2].map(k=>new THREE.Vector3().fromArray(positions,indices[i+k]*3)));
-    // Show the new surface immediately. Route/Save must also validate stored links.
+    triangles=editableTriangles(positions,indices);
+    if(normal){
+      // Keep elevators authored specifically for this profile, including
+      // their labels, without carrying over the old no-stairs floor geometry.
+      const ownIds=new Set(elevators.flatMap(group=>group.linkIds));
+      const own=links.filter(l=>ownIds.has(l.userId) || l.area===63);
+      const reserved=new Set(own.map(l=>l.userId));
+      links=[...own,...stepFreeLinks(normal.links,normal.elevators).filter(l=>!reserved.has(l.userId))];
+      elevators=[...elevators,...normal.elevators.filter(g=>!g.linkIds.some(id=>reserved.has(id)))];
+      renderElevators();
+    }
+    if(!noStairs)stairCuts=[];
+    if(previous.triangles.length){
+      history.push(previous);
+      if(history.length>12)history.shift();
+    }
+    dirty=true;
     generatedPreviewRevision=revision;
     if(links.length){revision++;generatedPreviewRevision=revision;}
     save.disabled=false;fitMesh();
-    status.textContent='Generated mesh preview. Save mesh to replace the uploaded version.';
+    status.textContent=noStairs?'No-stairs preview from the saved normal mesh. Test routes before saving.':'Generated mesh preview. Save mesh to replace the uploaded version.';
   }
   function clearElevatorVisuals(){
     for(const child of [...elevatorVisuals.children]){child.geometry?.dispose();child.material?.map?.dispose();child.material?.dispose();elevatorVisuals.remove(child);}
@@ -543,16 +652,19 @@ export function mountNavmeshEditor(mapReady = Promise.resolve()) {
     return brush;
   }
   let indexedTriangles,landingIndex;
+  function walkableIndex(){
+    if(indexedTriangles!==triangles){
+      landingIndex=createSurfaceIndex();
+      for(const tri of triangles)landingIndex.add(...tri);
+      indexedTriangles=triangles;
+    }
+    return landingIndex;
+  }
   function stamp(center,end) {
     const brush=brushOutline(center,end);
     if(!brush.length)return;
     if(action.value==='Draw'){
-      if(indexedTriangles!==triangles){
-        landingIndex=createSurfaceIndex();
-        for(const tri of triangles)landingIndex.add(...tri);
-        indexedTriangles=triangles;
-      }
-      const patch=paintConnectedBrush(brush,landingIndex,drawMode.value==='space'?()=>null:projectSurface,profileSelect.value==='step_free'?.075:.25);
+      const patch=paintConnectedBrush(brush,walkableIndex(),drawMode.value==='space'?()=>null:projectSurface,profileSelect.value==='step_free'?.075:.25);
       const drawn=patch.map(tri=>tri.map(p=>new THREE.Vector3(p.x,p.y,p.z)));
       if(!drawn.length)return;
       // Painting is additive. Never clip existing triangles: a partial surface
@@ -600,12 +712,21 @@ export function mountNavmeshEditor(mapReady = Promise.resolve()) {
     }));
   }
   function pointer(e) {
+    if(scanEditor){
+      if(e.type==='pointerdown' && e.button===0 && e.isPrimary!==false && scanEditor.pick(e)){
+        e.stopImmediatePropagation();e.preventDefault();
+      }
+      return;
+    }
     if(busy || action.value==='Orbit' || !overlay)return;
     e.stopImmediatePropagation();e.preventDefault();
     if(action.value==='Bridge'){
       if(e.type==='pointerdown' && e.isPrimary!==false && e.button===0){
         const point=hit(e);
-        if(!point){bridgeMessage.textContent='Pick a point on the red walkable surface.';return;}
+        if(!point){
+          if(!bridgePatch)bridgeMessage.textContent='Pick the red mesh just inside the edge. Move closer for a narrow stair.';
+          return;
+        }
         if(!bridgeA)bridgeA=point;
         else bridgeB=point;
         previewBridge();
@@ -663,7 +784,18 @@ export function mountNavmeshEditor(mapReady = Promise.resolve()) {
       start=null;outline.visible=false;repaint();
     }
   }
-  undo.onclick=()=>{if(history.length){triangles=history.pop();dirty=true;repaint();}};
+  undo.onclick=()=>{
+    if(!history.length)return;
+    const entry=history.pop();
+    triangles=entry.triangles??entry;
+    if(entry.quality)quality.value=entry.quality;
+    if(entry.stairCuts)stairCuts=entry.stairCuts;
+    if(entry.links){
+      links=entry.links;elevators=entry.elevators;clearance=entry.clearance;climb=entry.climb;
+      renderElevators();
+    }
+    dirty=entry.dirty??true;repaint();
+  };
   function dispose(){clearBridgePreview();bridgePreview.removeFromParent();clearElevatorVisuals();elevatorVisuals.removeFromParent();events.abort();worker?.terminate();for(const job of jobs.values())job.reject(Error('Editor closed'));jobs.clear();clearRoute();for(const m of [startMarker,endMarker])if(m){m.removeFromParent();m.material.map.dispose();m.material.dispose();}cancelAnimationFrame(dragFrame);pendingMove=null;surfaceIndex=null;overlay?.removeFromParent();overlay?.geometry.dispose();overlay?.material.dispose();outline?.removeFromParent();outline?.geometry.dispose();outline?.material.dispose();panel.remove();}
   const mayLeave=()=>(!dirty&&!draftStops) || confirm('Discard unsaved mesh edits?');
   panel.querySelector('[data-close]').onclick=()=>{if(!busy && mayLeave()){dispose();location.assign('/access');}};
@@ -679,11 +811,16 @@ export function mountNavmeshEditor(mapReady = Promise.resolve()) {
     const combined=selected.surface==='uncc' && selected.project==='Uncc_Navme';
     const requestedProfile=selected.profile || (row?navmeshProfile(row):'default');
     if(combined)row=meshes.find(item=>navmeshProfile(item)===requestedProfile && item.is_active!==false) || null;
-    const generatedOnly=!combined && !row && !selected.id && selected.surface==='uncc';
+    const generatedOnly=!row && (requestedProfile==='step_free' || (!combined && !selected.id && selected.surface==='uncc'));
     elevators=Array.isArray(row?.metadata?.elevators)?structuredClone(row.metadata.elevators):[];
     if(!row && !generatedOnly && !combined)throw Error('Selected upload could not be found.');
+    stairCuts=Array.isArray(row?.metadata?.stair_cuts)?row.metadata.stair_cuts:[];
     const selector=profileSelect=panel.querySelector('[data-profile]');
     selector.value=combined?requestedProfile:generatedOnly?(selected.profile||'default'):navmeshProfile(row);
+    if(selector.value==='step_free'){
+      generate.textContent='Generate from normal mesh';
+      generate.title='Use the latest saved stairs-allowed mesh and remove stairs. The normal mesh is unchanged.';
+    }
     for(const option of selector.options){
       option.disabled=false;
       if(option.disabled)option.textContent+=' · not uploaded';
@@ -711,35 +848,12 @@ export function mountNavmeshEditor(mapReady = Promise.resolve()) {
     };
     selector.disabled=false;
     if(!generatedOnly){
-      loadedMeshUrl=resolveMediaDisplayUrl(row)||row?.media_url;
-      if(combined){
-        if(row?.metadata?.mapset==='uncc-abc' && row.metadata.editor_published)loadedMeshUrl=row.media_url;
-        else {
-          const published=await fetch('/triple/profiles.json',{cache:'no-store'});
-          if(!published.ok)throw Error('Combined mesh profiles could not load ('+published.status+').');
-          const profile=(await published.json()).find(item=>item.id===requestedProfile);
-          if(!profile?.media_url)throw Error('No published combined mesh for '+requestedProfile+'.');
-          loadedMeshUrl=profile.media_url;elevators=profile.metadata?.elevators||[];
-        }
-      }
-      const response=await fetch(loadedMeshUrl,{cache:'no-store'});
-      if(!response.ok)throw Error('Could not download the '+(combined?'combined ':'')+'selected mesh (HTTP '+response.status+').');
-      if(response.headers.get('content-type')?.includes('text/html'))throw Error('The mesh URL returned a web page instead of navigation data.');
-      let bytes=new Uint8Array(await response.arrayBuffer());
-      if(bytes[0]===31 && bytes[1]===139)bytes=new Uint8Array(await new Response(new Blob([bytes]).stream().pipeThrough(new DecompressionStream('gzip'))).arrayBuffer());
-      await init();
-      savedBytes=bytes;
-    const mesh=importNavMesh(bytes).navMesh;
-      try{
-      links=elevatorLinks(mesh);
-      for(let i=0;i<mesh.getMaxTiles();i++){
-        const header=mesh.getTile(i).header();
-        if(header){clearance=header.walkableHeight();climb=header.walkableClimb();break;}
-      }
-      const [pos,idx]=getNavMeshPositionsAndIndices(mesh,65535);
-      triangles=[];
-      for(let i=0;i<idx.length;i+=3)triangles.push(idx.slice(i,i+3).map(k=>new THREE.Vector3().fromArray(pos,3*k)));
-      }finally{mesh.destroy();}
+      const source=await readProfile(row,selector.value);
+      if(events.signal.aborted)return;
+      loadedMeshUrl=source.url;savedBytes=source.bytes;
+      links=source.links;elevators=source.elevators;clearance=source.height;climb=source.step;
+      triangles=editableTriangles(source.positions,source.indices);
+      rememberSurface(savedBytes);
     } else {
       triangles=[];
       status.textContent='Reading the building surface…';
@@ -766,9 +880,9 @@ export function mountNavmeshEditor(mapReady = Promise.resolve()) {
     };
     drawMode.onchange=()=>{panel.querySelector('[data-plane-settings]').hidden=drawMode.value!=='space';prepareDrawing();};
     panel.querySelector('[data-pick-height]').onclick=()=>{if(busy)return;action.value='Pick drawing height';status.textContent='Click an existing floor to set the bridge height.';};
-    quality.onchange=()=>{invalidateRoute();dirty=true;setBusy(false);status.textContent='Generation quality changed. Generate again for building geometry, or Save to rebuild edits.';};
+    quality.onchange=()=>{if(exactSurface()){status.textContent='Grid size applies to new generation. Saved surfaces stay unchanged.';return;}invalidateRoute();dirty=true;setBusy(false);status.textContent='Grid size changed. Generate again or test the current edits before saving.';};
     wireframe.onchange=()=>applyWireframe(wireframe.checked);
-    generate.onclick=async()=>{if(busy)return;if(draftStops){status.textContent='Finish or cancel elevator stops before generating.';return;}history.push(triangles);setBusy(true);try{await generateMesh();}catch(error){status.textContent=error.message;}finally{if(!events.signal.aborted)setBusy(false);}};
+    generate.onclick=async()=>{if(busy)return;if(draftStops){status.textContent='Finish or cancel elevator stops before generating.';return;}setBusy(true);try{await generateMesh();}catch(error){status.textContent=error.message;}finally{if(!events.signal.aborted)setBusy(false);}};
     getMultisetAnchor().add(overlay,outline);repaint();
     applyWireframe(wireframe.checked);
     renderElevators();
@@ -791,13 +905,14 @@ export function mountNavmeshEditor(mapReady = Promise.resolve()) {
       const current=row&&(await fetchAllMedia({poiType:selected.project})).find(r=>String(r.id)===String(row.id));
       if(row && (!current || current.media_url!==row.media_url))throw Error('This mesh was replaced. Reopen it from Access.');
       const replacement={poi_type:selected.project,media_url:uploaded.publicUrl,media_type:profile==='step_free'?'navmesh_stepfree':'navmesh',mime_type:'application/octet-stream',label:profile==='step_free'?'Generated no-stairs mesh':'Generated normal mesh',is_active:true,metadata:{...current?.metadata,routing_profile:profile,compression:uploaded.compressed?'gzip':'none',original_file_name:file.name,elevators}};
+      if(profile==='default')replacement.metadata.stair_cuts=stairCuts;
       replacement.metadata.editor_published = true;
       if(selected.surface==='uncc' && selected.project==='Uncc_Navme')replacement.metadata.mapset='uncc-abc';
       const updated=row?await updateMediaRow(row.id,replacement,row.media_url,current.metadata?.route_scan_revision ?? null):await insertNavmeshRow(replacement);
       if(!updated?.length)throw Error('The mesh was not saved. Check project access and retry.');
       row=updated[0];dirty=false;
       sessionStorage.setItem('navme-edit-mesh',JSON.stringify({...selected,id:row.id,profile}));
-      savedBytes=bytes;loadedMeshUrl=row.media_url;history.length=0;status.textContent=(profile==='step_free'?'Without stairs':'Stairs allowed')+(sharedCampus?' mesh published to UNCC. Recalculate your route.':' mesh saved for this project.');
+      savedBytes=bytes;rememberSurface(bytes);loadedMeshUrl=row.media_url;history.length=0;status.textContent=(profile==='step_free'?'Without stairs':'Stairs allowed')+(sharedCampus?' mesh published to UNCC. Recalculate your route.':' mesh saved for this project.');
       showToast(status.textContent,'success');return true;
     }catch(e){status.textContent='Mesh save failed. '+e.message;showToast(status.textContent,'error');return false;}finally{if(!events.signal.aborted)setBusy(false);}
   };

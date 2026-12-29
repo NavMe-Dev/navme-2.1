@@ -571,11 +571,13 @@ async function goTo1(id,opts={}){
   if(mode===MODES.DOLLHOUSE&&!opts.fromDollhouse&&!['instant','transition.instant'].includes(opts.transition))
     return enterWalkthroughFromDollhouse(id,{...opts,queued:true});
   let kind=String(opts.transition||'fly').replace(/^transition\./,'');
-  kind=kind==='instant'||reduceMotion.matches?'instant':kind==='fade'?'fade':'fly';
+  // A guided preview or walkthrough explicitly requests movement between
+  // captures. Keep ordinary POI positioning and initial setup separate.
+  const routeFlight=Number.isInteger(opts.guidanceIndex) && opts.path?.length>1;
+  kind=routeFlight?'fly':kind==='instant'||reduceMotion.matches?'instant':kind==='fade'?'fade':'fly';
   const fromOther=mode!==MODES.INSIDE;
   if (fromOther && useVrPoses && !opts.worldRotation && !opts.rotation)
     opts = {...opts, rotation:{x:0,y:0}, zoom:opts.zoom ?? (EMBED?120:100)};
-  if(reduceMotion.matches&&kind==='fly')kind='fade';
   const T=kind==='instant'?0:Math.max(350,Math.min(800,Number(opts.transitionTime)||550));
   const rot=opts.worldRotation ? {...opts.worldRotation,y:panoYaw(opts.worldRotation.y,id)} : (opts.rotation||{});
   if(id===cur){if(rot.x!=null||rot.y!=null)await new Promise(resolve=>{let done=false;const finish=()=>{if(!done){done=true;resolve();}};viewer.lookAt(rot.x!=null?rot.x:viewer.getPitch(),rot.y!=null?rot.y:viewer.getYaw(),opts.zoom||undefined,kind==='instant'?false:600,finish);setTimeout(finish,750);});
@@ -653,7 +655,7 @@ async function goTo1(id,opts={}){
       });
       const arrivalWait=performance.now();if(!opts.control?.cancel)await destinationReady;st.arrivalWaitMs=Math.round(performance.now()-arrivalWait);done=true;st.surfaceFlight=true;
     }catch(error){if(turn)await turn.catch(()=>{});st.pathError=String(error.message||error);
-      if(opts.flightId){
+      if(opts.flightId || routeFlight){
         // Never replace a failed walking stretch with a jump to its end.
         transitioning=false;dirty=true;$('#tags').style.visibility='';
         throw error;
@@ -663,6 +665,10 @@ async function goTo1(id,opts={}){
   }
 
   if(!done){
+  if(routeFlight && !fromOther && cur>=0){
+    transitioning=false;dirty=true;$('#tags').style.visibility='';
+    throw Error(st.pathError || 'Could not start the scan flight.');
+  }
   // Keep the old panorama visible until the destination has actually rendered.
   const c=xfCanvas();let snap=fromOther?!!st.preview:false;
   if(!fromOther){snap=snapshot();if(!snap){await waitDrawn(0,350);snap=snapshot();}}

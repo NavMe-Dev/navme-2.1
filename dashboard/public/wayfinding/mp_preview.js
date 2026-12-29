@@ -1095,7 +1095,7 @@ function wfDbg(level, source, message, meta) {
   const RT_STAIR_MIN_GRADE = 0.25;
 
   // NavMe Z-up {x=east,y=north,z=up} → Matterport Y-up
-  function rtToMp(p) { return { x: +p.x, y: +(p.z || 0), z: -(+p.y) }; }
+  const {rtToMp,rtNearestSweep,rtFramedSweep,planScanRoute,routeSweeps,addDistanceStops,removeOpeningBacktrack,savedScanRouteKey}=globalThis.NavmeScanPlanner;
 
   function savedScan(sweeps,id){
     if(id==null)return null;
@@ -1422,57 +1422,9 @@ function wfDbg(level, source, message, meta) {
     return parseSweepEntries(entries);
   }
 
-  function rtFramedSweep(rtSweeps, anchor, look) {
-    // POI markers can sit slightly above or below the landing's camera height.
-    // Prefer that local level before the general ground-to-camera height range,
-    // which otherwise rejects a nearby landing and selects a higher stair scan.
-    const localLevel = rtSweeps.filter(sw => Math.abs(sw.position.y-anchor.y) <= 0.8
-      && Math.hypot(sw.position.x-anchor.x, sw.position.z-anchor.z) <= 3);
-    const nearest = localLevel.length
-      ? localLevel.reduce((best, sw) => !best ||
-          Math.hypot(sw.position.x-anchor.x, sw.position.z-anchor.z) <
-          Math.hypot(best.position.x-anchor.x, best.position.z-anchor.z) ? sw : best, null)
-      : rtNearestSweep(rtSweeps, anchor);
-    if (!nearest || !look) return nearest;
-    const distance = p => Math.hypot(p.position.x-look.x, p.position.z-look.z);
-    // Keep an already usable close view. Only step back when almost on the POI.
-    if (distance(nearest) >= 1.2) return nearest;
-    const linked = new Set((nearest.neighbours || []).map(String));
-    let best = nearest, bestScore = Infinity;
-    for (const sw of rtSweeps) {
-      if (!linked.has(String(sw.sid)) || Math.abs(sw.position.y-nearest.position.y) > 0.8) continue;
-      const d = distance(sw);
-      const step = Math.hypot(sw.position.x-nearest.position.x, sw.position.z-nearest.position.z);
-      // A small local stand-back, never a distant scan across the room.
-      if (d < 1.2 || d > 3 || step > 2.5) continue;
-      const score = Math.abs(d-1.8) + step*0.2;
-      if (score < bestScore) { best = sw; bestScore = score; }
-    }
-    return best;
-  }
-
   function rtDist3(a, b) {
     const dx = a.position.x - b.position.x, dy = a.position.y - b.position.y, dz = a.position.z - b.position.z;
     return Math.sqrt(dx*dx + dy*dy + dz*dz);
-  }
-
-  function rtNearestSweep(rtSweeps, p) {
-    let best = null, bestD = Infinity;
-    for (const s of rtSweeps) {
-      const rise = s.position.y - p.y;
-      if (rise < -0.3 || rise > 2.8) continue;
-      const dx = s.position.x - p.x, dz = s.position.z - p.z;
-      const d = Math.sqrt(dx*dx + dz*dz);
-      if (d < bestD) { bestD = d; best = s; }
-    }
-    if (best) return best;
-    bestD = Infinity;
-    for (const s of rtSweeps) {
-      const dx = s.position.x - p.x, dy = s.position.y - p.y, dz = s.position.z - p.z;
-      const d = Math.sqrt(dx*dx + dz*dz) + Math.abs(dy) * 0.15;
-      if (d < bestD) { bestD = d; best = s; }
-    }
-    return best;
   }
 
   function rtIsLevelChange(ay, by, ax, az, bx, bz) {
@@ -1746,280 +1698,6 @@ function wfDbg(level, source, message, meta) {
     return orderedIdx.map(i => pts[i]);
   }
 
-  // Build stops in distance order along the actual walking path. A nearby scan
-  // in another corridor is ineligible when reaching it would require a detour.
-  function navmeRouteStops(points, sweeps, canReach, instructions=[], strictStepFree=false, elevatorLinks=[]) {
-    const maxLeg = 18, corridorWidth = 2;
-    const path = [points[0]], distances = [0], bends = [];
-    for (const p of points.slice(1)) {
-      const a = path.at(-1), length = Math.hypot(p.x-a.x,p.y-a.y,p.z-a.z);
-      if (length < .01) continue;
-      path.push(p); distances.push(distances.at(-1)+length);
-    }
-    if (path.length < 2) return {nodes:[], ground:path};
-    for (let i=1; i<path.length-1; i++) {
-      const a=path[i-1], b=path[i], c=path[i+1];
-      const x=b.x-a.x, y=b.y-a.y, u=c.x-b.x, w=c.y-b.y;
-      if (Math.hypot(x,y)<.01 || Math.hypot(u,w)<.01) continue;
-      const angle=Math.atan2(x*w-y*u,x*u+y*w)*180/Math.PI;
-      if (Math.abs(angle)<20) continue;
-      // Match guidance's +20-degree classification bias at the same vertex.
-      if (Math.abs(angle)+20>=20) bends.push(distances[i]);
-    }
-    const candidates=[];
-    // Only nearby scans can pass the eight-metre corridor test below.
-    const cells=new Map(), size=16;
-    for(const sw of sweeps){
-      const key=Math.floor(sw.position.x/size)+','+Math.floor(-sw.position.z/size);
-      if(!cells.has(key))cells.set(key,[]);
-      cells.get(key).push(sw);
-    }
-    function nearby(a,b){
-      const loX=Math.floor((Math.min(a.x,b.x)-8)/size), hiX=Math.floor((Math.max(a.x,b.x)+8)/size);
-      const loY=Math.floor((Math.min(a.y,b.y)-8)/size), hiY=Math.floor((Math.max(a.y,b.y)+8)/size);
-      if((hiX-loX+1)*(hiY-loY+1)>cells.size)return sweeps;
-      const found=[];
-      for(let x=loX;x<=hiX;x++)for(let y=loY;y<=hiY;y++){
-        const cell=cells.get(x+','+y);
-        if(cell)found.push(...cell);
-      }
-      return found;
-    }
-    for (let i=1; i<path.length; i++) {
-      const a=path[i-1], b=path[i], dx=b.x-a.x, dy=b.y-a.y, dz=b.z-a.z;
-      const horizontal=dx*dx+dy*dy;
-      for (const sw of nearby(a,b)) {
-        const {x,y:eye,z}=sw.position;
-        const t=horizontal ? Math.max(0,Math.min(1,((x-a.x)*dx+(-z-a.y)*dy)/horizontal)) : 0;
-        const foot={x:a.x+t*dx,y:a.y+t*dy,z:a.z+t*dz};
-        const offset=Math.hypot(x-foot.x,-z-foot.y);
-        const endpoint=(i===1 && t===0)||(i===path.length-1 && t===1);
-        if(offset>(endpoint?5:8) || eye-foot.z< -1.2 || eye-foot.z>2.8)continue;
-        candidates.push({sw,foot,offset,at:distances[i-1]+t*(distances[i]-distances[i-1])});
-      }
-    }
-    function pick(target,min,max,exclude=[],endpoint=false,preferred=null,maxOffset=corridorWidth) {
-      const score=c=>Math.hypot(c.at-target,c.offset*1.5);
-      const eligible=candidates.filter(c=>c.at>=min && c.at<=max && (endpoint || c.offset<=maxOffset) && !exclude.includes(c.sw.sid));
-      const matches=c=>preferred!=null && [c.sw.sid,c.sw.matterport_id,...(c.sw.aliases||[])].some(id=>id!=null && String(id)===String(preferred));
-      eligible.sort((a,b)=>Number(matches(b))-Number(matches(a)) || score(a)-score(b));
-      for(const c of eligible) {
-        if(c.reachable==null)c.reachable=canReach(c);
-        if(c.reachable)return c;
-      }
-      return null;
-    }
-    function onPath(at) {
-      let i=1;
-      while(i<path.length-1 && distances[i]<at)i++;
-      const t=(at-distances[i-1])/(distances[i]-distances[i-1]);
-      const a=path[i-1],b=path[i];
-      return {at,foot:{x:a.x+t*(b.x-a.x),y:a.y+t*(b.y-a.y),z:a.z+t*(b.z-a.z)}};
-    }
-    // Guidance carries the original Recast vertex, including stair and entrance
-    // instructions that have no horizontal bend. Keep distinct visits on loops.
-    const instructionAt=new Map();
-    for(const step of instructions){
-      if(!step || step.type==="walk")continue;
-      const ctx=step.image_context;
-      const point=points[ctx?.path_index ?? step.i] || step.pt ||
-        (step.point && {x:step.point.x,y:-step.point.z,z:step.point.y});
-      if(!point)continue;
-      const sourceIndex=ctx?.path_index ?? step.i;
-      let index=Number.isInteger(sourceIndex)?path.indexOf(points[sourceIndex]):-1;
-      if(index<0)index=path.findIndex(p=>Math.hypot(p.x-point.x,p.y-point.y,p.z-point.z)<.02);
-      if(index>=0)instructionAt.set(distances[index],step);
-    }
-    // Both ends of every elevator connection are mandatory photographed stops.
-    // Match in route order so the same logic works for upward and downward rides.
-    const elevatorLandings=new Map();
-    const nearLanding=(p,q)=>Math.hypot(p.x-q.x,p.y+q.z,p.z-q.y)<.65;
-    for(let j=1;j<path.length;j++){
-      if(!elevatorLinks.some(l=>(nearLanding(path[j-1],l.from)&&nearLanding(path[j],l.to))
-        ||(nearLanding(path[j-1],l.to)&&nearLanding(path[j],l.from))))continue;
-      elevatorLandings.set(distances[j-1],path[j-1]);
-      elevatorLandings.set(distances[j],path[j]);
-    }
-    function landingScan(at,foot){
-      const eligible=sweeps.map(sw=>({sw,foot,at,
-        offset:Math.hypot(sw.position.x-foot.x,-sw.position.z-foot.y)}))
-        .filter(c=>c.offset<=6 && Math.abs((c.sw.landing||c.sw.position).y-foot.z)<=.65)
-        .sort((a,b)=>a.offset-b.offset);
-      return eligible.find(canReach)||null;
-    }
-    const length=distances.at(-1),stops=[];
-    // A short lobby approach can fit entirely inside the usual 18 m leg.
-    // Schedule a photograph before the shaft, even on a gently rounded turn.
-    const approachStops=[];
-    for(let i=1;i<path.length;i++){
-      const p=path[i];
-      if(Math.abs(p.z-path[0].z)>1.5)break;
-      if(Math.hypot(p.x-176.5,p.y-22.9)>4)continue;
-      if(distances[i]>=8 && distances[i]<=30 && (strictStepFree || Math.hypot(path.at(-1).x-176.5,path.at(-1).y-22.9)<4)){
-        const mid=distances[i]/2;
-        if(!bends.some(d=>Math.abs(d-mid)<2))approachStops.push(mid);
-      }
-      break;
-    }
-    const guided=[...instructionAt.keys()];
-    const targets=[...new Set([0,...approachStops,...bends.filter(d=>guided.every(g=>Math.abs(g-d)>.8)),...guided,...elevatorLandings.keys(),length])].sort((a,b)=>a-b);
-    for(let i=0;i<targets.length;i++) {
-      const t=targets[i], endpoint=i===0 || i===targets.length-1;
-      const lo=i?Math.max((targets[i-1]+t)/2,t-4):0;
-      const hi=i+1<targets.length?Math.min((targets[i+1]+t)/2,t+4):length;
-      const landing=elevatorLandings.get(t);
-      const step=instructionAt.get(t)||(landing?{type:'elevator'}:null);
-      const pauseAtBend=bends.some(at=>Math.abs(at-t)<.001);
-      const c=landing?landingScan(t,landing):pick(t,lo,hi,[],endpoint,step?.sweep ?? step?.image_context?.sweep_candidate);
-      if((step || pauseAtBend) && c && c.sw.sid===stops.at(-1)?.sw?.sid){stops.at(-1).instruction=true;continue;}
-      if(c && c.sw.sid!==stops.at(-1)?.sw?.sid)stops.push({...c,instruction:!!step || pauseAtBend});
-      else if(!endpoint && (!c || Math.abs(stops.at(-1).at-t)>1))stops.push({...onPath(t),instruction:!!step || pauseAtBend});
-      else if(!c && endpoint && !strictStepFree){
-        // The tour must enter and finish at a real photograph.
-        const sw=rtNearestSweep(sweeps,rtToMp(path[i===0?0:path.length-1]));
-        if(sw)stops.push({...onPath(t),sw,instruction:!!step});
-      }
-      else if(!c && endpoint)stops.push({...onPath(t),instruction:!!step});
-    }
-    function split(a,b) {
-      if(b.at-a.at<=maxLeg)return [];
-      const middle=(a.at+b.at)/2;
-      const c=pick(middle,a.at+1,b.at-1,[a.sw?.sid,b.sw?.sid],false,null,strictStepFree?2:8) || onPath(middle);
-      return [...split(a,c),c,...split(c,b)];
-    }
-    const ordered=[];
-    for(const stop of stops){
-      if(ordered.length)ordered.push(...split(ordered.at(-1),stop));
-      ordered.push(stop);
-    }
-    function inspectionScan(stop){
-      const p=stop.foot;
-      const nearby=sweeps.map(sw=>({sw,foot:p,offset:Math.hypot(sw.position.x-p.x,-sw.position.z-p.y)}))
-        .filter(c=>c.offset<=(strictStepFree?2:18) && c.sw.position.y-p.z>=-1.2 && c.sw.position.y-p.z<=2.8)
-        .sort((a,b)=>a.offset-b.offset);
-      return nearby.find(canReach)?.sw.sid;
-    }
-    const ground=[], nodes=[];
-    let vertex=0;
-    for(const c of ordered){
-      while(vertex<path.length && distances[vertex]<c.at-.001)ground.push(path[vertex++]);
-      if(vertex<path.length && Math.abs(distances[vertex]-c.at)<=.001)vertex++;
-      if(c.sw){
-        const {x,y,z}=c.sw.position;
-        nodes.push({id:c.sw.sid,x,y:-z,z:y,routeIndex:ground.length,instruction:!!c.instruction});
-      }
-      const photoId=!c.sw && c.instruction?inspectionScan(c):undefined;
-      ground.push({...c.foot,scanId:c.sw?.sid,pause:!c.sw,holdMs:c.instruction?1400:300,photoId});
-    }
-    return {nodes,ground};
-  }
-
-  // Fill long camera legs after applying route edits. Search along the actual
-  // walking polyline so bends do not hide photos far from the endpoint chord.
-  function addDistanceStops(nodes,ground,sweeps,excluded,stepFree){
-    const spacing=20.1168;
-    const reserved=new Set(nodes.map(n=>String(n.id)));
-    const result=[],insertions=new Map();
-    for(const end of nodes){
-      const start=result.at(-1);
-      if(start && end.routeIndex>start.routeIndex && Math.hypot(end.x-start.x,end.y-start.y,end.z-start.z)>spacing){
-        const path=[start,...ground.slice(start.routeIndex+1,end.routeIndex),end];
-        let travelled=0,target=spacing;
-        for(let i=1;i<path.length;i++){
-          const a=path[i-1],b=path[i],dx=b.x-a.x,dy=b.y-a.y,dz=b.z-a.z,length=Math.hypot(dx,dy,dz);
-          let lastAlong=0;
-          while(target<=travelled+length && length>0){
-            const t=(target-travelled)/length;
-            target+=spacing/3;
-            const foot={x:a.x+t*dx,y:a.y+t*dy,z:a.z+t*dz};
-            const previous=result.at(-1);
-            if(Math.hypot(foot.x-previous.x,foot.y-previous.y)<spacing*.78 ||
-               Math.hypot(foot.x-end.x,foot.y-end.y)<spacing*.4)continue;
-            const candidates=[];
-            for(const sw of sweeps){
-              const id=String(sw.sid),p=sw.landing||sw.position,offset=Math.hypot(p.x-foot.x,-p.z-foot.y);
-              if(offset>(stepFree?2:15) || reserved.has(id) || excluded?.has(id) || Math.abs(p.y-foot.z)>(stepFree ? .65 : 2.8))continue;
-              // A nearby panorama may be behind the last stop or past the bend.
-              const along=((p.x-a.x)*dx+(-p.z-a.y)*dy+(p.y-a.z)*dz)/length;
-              if(along<=lastAlong || along>=length)continue;
-              candidates.push({sw,offset,along});
-            }
-            candidates.sort((u,v)=>u.offset-v.offset);
-            for(const {sw,offset,along} of candidates){
-              const p=sw.landing||sw.position;
-              // Validate the scan against the interpolated route elevation.
-              const anchor=rtToMp(foot);
-              if(Math.abs(anchor.y-p.y)>(stepFree ? .65 : 1))continue;
-              const link=window.WFNavmeshRoute.route(anchor,p,{shape:false});
-              if(!link.ok || link.partial || link.end_gap_m>.75 || link.start_gap_m>.75 || link.length_m>offset+2)continue;
-              const index=start.routeIndex+i;
-              const node={id:sw.sid,x:p.x,y:-p.z,z:p.y,routeIndex:index,instruction:false};
-              result.push(node);
-              lastAlong=along;
-              if(!insertions.has(index))insertions.set(index,[]);
-              insertions.get(index).push({node,point:{...foot,scanId:sw.sid,photoId:sw.sid,pause:true,holdMs:350}});
-              reserved.add(String(sw.sid));
-              break;
-            }
-          }
-          travelled+=length;
-        }
-      }
-      result.push(end);
-    }
-    if(!insertions.size)return;
-    const rebuilt=[],indices=[];
-    for(let i=0;i<ground.length;i++){
-      for(const {node,point} of insertions.get(i)||[]){
-        node.routeIndex=rebuilt.length;
-        rebuilt.push(point);
-      }
-      indices[i]=rebuilt.length;
-      rebuilt.push(ground[i]);
-    }
-    for(const n of nodes)n.routeIndex=indices[n.routeIndex];
-    ground.splice(0,ground.length,...rebuilt);
-    nodes.splice(0,nodes.length,...result);
-  }
-
-  function removeOpeningBacktrack(nodes,ground,router){
-    while(nodes.length>2){
-      const [start,near,next]=nodes;
-      const ax=near.x-start.x,ay=near.y-start.y;
-      const bx=next.x-near.x,by=next.y-near.y;
-      const first=Math.hypot(ax,ay),second=Math.hypot(bx,by);
-      if(first>8 || second<.1 || Math.abs(near.z-start.z)>.75 ||
-         Math.abs(next.z-start.z)>Math.max(.75,second*.12) ||
-         (first>.05 && (ax*bx+ay*by)/(first*second)>-.7))break;
-      const direct=Math.hypot(next.x-start.x,next.y-start.y,next.z-start.z);
-      const link=router.route({x:start.x,y:start.z,z:-start.y},
-        {x:next.x,y:next.z,z:-next.y},{shape:false});
-      if(!link.ok || link.partial || link.start_gap_m>.5 || link.end_gap_m>.5 ||
-         link.length_m>direct+1)break;
-      for(let j=start.routeIndex+1;j<next.routeIndex;j++){
-        const point=ground[j];
-        if(!point)continue;
-        delete point.scanId;delete point.photoId;delete point.holdMs;
-        point.pause=false;
-      }
-      nodes.splice(1,1);
-    }
-  }
-
-  function savedScanRouteKey(slug, model, route) {
-    const profile = route.routing_profile === 'step_free' || route._stepFree ? 'step_free' : 'default';
-    const points = route.navPath || route.smoothed || route.nodes || [];
-    // Bind to the directed walking path, not its auto-generated camera stops.
-    // Geometry changes intentionally require a new edit, preventing old stops
-    // from carrying visitors onto a different mesh route.
-    const geometry = JSON.stringify(points.map(p => [p.x,p.y,p.z || 0]));
-    let hash = 2166136261;
-    for (let i=0;i<geometry.length;i++) hash = Math.imul(hash ^ geometry.charCodeAt(i),16777619);
-    return 'navme-route-scans:v2:' + JSON.stringify([slug,model,profile,
-      route._fromPoi?.id || null,route._toPoi?.id || route.toPoi || null,
-      points.length,(hash >>> 0).toString(16)]);
-  }
-
   async function editPreviewScans(nodes, scans, route, sdk) {
     if (!navmeTourUrl) return;
     const slug = window.WF?.building?.slug || new URLSearchParams(location.search).get('b');
@@ -2031,8 +1709,8 @@ function wfDbg(level, source, message, meta) {
       try { copies = await window.WFNav.refreshRouteScanCopies(slug,profile); }
       catch (error) { console.warn('[Scanpoints] Using last loaded saved stops:',error.message); }
     }
-    const {readCombinedScans}=await import('/combined-scanpoints.js?v=publish-local2');
-    const combined=await readCombinedScans(key);
+    const {readCombinedScans}=await import('/combined-scanpoints.js?v=route-pair3');
+    const combined=await readCombinedScans(key,{publishLocal:false});
     let saved = copies[key] || copies[legacyKey];
     // Minor path differences across deployments can change the geometry hash.
     // Reuse only an unambiguous edit for the same directed POIs and profile,
@@ -2074,10 +1752,12 @@ function wfDbg(level, source, message, meta) {
     const editor = new URLSearchParams(location.search).has('editScans');
     if (!editor && !Object.keys(saved).length) return;
     const byId = new Map(scans.map(s=>[String(s.sid),s]));
+    const planner=globalThis.NavmeScanPlanner;
+    const positions=usesNavmeRoutes() && route.source==='navmesh'
+      ? planner.routeScanPositions(tourGroundPath,scans) : null;
     const original = nodes.map(n=>String(n.id));
     const baseGround=tourGroundPath;
-    // The mesh defines walking directions. A preview stop is an authored camera
-    // position and may stand back from the route for a better view.
+    // Keep the walking path independent from the selected photographs.
     function cameraAnchor(id,hint){
       const scan=byId.get(String(id));
       if(!scan)return hint;
@@ -2122,6 +1802,13 @@ function wfDbg(level, source, message, meta) {
       const sources=stops.filter(stop=>stop.source!==null);
       return sources.length===nodes.length && new Set(sources.map(stop=>stop.source)).size===nodes.length &&
         stops[0]?.source===0 && stops.at(-1)?.source===nodes.length-1 ? stops:defaults;
+    }
+    // Both pair-level and geometry-specific saves can refer to an older
+    // route. Check the photos before they can replace the automatic stops.
+    if(positions && Object.keys(saved).length &&
+       !planner.matchesScanRoute(saved.version===2?saved.stops:readStops(saved),positions)){
+      if(!editor)return;
+      saved={};
     }
     const replaced = new Set((saved.replacedIds || []).map(String));
     function excludedScans(stops){
@@ -2267,9 +1954,12 @@ function wfDbg(level, source, message, meta) {
       }
       async function persist(){
         if(draft.some(stop=>stop.id===null))throw Error('Choose a scan for the new point first.');
+        if(positions && !planner.matchesScanRoute(draft,positions)){
+          throw Error('Choose nearby scans in walking order on this route.');
+        }
         const copy=serialize(), value=JSON.stringify(copy);
         if(value===persisted)return;
-        const {saveRouteScans}=await import('/combined-scanpoints.js');
+        const {saveRouteScans}=await import('/combined-scanpoints.js?v=route-pair3');
         copy.savedAt=Date.now();
         await saveRouteScans(slug,key,copy,route.routing_profile==='step_free'||route._stepFree?'step_free':'default');
         saved=copy;persisted=value;
@@ -2383,12 +2073,7 @@ function wfDbg(level, source, message, meta) {
     if (pts.length < 2) return;
 
     const allSweeps=await rtReadSweeps(sdk);
-    // These captures are on the library entrance spur. Their distance from
-    // the through sidewalk is within the normal intermediate-scan radius.
-    const library='triple-atkins-library-entrance';
-    const visitsLibrary=[route._fromPoi,route._toPoi].some(p=>String(p?.id)===library);
-    const entranceIds=new Set(['83','111','333','345','804','883','1011','1036','1474','1624','1655','1859','1976','2389','2636','3251','3277','3339','3410']);
-    const rtSweeps=visitsLibrary?allSweeps:allSweeps.filter(s=>!entranceIds.has(String(s.sid)));
+    const rtSweeps=routeSweeps(allSweeps,route);
     if (!rtSweeps.length) {
       console.warn("[MpPreview] Sweep data unavailable — cannot compute tour route from navPath");
       return;
@@ -2419,62 +2104,10 @@ function wfDbg(level, source, message, meta) {
     const startId=route._fromPoi?.id ?? routeStartPoiId;
     const endId=route._toPoi?.id ?? routeDestinationPoiId;
     let nodes=[];
-    if (usesNavmeRoutes() && route.source === "navmesh") {
+    const plannedOnMesh=usesNavmeRoutes() && route.source==="navmesh";
+    if (plannedOnMesh) {
       const stepFree = route.routing_profile === 'step_free' || route._stepFree === true;
-      let cameraPoints=pts;
-      let instructions=tourNavSteps.length?tourNavSteps:(route.instructions || route.steps || []);
-      const origin=endpointScan(startId);
-      const liftArea=p=>Math.hypot(p.x-176.5,p.y-22.9)<4;
-      const boarding=pts.findIndex((p,i)=>i>0 && liftArea(p) &&
-        Math.abs(p.z-pts[0].z)<1.5 && Math.hypot(p.x-pts[0].x,p.y-pts[0].y)<=25);
-      const liftApproach=boarding>0 && (stepFree || liftArea(pts.at(-1)));
-      if(origin && liftApproach){
-        const start=origin.landing||origin.position;
-        const link=window.WFNavmeshRoute.route(start,rtToMp(pts[0]),{shape:true});
-        if(link.ok && !link.partial && link.start_gap_m<=1 && link.end_gap_m<=.5){
-          const prefix=link.path.slice(0,-1).map(p=>({x:p.x,y:-p.z,z:p.y}));
-          cameraPoints=prefix.concat(pts);
-          instructions=instructions.map(step=>{
-            const i=step.image_context?.path_index ?? step.i;
-            return Number.isInteger(i)?{...step,i:i+prefix.length,image_context:{...step.image_context,path_index:i+prefix.length}}:step;
-          });
-        }
-      } else if(origin){
-        // Join the outgoing corridor from the photographed start. Routing via
-        // the POI pin first can send the camera behind the selected viewpoint.
-        const start=origin.position;
-        let at=0;
-        for(let i=1;i<pts.length;i++){
-          const a=pts[i-1],b=pts[i],length=Math.hypot(b.x-a.x,b.y-a.y,b.z-a.z);
-          if(!length)continue;
-          const t=Math.min(1,(20-at)/length);
-          const join={x:a.x+t*(b.x-a.x),y:a.y+t*(b.y-a.y),z:a.z+t*(b.z-a.z)};
-          if(at+length<20 && i<pts.length-1){at+=length;continue;}
-          // Preserve vertical connectors and the selected routing profile.
-          if(pts.slice(0,i).some(p=>Math.abs(p.z-join.z)>1.5))break;
-          const link=window.WFNavmeshRoute.route(start,rtToMp(join),{shape:false});
-          if(link.ok && !link.partial && link.start_gap_m<=1 && link.end_gap_m<=.5 && link.path.length>=2){
-            cameraPoints=link.path.map(p=>({x:p.x,y:-p.z,z:p.y})).concat(pts.slice(t===1?i+1:i));
-            instructions=instructions.flatMap(step=>{
-              const original=pts[step.image_context?.path_index ?? step.i];
-              if(!original)return [step];
-              const index=cameraPoints.indexOf(original);
-              return index<0?[]:[{...step,i:index,image_context:{...step.image_context,path_index:index}}];
-            });
-          }
-          break;
-        }
-      }
-      const plan=navmeRouteStops(cameraPoints,rtSweeps,c=>{
-        const foot=rtToMp(c.foot), scan=c.sw.landing||c.sw.position;
-        // Check the actual scan landing on the selected mesh. Flattening
-        // the height lets a scan on an overlapping stair flight pass.
-        if(Math.abs(scan.y-foot.y)>(stepFree ? .65 : 1))return false;
-        const link=window.WFNavmeshRoute.route(foot,scan,{shape:false});
-        return link.ok && !link.partial && link.start_gap_m<=.5 && link.end_gap_m<=.5 &&
-          link.length_m<=c.offset+.75;
-      },instructions,stepFree,
-        stepFree?(window.WFNavmeshRoute?.getElevatorLinks?.()||[]):[]);
+      const plan=planScanRoute(pts,rtSweeps,window.WFNavmeshRoute,stepFree,null,tourNavSteps.length?tourNavSteps:(route.instructions || route.steps || []));
       nodes=plan.nodes; tourGroundPath=plan.ground;
     } else {
       const keyPts = rtSampleKeyPoints(pts, 22, 5, 40);
@@ -2493,9 +2126,9 @@ function wfDbg(level, source, message, meta) {
       tourGroundPath = route.source === "navmesh" ? pts : [];
     }
     if (!nodes.length) return;
-    // Use the authored viewing scan, including its stand-back position, at both
-    // ends. Native NavMe IDs may differ from saved Matterport sweep IDs.
+    // Stand-back POI views belong to browsing, not a mesh-planned walk.
     function applyEndpointViews(){
+    if(plannedOnMesh)return;
     for (const [poiId,index] of [[startId,0],[endId,nodes.length-1]]) {
       const sw=endpointScan(poiId);
       if(!sw)continue;
@@ -2521,14 +2154,14 @@ function wfDbg(level, source, message, meta) {
       if(seen.has(id))return false;
       seen.add(id);return true;
     });
-    const excluded=await editPreviewScans(nodes,allSweeps,route,sdk);
+    const excluded=await editPreviewScans(nodes,plannedOnMesh?rtSweeps:allSweeps,route,sdk);
     excludedPreviewScans=Array.from(excluded||[]);
     // Automatic endpoint framing and spacing must not rewrite an authored route.
     if (!excluded?.authored) applyEndpointViews();
     if(!excluded?.authored && navmeTourUrl && route.source==='navmesh'){
-      addDistanceStops(nodes,tourGroundPath,rtSweeps,excluded,route.routing_profile==='step_free'||route._stepFree===true);
+      addDistanceStops(nodes,tourGroundPath,rtSweeps,excluded,route.routing_profile==='step_free'||route._stepFree===true,window.WFNavmeshRoute);
     }
-    if(!excluded?.authored && navmeTourUrl && endpointScan(startId)){
+    if(!excluded?.authored && navmeTourUrl && (plannedOnMesh || endpointScan(startId))){
       removeOpeningBacktrack(nodes,tourGroundPath,window.WFNavmeshRoute);
     }
     if(route._stepFree || route.routing_profile==='step_free'){
@@ -4006,6 +3639,7 @@ function wfDbg(level, source, message, meta) {
     options={...options,guidanceIndex:i};
     // During the preview introduction stepI already names the next stop.
     const from = options.fromIndex ?? (i === stepI && i > 0 && lastConfirmedSweep === sweepIds[i-1] ? i-1 : stepI);
+    // Mesh warnings inform scan selection only. Every selected leg uses the dolly.
     if(playing && previewBudget?.legs[i])options={...options,
       playbackRate:previewBudget.rate * previewSpeed,plannedVisits:previewBudget.legs[i].visits,nextPhoto:ids[i+1],previewFlightMs:previewBudget.legs[i].moveMs,previewTurnMs:previewBudget.legs[i].turnMs / previewSpeed};
     if (from === i) return options;
@@ -4207,8 +3841,7 @@ function wfDbg(level, source, message, meta) {
       // Both renderers visit the same ordered stops selected from the route.
       for (let i=stepI; i<sweepIds.length; i++) {
         if (!(await waitForPlayback(run))) return;
-        const canGlide=navmeTourUrl && previewBudget && mpSdk.Sweep.controlFlight &&
-          !matchMedia('(prefers-reduced-motion: reduce)').matches;
+        const canGlide=navmeTourUrl && previewBudget && mpSdk.Sweep.controlFlight;
         const end=canGlide?previewBudget.walkEnd(sweepIds,i):i;
         const useDolly=canGlide && (end>i || previewBudget.legs[i]?.liftPlan || previewBudget.legs[i]?.elevator);
         const ok = useDolly ? await glideThrough(i,end,run) : await moveTo(i,run);
@@ -4298,7 +3931,7 @@ function wfDbg(level, source, message, meta) {
           return {path:options.path||sweepIds.slice(j,j+2),scanStops:options.scanStops,ground:options.ground};
         }),excludedPreviewScans);}catch(error){console.warn('Preview timing unavailable',error);previewPreparing=false;setStatus('Preview timing could not load. Please retry.',true);return;}
       }
-      const {planPreview,previewCountdown,walkEnd}=await import('/preview-schedule.mjs?v=dolly5');
+      const {planPreview,previewCountdown,walkEnd}=await import('/preview-schedule.mjs?v=dolly-all1');
       const rawLegs=[];
       for(let i=1;i<sweepIds.length;i++){
         const options=navmeLegOptions(i,{fromIndex:i-1});
@@ -6197,7 +5830,7 @@ function wfDbg(level, source, message, meta) {
       try {
         await mpSdk.Sweep.moveTo(id, legOptions);
       } catch (e1) {
-        if(legOptions.liftRide)throw e1;
+        if(navmeTourUrl || legOptions.liftRide)throw e1;
         await mpSdk.Sweep.moveTo(id, { transition: (tr && tr.FLY) || "transition.fly", transitionTime: tFly });
       }
     } catch (e2) {

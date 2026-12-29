@@ -17,233 +17,254 @@
   // Round only measured bends in the original walkable polyline.
   function centerPath(query, path, measurements) {
     if (path.length < 2 || typeof query.raycast !== 'function') return path;
-    const length = (a,b) => Math.hypot(b.x-a.x,b.z-a.z);
-    const mix = (a,b,t) => ({x:a.x+(b.x-a.x)*t,y:a.y+(b.y-a.y)*t,z:a.z+(b.z-a.z)*t});
-    const snap = p => {
-      const n=query.findClosestPoint(p,{halfExtents:{x:.15,y:.3,z:.15}});
-      return n.success && n.polyRef && Math.abs(n.point.y-p.y)<.25 && length(n.point,p)<.12 ? n : null;
-    };
-    // Detour rays are horizontal. Check surface height as well so a shortcut
-    // cannot terminate on a different storey at the same XZ coordinate.
-    const roadGrade=(a,b)=>Math.abs(a.y-b.y)<=.15+.12*length(a,b);
-    function reaches(hit,start,end){
-      if(!hit.success || hit.t<1)return false;
-      if(start.polyRef===end.polyRef)return true;
-      let ref=hit.path?.at(-1);
-      if(!ref){
-        if(Math.abs(start.point.y-end.point.y)<.25)return true;
-        const move=query.moveAlongSurface(start.polyRef,start.point,end.point);
-        if(!move.success || length(move.resultPosition,end.point)>.1)return false;
-        ref=move.visited.at(-1);
+    const distance=(a,b)=>Math.hypot(b.x-a.x,b.z-a.z);
+    const mix=(a,b,t)=>({x:a.x+(b.x-a.x)*t,y:a.y+(b.y-a.y)*t,z:a.z+(b.z-a.z)*t});
+    const grade=(a,b)=>Math.abs(a.y-b.y)<=.10+.16*distance(a,b);
+    const refs=new WeakMap();
+    function locate(p) {
+      if(!refs.has(p)){
+        const n=query.findClosestPoint(p,{halfExtents:{x:.12,y:.45,z:.12}});
+        refs.set(p,n.success && n.polyRef && distance(n.point,p)<.025 && Math.abs(n.point.y-p.y)<.4?n:null);
       }
-      if(ref===end.polyRef)return true;
-      // At a shared edge Detour can stop in the adjacent polygon. Verify
-      // its sampled height so an overlapping floor cannot pass the test.
-      const height=ref && query.getPolyHeight(ref,end.point);
-      return height?.success && Math.abs(height.height-end.point.y)<.12;
+      return refs.get(p);
+    }
+    // Detour rays test XZ only. Also verify the connected surface at the
+    // destination, since a gallery can overlap another floor in plan view.
+    function visible(a,b) {
+      if(!a || !b)return false;
+      if(a.polyRef===b.polyRef)return true;
+      const hit=query.raycast(a.polyRef,a.point,b.point);
+      if(!hit.success || hit.t<.99999)return false;
+      if(Math.abs(a.point.y-b.point.y)<.12)return true;
+      const move=query.moveAlongSurface(a.polyRef,a.point,b.point);
+      if(!move.success || distance(move.resultPosition,b.point)>.025)return false;
+      const ref=move.visited.at(-1);
+      if(ref===b.polyRef)return true;
+      const h=ref && query.getPolyHeight(ref,b.point);
+      return h?.success && Math.abs(h.height-b.point.y)<.1;
     }
     function clear(a,b) {
-      const start=snap(a),end=snap(b);
-      if(!start || !end)return false;
-      const hit=query.raycast(start.polyRef,start.point,end.point);
-      if(!reaches(hit,start,end))return false;
-      const reverse=query.raycast(end.polyRef,end.point,start.point);
-      return reaches(reverse,end,start) && roadGrade(a,b);
-    }
-    // A lane can have crossfall: its center is on the same road but at a
-    // different height from the funnel edge. Sample the connected polygon.
-    function lateralPoint(origin,target){
-      const base=snap(origin);
-      if(!base)return null;
-      const hit=query.raycast(base.polyRef,base.point,target);
-      if(!hit.success || hit.t<1)return null;
-      const move=query.moveAlongSurface(base.polyRef,base.point,target);
-      if(!move.success || length(move.resultPosition,target)>.12)return null;
-      const ref=move.visited.at(-1) || base.polyRef;
-      const height=query.getPolyHeight(ref,move.resultPosition);
-      if(!height.success)return null;
-      const point={x:move.resultPosition.x,y:height.height,z:move.resultPosition.z};
-      return roadGrade(origin,point)?point:null;
+      const start=locate(a),end=locate(b);
+      return (grade(a,b) || (distance(a,b)<1.5 && Math.abs(a.y-b.y)<.1+.5*distance(a,b))) &&
+        visible(start,end) && visible(end,start);
     }
     const result=[path[0]];
-    for(let i=1;i+1<path.length;i++){
-      const a=path[i-1],b=path[i];
-      // Inspect each turn independently, including adjacent turns that
-      // bend in opposite directions and would cancel when grouped.
-      const end=i;
-      const tip=path[end],c=path[end+1];
-      const incoming=length(a,b),outgoing=length(tip,c);
-      if(Math.min(incoming,outgoing)<.001 || !roadGrade(a,b) || !roadGrade(tip,c)){
-        result.push(b);continue;
-      }
-      const ux=(b.x-a.x)/incoming,uz=(b.z-a.z)/incoming;
-      const vx=(c.x-tip.x)/outgoing,vz=(c.z-tip.z)/outgoing;
-      const angle=Math.acos(Math.max(-1,Math.min(1,ux*vx+uz*vz)))*180/Math.PI;
-      if(angle<=1+1e-6){result.push(b);continue;}
-      // Funnel corners lie at the mesh boundary. Rotate cross sections
-      // about that boundary corner and connect their accepted midpoints.
-      let bendCenter=b;
-      const candidates=[];
-      const maxWidth=Math.min(48,Math.max(16,Math.min(incoming,outgoing)*2));
-      // Closely spaced mesh vertices describe one bend, but each vertex
-      // still needs its own fan of boundary measurements.
-      for(let corner=i;corner<=end;corner++){
-      const origin=path[corner];
-      const startCount=candidates.length;
-      // A ray starting exactly on a polygon edge may report a zero hit.
-      // Retry just inside the walkable side of the boundary when necessary.
-      for(const inset of [0,.08,.25]){
-      const directionLength=Math.hypot(ux-vx,uz-vz)||1;
-      const shifted=inset?lateralPoint(origin,{
-        x:origin.x+inset*(ux-vx)/directionLength,y:origin.y,
-        z:origin.z+inset*(uz-vz)/directionLength}):origin;
-      const base=shifted && snap(shifted);
-      if(base)for(let degrees=0;degrees<180;degrees+=10){
-        const radians=degrees*Math.PI/180,nx=Math.cos(radians),nz=Math.sin(radians);
-        const distances=[-1,1].map(sign=>{
-          const hit=query.raycast(base.polyRef,base.point,{x:base.point.x+sign*maxWidth*nx,y:base.point.y,z:base.point.z+sign*maxWidth*nz});
-          return hit.success && hit.t>=0 && hit.t<=1?hit.t*maxWidth:null;
-        });
-        if(distances.some(d=>d===null))continue;
-        const [negative,positive]=distances,width=negative+positive;
-        const offset=(positive-negative)/2;
-        if(width<.5 || width>maxWidth || Math.abs(offset)>Math.min(12,Math.max(3,incoming*.8),Math.max(3,outgoing*.8)))continue;
-        const point=lateralPoint(base.point,{x:base.point.x+offset*nx,y:base.point.y,z:base.point.z+offset*nz});
-        if(!point)continue;
-        const progress=(point.x-b.x)*(ux+vx)+(point.z-b.z)*(uz+vz);
-        candidates.push({point,width,progress,measurement:{p:base.point,nx,nz,left:positive,right:negative}});
-      }
-      if(candidates.length>startCount)break;
-      }
-      }
-      // Long diagonal rays can cross the length of a corridor. Prefer
-      // widths near the shortest valid cross section of this local bend.
-      const localWidth=Math.min(...candidates.map(candidate=>candidate.width));
-      candidates.sort((u,v)=>u.progress-v.progress);
-      const centers=[];
-      for(const candidate of candidates){
-        if(candidate.width>localWidth*1.5)continue;
-        const previous=centers.at(-1);
-        if(previous && length(previous.point,candidate.point)<.15)continue;
-        // Skip distant rays through openings and any reversal along the bend.
-        if(previous){
-          const dx=candidate.point.x-previous.point.x,dz=candidate.point.z-previous.point.z;
-          if(dx*ux+dz*uz<-.001 || dx*vx+dz*vz<-.001)continue;
-        }
-        if(previous && (length(previous.point,candidate.point)>Math.min(3,previous.width*.5) ||
-            !clear(previous.point,candidate.point)))continue;
-        if(!previous){
-          const last=result.at(-1),dx=candidate.point.x-last.x,dz=candidate.point.z-last.z;
-          // Consecutive corner fans overlap. Continue forward through the
-          // overlap instead of returning to the next fan's first center.
-          if(result.length>1 && (dx*ux+dz*uz<-.001 || dx*vx+dz*vz<-.001))continue;
-          if(!clear(last,candidate.point))continue;
-        }
-        centers.push(candidate);
-      }
-      while(centers.length && !clear(centers.at(-1).point,c))centers.pop();
-      if(centers.length){
-        result.push(...centers.map(candidate=>candidate.point));
-        measurements?.push(...centers.map(candidate=>candidate.measurement));
-        i=end;
-        continue;
-      }
-
-      // A center can be valid even when the next polygon corner is
-      // occluded. Follow a short connected navmesh path to that center.
-      let joined=false;
-      const start=result.at(-1);
-      const budget=(length(start,b)+length(b,c))*1.25+1;
-      for(const candidate of candidates.slice().sort((u,v)=>u.width-v.width).slice(0,4)){
-        if(candidate.width>localWidth*1.5)continue;
-        const approach=query.computePath(start,candidate.point);
-        const departure=query.computePath(candidate.point,c);
-        if(!approach.success || !departure.success || !approach.path?.length || !departure.path?.length)continue;
-        if(length(approach.path.at(-1),candidate.point)>.1 ||
-           Math.abs(approach.path.at(-1).y-candidate.point.y)>.15 ||
-           length(departure.path.at(-1),c)>.1 || Math.abs(departure.path.at(-1).y-c.y)>.15)continue;
-        const connection=[...approach.path.slice(1),...departure.path.slice(1,-1)];
-        const full=[start,...connection,c];
-        let total=0;
-        for(let k=1;k<full.length;k++)total+=length(full[k-1],full[k]);
-        if(total>budget || full.some((point,k)=>k>0 && !roadGrade(full[k-1],point)))continue;
-        result.push(...connection);
-        measurements?.push(candidate.measurement);
-        joined=true;
-        break;
-      }
-      if(joined)continue;
-
-      const reach=Math.min(4,1.5*Math.tan(Math.min(150,angle)*Math.PI/360),incoming*.42,outgoing*.42);
-      let accepted=false;
-      for(const scale of [1,.65,.35]){
-        const trim=reach*scale;
-        const entry=mix(b,a,trim/incoming),exit=mix(tip,c,trim/outgoing);
-        // Keep the rounded segment inside its tangent envelope; extending
-        // the handles past the apex made shallow turns double back.
-        const first=bendCenter,second=end===i?bendCenter:tip;
-        const arc=[];
-        for(let j=0;j<=8;j++){
-          const t=j/8;
-          const left=mix(mix(entry,first,t),mix(first,second,t),t);
-          const right=mix(mix(first,second,t),mix(second,exit,t),t);
-          const n=snap(mix(left,right,t));
-          if(!n || !clear(arc.at(-1)||result.at(-1),n.point))break;
-          arc.push(n.point);
-        }
-        if(arc.length===9 && clear(arc.at(-1),c)){
-          result.push(...arc);i=end;accepted=true;break;
-        }
-      }
-      if(!accepted)result.push(b);
+    // Separate stairs, vertical links and other steep transitions before
+    // resampling. The two landings of every such link stay fixed.
+    for(let first=0;first<path.length-1;){
+      let last=first;
+      while(last+1<path.length && grade(path[last],path[last+1]) && distance(path[last],path[last+1])>.01)last++;
+      if(last===first){result.push(path[++first]);continue;}
+      centerRun(first,last);
+      first=last;
     }
-    result.push(path.at(-1));
-    // Remove local alternating excursions left by overlapping corner fans.
-    // Keep sustained bends and grade changes, and validate the whole chord.
-    const cleaned=[result[0]];
-    for(let first=0;first+1<result.length;){
-      let chosen=first+1;
-      for(let last=Math.min(result.length-1,first+12);last>first+2;last--){
-        const a=result[first],b=result[last],distance=length(a,b);
-        if(distance<.1 || distance>10 || !clear(a,b))continue;
-        let previousSign=0,alternates=false,valid=true,travel=0;
-        for(let k=first+1;k<=last;k++){
-          travel+=length(result[k-1],result[k]);
-          if(k===last)break;
-          const p=result[k],dx=b.x-a.x,dz=b.z-a.z;
-          const t=((p.x-a.x)*dx+(p.z-a.z)*dz)/(distance*distance);
-          const expected=mix(a,b,t);
-          if(t<0 || t>1 || length(p,expected)>.8 || Math.abs(p.y-expected.y)>.12){
-            valid=false;break;
+    return result;
+
+    function centerRun(first,last) {
+      // A funnel can return only two points for a whole road. Measure along
+      // its length, retaining the original vertices as a connected fallback.
+      const samples=[{p:path[first],s:0,vertex:true}];
+      let total=0;
+      for(let i=first;i<last;i++){
+        const a=path[i],b=path[i+1],span=distance(a,b),count=Math.ceil(span/.7);
+        for(let j=1;j<=count;j++){
+          const p=j===count?b:mix(a,b,j/count);
+          // Long outdoor sections can stay level for many meters before
+          // climbing. Follow the connected surface under each sample so a
+          // linear elevation guess cannot pick an overlapping walkway.
+          if(j<count && query.moveAlongSurface && query.getPolyHeight){
+            const prev=locate(samples.at(-1).p);
+            const move=prev && query.moveAlongSurface(prev.polyRef,prev.point,p);
+            if(move?.success && distance(move.resultPosition,p)<.025){
+              const ref=move.visited.at(-1)||prev.polyRef;
+              const h=query.getPolyHeight(ref,move.resultPosition);
+              if(h.success && Math.abs(h.height-prev.point.y)<.5){
+                p.y=h.height;
+                refs.set(p,{point:p,polyRef:ref});
+              }
+            }
           }
-          const before=result[k-1],after=result[k+1];
-          const turn=(p.x-before.x)*(after.z-p.z)-(p.z-before.z)*(after.x-p.x);
-          const sign=Math.abs(turn)>.001?Math.sign(turn):0;
-          if(sign && previousSign && sign!==previousSign)alternates=true;
-          if(sign)previousSign=sign;
+          samples.push({p,s:total+span*j/count,vertex:j===count});
         }
-        if(!valid || !alternates || travel-distance<.08)continue;
-        // Retain a small clearance margin on both sides of the shortcut.
-        const nx=-(b.z-a.z)/distance,nz=(b.x-a.x)/distance;
-        const room=[-.15,.15].every(offset=>{
-          const shift=p=>lateralPoint(p,{x:p.x+nx*offset,y:p.y,z:p.z+nz*offset});
-          const start=shift(a),end=shift(b);
-          return start && end && clear(start,end);
+        total+=span;
+      }
+      const end=samples.length-1;
+      if(end<2){result.push(path[last]);return;}
+      const reach=10;
+      for(let i=1;i<end;i++){
+        const sample=samples[i],{p}=sample,base=locate(p);
+        if(!base)continue;
+        const a=samples[i-1].p,b=samples[i+1].p;
+        const ux=(p.x-a.x)/distance(a,p)+(b.x-p.x)/distance(p,b);
+        const uz=(p.z-a.z)/distance(a,p)+(b.z-p.z)/distance(p,b);
+        const norm=Math.hypot(ux,uz);
+        if(norm<.2)continue;
+        const nx=-uz/norm,nz=ux/norm;
+        const probe=d=>{
+          const hit=query.raycast(base.polyRef,base.point,{x:p.x+d*nx,y:p.y,z:p.z+d*nz});
+          return hit.success && hit.t>=0?Math.min(1,hit.t)*reach:NaN;
+        };
+        const left=probe(reach),right=probe(-reach);
+        if(left+right>.12)sample.section={p,nx,nz,left,right};
+      }
+      // Estimate the width on both approaches to an opening. Cap only the
+      // open side so the route continues parallel to the uninterrupted wall.
+      let targets=samples.map(({p,s,section},i)=>{
+        if(!section)return p;
+        const widths=[];
+        for(const dir of [-1,1]){
+          for(let j=i+dir;j>0 && j<end && Math.abs(samples[j].s-s)<=5;j+=dir){
+            const cross=samples[j].section;
+            if(cross && cross.left<reach && cross.right<reach)widths.push(cross.left+cross.right);
+          }
+        }
+        widths.sort((a,b)=>a-b);
+        const {nx,nz,left,right}=section;
+        const width=left+right;
+        const typical=widths[Math.floor(widths.length*.3)]??width;
+        const half=width>typical*1.32 || Math.max(left,right)>=reach ? Math.min(typical/2,reach/2) : width/2;
+        if(width>typical*1.32 || Math.max(left,right)>=reach)samples[i].opening=true;
+        if(half>4.5 || Math.min(left,right)>=half)return p;
+        // Taper the approach to fixed doors and landings. Limit lateral
+        // travel in plazas with no reliable pair of opposing boundaries.
+        const shift=Math.sign(left-right)*Math.min(half-Math.min(left,right),s*.75,(total-s)*.75,3.5);
+        return {x:p.x+nx*shift,y:p.y,z:p.z+nz*shift};
+      });
+      // Bridge side rooms between parallel sections. The original shortest
+      // path may already be drifting toward a doorway before the next turn.
+      for(let i=1;i<end;i++){
+        if(!samples[i].opening)continue;
+        const a=i-1;
+        while(i<end && samples[i].opening)i++;
+        const b=i,span=samples[b].s-samples[a].s;
+        const u=samples[a].section,v=samples[b].section;
+        if(!u || !v || span>10 || u.nx*v.nx+u.nz*v.nz<.93)continue;
+        for(let j=a+1;j<b;j++)targets[j]=mix(targets[a],targets[b],(samples[j].s-samples[a].s)/span);
+      }
+      // Relax neighboring offsets together, rounding the inside apex while
+      // leaving the endpoints untouched. Validate after the final pass.
+      const measured=targets;
+      for(let pass=0;pass<8;pass++){
+        targets=targets.map((p,i)=>{
+          if(!i || i===end)return p;
+          const a=samples[i-1],b=samples[i+1];
+          const t=(samples[i].s-a.s)/(b.s-a.s);
+          const smoothed=mix(p,mix(targets[i-1],targets[i+1],t),.5);
+          // Keep a turn's center of curvature clear of the inside wall.
+          const {section}=samples[i];
+          const corner=section && Math.min(section.left,section.right)<.25 && !samples[i].opening;
+          return mix(smoothed,measured[i],corner ? .18 : .035);
         });
-        if(room){chosen=last;break;}
       }
-      cleaned.push(result[chosen]);
-      first=chosen;
-    }
-    if(measurements){
-      // Display only the centers still used by the final route.
-      for(let i=measurements.length-1;i>=0;i--){
-        const m=measurements[i],offset=(m.left-m.right)/2;
-        const midpoint={x:m.p.x+m.nx*offset,z:m.p.z+m.nz*offset,y:m.p.y};
-        if(!cleaned.some(p=>length(p,midpoint)<.12))measurements.splice(i,1);
+      // Try the whole offset first. Where a column or tight doorway blocks
+      // it, reduce the two adjoining offsets locally, never skip the bend.
+      const scales=[1,.55,.25,0];
+      const levels=samples.map((sample,i)=>!i || i===end?3:0);
+      const points=samples.map(({p})=>p);
+      function position(i){
+        const p=samples[i].p;
+        while(levels[i]<3){
+          const target=mix(p,targets[i],scales[levels[i]]);
+          const n=locate(target);
+          // A funnel edge may fall a few centimeters outside a tile seam.
+          // Test from the interior as well. Missing intermediate references
+          // can use interpolation between two connected measured sections.
+          const base=locate(p);
+          if(n && distance(p,target)>.02 && grade(p,n.point) &&
+             (visible(base,n) || visible(n,base) || (!base && !samples[i].vertex))){
+            refs.set(n.point,n);
+            return n.point;
+          }
+          levels[i]++;
+        }
+        return p;
+      }
+      for(let i=1;i<end;i++)points[i]=position(i);
+      for(let i=1;i<=end;i++){
+        if((levels[i-1]===3 && levels[i]===3) || clear(points[i-1],points[i]))continue;
+        const k=levels[i-1]<levels[i]?i-1:i;
+        levels[k]++;
+        points[k]=position(k);
+        i=Math.max(0,k-1);
+      }
+      // Remove redundant samples only where the chord fits the measured
+      // centerline to 5 cm and Detour confirms visibility both ways.
+      for(let start=0;start<points.length-1;){
+        let stop=Math.min(start+16,points.length-1);
+        for(;stop>start+1;stop--){
+          const a=points[start],b=points[stop],span=distance(a,b);
+          if(span<.05)continue;
+          let ok=true;
+          for(let j=start+1;j<stop;j++){
+            const p=points[j];
+            const t=((p.x-a.x)*(b.x-a.x)+(p.z-a.z)*(b.z-a.z))/(span*span);
+            const expected=mix(a,b,t);
+            if(t<0 || t>1 || distance(p,expected)>.05 || Math.abs(p.y-expected.y)>.09){ok=false;break;}
+          }
+          if(ok && clear(a,b))break;
+        }
+        const i=stop,m=samples[i].section;
+        if(measurements && m){
+          const shift=(m.left-m.right)/2;
+          if(distance(points[i],{x:m.p.x+m.nx*shift,z:m.p.z+m.nz*shift})<.12)measurements.push(m);
+        }
+        result.push(points[i]);
+        start=stop;
       }
     }
-    return cleaned;
+  }
+
+  // A single rounded corner spans several short chords. Use one instruction
+  // and one camera target at the middle of its cumulative heading change.
+  function routeTurns(path,from=0,to=path.length-1){
+    const turns=new Map();
+    const heading=(p,q)=>Math.atan2(q.x-p.x,p.z-q.z);
+    let group=[],angle=0,span=0;
+    function finish(){
+      let sum=0;
+      for(const entry of group){
+        sum+=entry.delta;
+        if(Math.abs(sum)>=Math.abs(angle)/2){
+          turns.set(entry.i,angle);
+          break;
+        }
+      }
+      group=[];angle=0;span=0;
+    }
+    // Ignore small lateral corrections for spoken guidance only. Keep each
+    // retained index in the original route so scan targets stay aligned.
+    const indices=[from];
+    for(let start=from;start<to;){
+      let end=start+1;
+      for(let j=start+2;j<=Math.min(start+16,to);j++){
+        const a=path[start],b=path[j],dx=b.x-a.x,dz=b.z-a.z;
+        const span=Math.hypot(dx,dz);
+        if(span<.01)break;
+        let ok=true;
+        for(let k=start+1;k<j;k++){
+          const x=path[k].x-a.x,z=path[k].z-a.z;
+          const along=(dx*x+dz*z)/span;
+          if(along<0 || along>span || Math.abs(dx*z-dz*x)>.36*span){ok=false;break;}
+        }
+        if(!ok)break;
+        end=j;
+      }
+      indices.push(end);
+      start=end;
+    }
+    for(let k=1;k<indices.length-1;k++){
+      const i=indices[k],a=path[indices[k-1]],b=path[i],c=path[indices[k+1]];
+      const diff=heading(b,c)-heading(a,b);
+      const delta=Math.atan2(Math.sin(diff),Math.cos(diff))*180/Math.PI;
+      span+=Math.hypot(a.x-b.x,a.z-b.z);
+      if(delta*angle<=0 || span>2.6 || Math.abs(angle+delta)>175)finish();
+      if(Math.abs(delta)<1)continue;
+      if(!group.length)span=0;
+      group.push({i,delta});
+      angle+=delta;
+    }
+    finish();
+    return turns;
   }
 
   function createRouter() {
@@ -502,14 +523,6 @@
                  arrow: "\u25CF", dir: "start", rotate: 0,
                  text: "Start" });
 
-    function heading(p, q) { return Math.atan2(q.x - p.x, -(q.z - p.z)) * 180 / Math.PI; }
-    function turnAt(k) {
-      if (k <= 0 || k >= path.length - 1) return 0;
-      var d = heading(path[k], path[k + 1]) - heading(path[k - 1], path[k]);
-      while (d > 180) d -= 360;
-      while (d < -180) d += 360;
-      return d;
-    }
     /** Arrow for a step: direction comes from the measured angle, not the wording. */
     function turnArrow(d) {
       var m = instructionAngle(d), right = d > 0;
@@ -554,11 +567,11 @@
         continue;
       }
 
-      // Flat run: walk, breaking at each real turn.
+      const turns=routeTurns(path,seg.from,seg.to);
       var acc = 0;
       for (var k = seg.from; k < seg.to; k++) {
         acc += Math.hypot(path[k + 1].x - path[k].x, path[k + 1].z - path[k].z);
-        var d = turnAt(k + 1);
+        var d = turns.get(k + 1) || 0;
         var w = turnWordFor(d);
         if (!w) continue;
         if (acc >= 1) {
@@ -734,4 +747,5 @@
   global.WFNavmeshRoute = createRouter();
   global.WFNavmeshRoute.createRouter = createRouter;
   global.WFNavmeshRoute.centerPath = centerPath;
+  global.WFNavmeshRoute.routeTurns = routeTurns;
 })(typeof window==='undefined'?globalThis:window);

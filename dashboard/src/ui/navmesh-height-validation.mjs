@@ -24,6 +24,18 @@ export function repairDetailHeights(mesh, source) {
           const w=1-u-v;
           if(Math.min(u,v,w)>=-1e-4){replacement=u*a.y+v*b.y+w*c.y;break;}
         }
+        // Some tile-border samples sit a few centimeters outside a thin
+        // triangle after quantization. Interpolate its nearest edge only.
+        if(!Number.isFinite(replacement)){
+          let best=.05;
+          for(let n=0;n<vertices.length;n++){
+            const a=vertices[n],b=vertices[(n+1)%vertices.length];
+            const dx=b.x-a.x,dz=b.z-a.z;
+            const t=Math.max(0,Math.min(1,((x-a.x)*dx+(z-a.z)*dz)/(dx*dx+dz*dz||1)));
+            const distance=Math.hypot(x-a.x-t*dx,z-a.z-t*dz);
+            if(distance<best){best=distance;replacement=a.y+t*(b.y-a.y);}
+          }
+        }
         if(!Number.isFinite(replacement))throw Error('Generated mesh has an invalid height sample. Try Detailed generation.');
         tile.raw.set_detailVerts(at+1,replacement);repaired++;
       }

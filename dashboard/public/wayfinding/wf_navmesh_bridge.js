@@ -85,8 +85,9 @@
     activeMeshKey=meshKey(slug,profile,meshUrl,nm);
     await window.WFNavmeshRoute.load(meshUrl,activeMeshKey);
     window.WFNavmeshRoute.setElevatorsEnabled(profile === 'step_free');
-    elevatorLinks = profile === 'step_free'
-      ? window.WFNavmeshRoute.getElevatorLinks() : [];
+    // Normal routes may need an elevator if the saved stair surface is broken.
+    // Keep those links available for lift instructions and the camera preview.
+    elevatorLinks = window.WFNavmeshRoute.getElevatorLinks();
     WF.routeScanCopies = nm.route_scan_copies || {};
     ready = true;
     return nm;
@@ -114,7 +115,7 @@
     if(workerFailed || typeof Worker==='undefined')return null;
     try{
       if(!estimateWorker){
-        estimateWorker=new Worker(new URL('wf_navmesh_estimate_worker.js?v=path1',document.baseURI));
+        estimateWorker=new Worker(new URL('wf_navmesh_estimate_worker.js?v=center1',document.baseURI));
         estimateWorker.onmessage=({data})=>{const job=workerJobs.get(data.id);if(!job)return;clearTimeout(job.timer);workerJobs.delete(data.id);data.error?job.reject(new Error(data.error)):job.resolve(data.result);};
         estimateWorker.onerror=()=>stopWorker(new Error('Route comparison worker unavailable'));
       }

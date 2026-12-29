@@ -37,3 +37,13 @@ const tile={header:()=>({polyCount:()=>1}),polys:()=>({getType:()=>0,vertCount:(
 assert.equal(repairDetailHeights({getMaxTiles:()=>1,getTile:()=>tile},baseVertices),1);
 assert.equal(detailValues[1],4.5);assert.equal(detailValues[4],4.2);
 console.log('Passed: impossible detail heights repaired on their own floor.');
+
+for(const reverse of [false,true]){
+  const a={x:1.5,y:0,z:1},b={x:1.5,y:0,z:11};
+  const route=await run(plane(0,12,0,0),'default',reverse?b:a,reverse?a:b);
+  assert.ok(route.measurements.length>=6,'show widths throughout a straight corridor');
+  for(const m of route.measurements){
+    assert.ok(m.left>0 && m.right>0 && Math.abs(m.left-m.right)<.2);
+    assert.ok(reverse?m.nx>.99:m.nx<-.99,'arrows follow the selected direction');
+  }
+}
