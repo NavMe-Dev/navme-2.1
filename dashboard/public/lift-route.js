@@ -108,9 +108,16 @@ export async function flyLift(raw,ride,destination,current,rate=1,move=raw.Sweep
     assertCurrent();
     const pose=await raw.Camera.getPose();
     assertCurrent();
-    if(String(pose.sweep)!==String(id))await move(id,{transition:'fly',path:[pose.sweep,id],transitionTime:650/rate,previewTurnMs:450/rate,playbackRate:rate,levelLift:true,lockHeading:!!(cabin && wasInCabin)});
+    // These headings are local to each photographed panorama. Turn during
+    // the glide so the first settled cabin frame already faces the doors.
+    if(String(pose.sweep)!==String(id)){
+      await move(id,{transition:'fly',path:[pose.sweep,id],transitionTime:650/rate,
+        previewTurnMs:450/rate,playbackRate:rate,levelLift:true,lockHeading:!!(cabin && wasInCabin),
+        rotation:yaw==null ? undefined : {x:0,y:yaw}});
+    }else if(yaw!=null){
+      await raw.Camera.rotateTo(yaw,0,{speed:350/rate});
+    }
     assertCurrent();
-    if(yaw!=null)await raw.Camera.rotateTo(yaw,0,{speed:350/rate});
     wasInCabin=cabin;
     if(cabin)await wait(500/rate);
   }

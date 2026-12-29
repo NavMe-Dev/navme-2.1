@@ -2942,7 +2942,10 @@ function wfDbg(level, source, message, meta) {
     setRouteBackground(true);
     S.mode = "nav"; document.body.classList.add("nav");
 
-    $("navBanner").hidden = false; $("navBar").hidden = false; closePop();
+    const preparing = !!(isMpMode() && window.MpPreview?.prepareWalk);
+    $("navBanner").hidden = preparing;
+    $("navBar").classList.toggle("preparing", preparing);
+    $("navBar").hidden = false; closePop();
     applyPadding();
     arrivedAnnounced = false;
     // Prepare the same sweep-by-sweep walk engine Tour interior uses (FLY transitions,
@@ -2967,6 +2970,8 @@ function wfDbg(level, source, message, meta) {
       let total = 0;
       try { total = await window.MpPreview.prepareWalk(mpRoutePayload()); } catch (_) { /* ignore */ }
       if (!current()) return;
+      $("navBar").classList.remove("preparing");
+      $("navBanner").hidden = document.body.classList.contains("navme-tour-bg");
       if (!total && document.body.classList.contains("navme-tour-bg")) { exitNav(); return; }
       if (total) {
         const pt0 = window.MpPreview.sweepPointAt ? window.MpPreview.sweepPointAt(0) : null;

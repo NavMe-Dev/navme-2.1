@@ -89,6 +89,14 @@
         startTimer();
       },
       complete: complete,
+      setRate: function (rate) {
+        if (cancelled || !phase || !duration(rate)) return;
+        phase.remainingMs = phaseRemaining();
+        phase.startedAt = now();
+        phase.rate = rate;
+        emit(false);
+        startTimer();
+      },
       retry: function () {
         stopTimer();
         phase = null;

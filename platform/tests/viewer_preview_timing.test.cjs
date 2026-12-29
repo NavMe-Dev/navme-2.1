@@ -79,6 +79,26 @@ test('a stalled phase cannot count down future camera moves or pauses', () => {
   assert.equal(clock.remainingMs(), 3500);
 });
 
+test('changing the rate preserves elapsed progress and scales the rest of the phase', () => {
+  const { clock, advance } = fixture();
+  clock.reset(5000);
+  clock.begin(3000);
+  advance(1000);
+  clock.setRate(.75);
+  advance(400);
+  assert.equal(clock.remainingMs(),3700);
+  clock.setRate(.5);
+  advance(400);
+  assert.equal(clock.remainingMs(),3500);
+  clock.freeze();
+  clock.setRate(1);
+  advance(2000);
+  assert.equal(clock.remainingMs(),3500);
+  clock.resume();
+  advance(500);
+  assert.equal(clock.remainingMs(),3000);
+});
+
 test('cancel removes callbacks and ignores late SDK completions until reset', () => {
   const { clock, advance, timers, updates } = fixture();
   clock.reset(5000);

@@ -7,18 +7,23 @@ for(const root of ['../../dashboard/public/wayfinding','../viewer']){
   const source=fs.readFileSync(path.join(__dirname,root,'navme-campus/player.js'),'utf8');
   const vendor=fs.readFileSync(path.join(__dirname,root,'navme-campus/vendor/pannellum.navme.js'),'utf8');
 
-  function fixture({reduce=false}={}){
+  function fixture({reduce=false,query=''}={}){
     let scene='s1',loaded=true,time=0,view={pitch:0,yaw:0,hfov:100};
     const draws=[],timers=[],scenes=[],events=[],snapshots=[],animations=[];
     const status={s1:'tiles',s2:'pending',s3:'pending'};
-    const pane={style:{},addEventListener(){},removeEventListener(){},after(){}};
-    const xf={style:{},getContext:()=>({drawImage(){snapshots.push(scene);}}),
+    function layer(){
+      return {style:{},setAttribute(){},addEventListener(){},removeEventListener(){},after(){},
+      remove(){this.removed=true;},
       animate(frames,opts){
         let finish,reject;
         const finished=new Promise((resolve,fail)=>{finish=resolve;reject=fail;});
-        const animation={frames,opts,finished,finish,cancel(){reject(new DOMException('Cancelled','AbortError'));}};
+        const animation={layer:this,frames,opts,finished,finish,
+          updatePlaybackRate(rate){this.playbackRate=rate;},
+          cancel(){this.cancelled=true;reject(new DOMException('Cancelled','AbortError'));}};
         animations.push(animation);return animation;
       }};
+    }
+    const pane=layer(),xf={...layer(),getContext:()=>({drawImage(){snapshots.push(scene);}})};
     const renderer={
       getCanvas:()=>({width:1200,height:800}),
       baseFrameStatus:()=>status[scene],
@@ -27,7 +32,7 @@ for(const root of ['../../dashboard/public/wayfinding','../viewer']){
     const viewer={
       getRenderer:()=>renderer,isLoaded:()=>loaded,getScene:()=>scene,stopMovement(){},
       getPitch:()=>view.pitch,getYaw:()=>view.yaw,getHfov:()=>view.hfov,
-      lookAt(pitch,yaw,hfov){view={pitch,yaw,hfov};},
+      lookAt(pitch,yaw,hfov,_ms,done){view={pitch,yaw,hfov:hfov??view.hfov};done?.();},
       loadSceneForHandoff(name,pitch,yaw,hfov){
         scenes.push(name);scene=name;loaded=name==='s1';view={pitch,yaw,hfov};
       }
@@ -37,7 +42,8 @@ for(const root of ['../../dashboard/public/wayfinding','../viewer']){
       S:[null,{id:1,x:0,y:0,z:0},{id:2,x:1,y:0,z:0},{id:3,x:2,y:0,z:0}],
       NB:{1:[2,3]},viewer,cur:1,mode:'inside',MODES:{INSIDE:'inside',DOLLHOUSE:'dollhouse'},
       window:{matchMedia:true,addEventListener(){}},matchMedia:()=>({matches:reduce}),
-      document:{createElement:()=>xf},$:(id)=>id==='#pano'?pane:tags,
+      Q:new URLSearchParams(query),
+      document:{createElement:tag=>tag==='canvas'?xf:layer()},$:(id)=>id==='#pano'?pane:tags,
       AbortController,DOMException,performance:{now:()=>time},
       setTimeout(fn,delay){
         const timer={fn,time:time+delay};
@@ -45,7 +51,7 @@ for(const root of ['../../dashboard/public/wayfinding','../viewer']){
         return timer;
       },
       clearTimeout(timer){const index=timers.indexOf(timer);if(index>=0)timers.splice(index,1);},
-      IS_MOBILE:false,LOW_MEM:false,D2R:Math.PI/180,useVrPoses:false,
+      IS_MOBILE:false,IS_TOUCH:false,LOW_MEM:false,D2R:Math.PI/180,useVrPoses:false,
       dirty:false,hover:null,measureStart:null,lastPose:'',
       closeTag(){},emit:(name,data)=>events.push({name,data}),
       worldYaw:x=>x,panoYaw:x=>x,prefetchView:()=>0,
@@ -54,7 +60,7 @@ for(const root of ['../../dashboard/public/wayfinding','../viewer']){
     };
     vm.createContext(context);
     vm.runInContext(source.slice(source.indexOf('let goChain='),source.indexOf('/* tiles Pannellum')),context);
-    vm.runInContext(source.slice(source.indexOf('let transitioning='),source.indexOf('let mobileWalkthroughZoomed=')),context);
+    vm.runInContext(source.slice(source.indexOf('let transitioning='),source.indexOf('function commitScene(')),context);
     const flush=async()=>{for(let i=0;i<16;i++)await Promise.resolve();};
     return {context,draws,scenes,events,snapshots,animations,status,xf,flush,
       confirmScene(id){scene='s'+id;loaded=true;},
@@ -111,7 +117,7 @@ for(const root of ['../../dashboard/public/wayfinding','../viewer']){
       await f.advance(40);
       assert.equal(f.context.cur,1);
       assert.deepEqual(f.draws.at(-1),{scene:'s2',args:[12*f.context.D2R,75*f.context.D2R,88*f.context.D2R]});
-      assert.equal(f.animations[0].opts.duration,220,'fallback duration independent of playback rate');
+      assert.equal(f.animations[0].opts.duration,220,'explicit fades keep their duration');
       f.animations[0].finish();
       assert.equal(await move,2);
       assert.deepEqual(f.events.map(e=>e.name),['sweep.exit','commit','transition.end']);
@@ -160,17 +166,91 @@ for(const root of ['../../dashboard/public/wayfinding','../viewer']){
     const full=fixture();
     const ordinary=full.context.goTo(2,{transition:'fly'});
     await full.flush();full.confirmScene(2);full.status.s2='tiles';await full.advance(40);
-    full.animations[0].finish();await ordinary;
+    assert.equal(full.animations[0].opts.duration,650);
+    full.animations.forEach(animation=>animation.finish());await ordinary;
     assert.equal(full.context.window.__xfStats[0].fallbackReason,'surface-renderer');
+    assert.equal(full.context.window.__xfStats[0].mode,'panorama-glide');
   });
 
-  test(label+' valid glide stays above the destination until the arrival is verified',async()=>{
+  test(label+' unverified travel glides and lands facing the authored turn',async()=>{
     const f=fixture();
-    let released=false;
+    f.status.s1='cubemap';
+    f.context.viewer.lookAt(0,20,100);
+    f.context.setPlaybackRate(.75);
+    const move=f.context.goTo(2,{transition:'fly',preview:true,playbackRate:.75,transitionTime:800,
+      guidanceIndex:1,nextPhoto:3,routeBearing:{x:0,y:-2,z:0}});
+    await f.flush();
+    assert.equal(f.context.viewer.getYaw(),90,'the route heading is applied behind the cover');
+    assert.equal(f.animations.length,0,'an incomplete destination cannot begin a reveal');
+    f.confirmScene(2);f.status.s2='cubemap';await f.advance(40);
+    assert.equal(f.context.cur,1);
+    const [source,arrival,blur]=f.animations;
+    assert.equal(source.opts.duration,650,'the 1× duration has a minimum glide time');
+    assert.equal(source.frames.at(-1).transform,'scale(1.26)');
+    assert.ok(parseFloat(source.frames[0].transformOrigin)<50,'the clear path follows the travel bearing');
+    assert.equal(arrival.frames[0].transform,'scale(1)');
+    assert.ok(f.context.viewer.getHfov()>100,'arrival has room to move forward');
+    assert.match(blur.layer.style.cssText,/radial-gradient/);
+    assert.deepEqual(f.animations.map(animation=>animation.playbackRate),[.75,.75,.75]);
+    f.context.setPlaybackRate(1.5);
+    assert.deepEqual(f.animations.map(animation=>animation.playbackRate),[1.5,1.5,1.5]);
+    f.animations.forEach(animation=>animation.finish());
+    assert.equal(await move,2);
+    assert.equal(f.context.viewer.getYaw(),90,'look along the route rather than toward the next capture');
+    assert.equal(f.context.viewer.getHfov(),120,'guided fallback lands at the wide route framing');
+    assert.ok(blur.layer.removed);
+    assert.equal(f.context.window.__xfStats[0].mode,'panorama-glide');
+  });
+
+  test(label+' panorama-only retry skips surface preparation and cleans up on cancel',async()=>{
+    const f=fixture({query:'travelBlur=0'});
+    let prepared=false;
+    f.context.ensureSurfaceTravel=async()=>{prepared=true;throw new Error('no geometry');};
+    const failed=assert.rejects(f.context.goTo(2,{transition:'fly',panoramaOnly:true}),{name:'AbortError'});
+    await f.flush();f.confirmScene(2);f.status.s2='cubemap';await f.advance(40);
+    assert.equal(prepared,false);
+    assert.equal(f.animations.length,2);
+    f.context.cancelMove();await failed;
+    assert.ok(f.animations.every(animation=>animation.cancelled));
+    assert.equal(f.context.cur,1);
+    assert.equal(f.context.viewer.getHfov(),100);
+    assert.deepEqual(f.scenes,['s2','s1']);
+  });
+
+  test(label+' a single preview hop uses panoramic rotation and waits for a complete arrival',async()=>{
+    const f=fixture();
+    f.context.viewer.lookAt(0,170,100);
+    let moving=false;
+    f.context.ensureSurfaceTravel=async()=>({
+      capturePose:scan=>scan,
+      async flyPanoramas(from,to,pose,duration,stats,prepare){
+        assert.deepEqual([from,to,pose.yaw,pose.arrival.yaw],[1,2,170,-170]);
+        await prepare(pose.arrival);
+        moving=true;
+        return Object.assign(()=>{},{assertReady(){},canvas:f.xf});
+      }
+    });
+    const move=f.context.goTo(2,{preview:true,path:[1,2],worldRotation:{x:0,y:-170}});
+    await f.flush();
+    assert.equal(moving,false);
+    f.confirmScene(2);f.status.s2='cubemap';await f.advance(40);
+    assert.equal(moving,true);
+    assert.equal(f.context.cur,1);
+    f.animations[0].finish();
+    await move;
+    assert.equal(f.context.window.__xfStats[0].mode,'panorama-flight');
+    assert.equal(f.context.viewer.getYaw(),-170);
+  });
+
+  test(label+' verified destination is ready before the surface starts moving',async()=>{
+    const f=fixture();
+    let released=false,started=false,finishFlight;
     f.context.ensureSurfaceTravel=async()=>({
       capturePose:scan=>scan,
       async flyRoute(_path,pose,_duration,_stats,onStart){
-        onStart({pitch:4,yaw:18,hfov:pose.hfov});
+        await onStart({pitch:4,yaw:18,hfov:pose.hfov});
+        started=true;
+        await new Promise(resolve=>{finishFlight=resolve;});
         return Object.assign(()=>{released=true;},{assertReady(){},canvas:{animate:f.xf.animate}});
       },
     });
@@ -178,7 +258,12 @@ for(const root of ['../../dashboard/public/wayfinding','../viewer']){
     await f.flush();
     assert.equal(f.xf.style.opacity,'1');
     assert.equal(released,false);
+    assert.deepEqual(f.scenes,['s2']);
+    assert.equal(started,false);
     f.confirmScene(2);f.status.s2='cubemap';await f.advance(40);
+    assert.equal(f.animations.length,0);
+    assert.equal(started,true);
+    finishFlight();await f.flush();
     assert.equal(f.context.cur,1);
     assert.equal(released,false);
     assert.deepEqual(f.draws.at(-1).args,[4*f.context.D2R,18*f.context.D2R,100*f.context.D2R]);
@@ -186,6 +271,53 @@ for(const root of ['../../dashboard/public/wayfinding','../viewer']){
     await move;
     assert.equal(released,true);
     assert.equal(f.context.cur,2);
+  });
+
+  test(label+' depth glide waits for the destination even with softening disabled',async()=>{
+    const f=fixture();
+    let moving=false;
+    f.context.ensureSurfaceTravel=async()=>({
+      capturePose:scan=>scan,
+      async flyRoute(){throw new Error('missing geometry');},
+      async flyDepthHop(_from,_to,view,arrival,_signal,_stats,onReady){
+        assert.equal(arrival.softening,false);
+        await onReady({...arrival,hfov:view.hfov});
+        moving=true;
+        return Object.assign(()=>{}, {assertReady(){},canvas:{animate:f.xf.animate}});
+      },
+    });
+    const move=f.context.goTo(2,{transition:'fly',guidanceIndex:1,peripheralSoftening:false});
+    await f.flush();f.confirmScene(2);await f.advance(80);
+    assert.equal(moving,false);
+    assert.equal(f.context.cur,1);
+    f.status.s2='cubemap';await f.advance(40);
+    assert.equal(moving,true);
+    f.animations[0].finish();
+    assert.equal(await move,2);
+    assert.equal(f.context.window.__xfStats[0].mode,'depth-flight');
+  });
+
+  test(label+' a short depth approach reveals during motion and commits once',async()=>{
+    const f=fixture();
+    let finish,releaseCount=0;
+    f.context.ensureSurfaceTravel=async()=>({
+      capturePose:scan=>scan,
+      async flyRoute(){throw new Error('missing geometry');},
+      async flyDepthHop(_from,_to,view,arrival,_signal,_stats,onReady,onReveal){
+        await onReady({...arrival,hfov:view.hfov});
+        onReveal();
+        await new Promise(resolve=>{finish=resolve;});
+        return Object.assign(()=>{releaseCount++;},{revealed:true,assertReady(){},canvas:f.xf});
+      }
+    });
+    const move=f.context.goTo(2,{transition:'fly',guidanceIndex:1});
+    await f.flush();f.confirmScene(2);f.status.s2='cubemap';await f.advance(40);
+    assert.equal(f.xf.style.opacity,'0');
+    assert.equal(f.context.cur,1);
+    finish();
+    assert.equal(await move,2);
+    assert.equal(releaseCount,1);
+    assert.equal(f.animations.length,0);
   });
 
   test(label+' renderer checks successful base tiles independently of optional sharper tiles',()=>{

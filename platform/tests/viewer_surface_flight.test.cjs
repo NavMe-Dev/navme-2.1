@@ -26,6 +26,7 @@ async function simulateFlight(scans,ids,cameraPath,options={}){
     holdView:{visible:false},holdUniforms:{uPhoto:{},uPhotoYaw:{},uOpacity:{}},
     THREE:{Vector3:Vector,MathUtils:{clamp:(n,a,b)=>Math.max(a,Math.min(b,n))}},S:scans,
     planMotion,distanceAt,performance:{now:()=>now},setTimeout,clearTimeout,
+    document:{hidden:false,addEventListener(){},removeEventListener(){}},
     panoramaBlobs:new Map(),panoramas:new Map(),cache:new Map(),background:{visible:true},
     prewarm:async()=>options.geometryPending?new Promise(()=>{}):({complete:!options.missingGeometry}),
     panorama:async id=>{
@@ -38,9 +39,9 @@ async function simulateFlight(scans,ids,cameraPath,options={}){
     camera:{position:new Vector(),aspect:1,lookAt(){},updateMatrixWorld(){}},scene:{},el:{style:{display:'none'}},
     bgUniforms:Object.fromEntries(['uForward','uRight','uUp','uTan'].map(k=>[k,{value:new Vector()}])),
     panoUniforms:{uBlend:{value:0},uSoftening:{value:0},uClearCenter:{value:new Vector()},uViewport:{value:new Vector()}},
-    softeningAllowed:true,reducedMotion:{matches:!!options.reducedMotion},compiled:false,
+    softeningAllowed:true,movingSoftness:2.4,reducedMotion:{matches:!!options.reducedMotion},compiled:false,
     depthA:{},depthB:{},uCoverageProbe:{value:false},coverageTarget:{},probeWidth:16,probeHeight:10,coveragePixels:new Uint8Array(640),
-    renderer:{initTexture(){},getClearAlpha(){return 1},setClearAlpha(){},setRenderTarget(){},getDrawingBufferSize(){},
+    renderer:{initTexture(){},getPixelRatio(){return 1},setPixelRatio(){},getClearAlpha(){return 1},setClearAlpha(){},setRenderTarget(){},getDrawingBufferSize(){},
       readRenderTargetPixels(_target,_x,_y,_w,_h,pixels){pixels.fill(options.hole?0:255)},
       render(){
         if(ctx.uCoverageProbe.value)return;
@@ -51,8 +52,9 @@ async function simulateFlight(scans,ids,cameraPath,options={}){
     onPose:(p,pose)=>{if(p){headings.push(pose.yaw);positions.push(p.x);heights.push(p.z);cameraYs.push(p.y)}},
     requestAnimationFrame:f=>queueMicrotask(()=>{now+=50;f(now)})};
   vm.createContext(ctx);
-  vm.runInContext(source.slice(source.indexOf('  const TRAVEL_EYE_OFFSET'),source.indexOf('  let startupWarm'))+
-    source.slice(source.indexOf('  function unavailable'),source.indexOf('  return{flyRoute,capturePose,')),ctx);
+  vm.runInContext(source.slice(source.indexOf('  const nominalPixelRatio'),source.indexOf('  const observer='))+
+    source.slice(source.indexOf('  const TRAVEL_EYE_OFFSET'),source.indexOf('  let startupWarm'))+
+    source.slice(source.indexOf('  function unavailable'),source.indexOf('  return{flyRoute,')),ctx);
   const stats={};
   let release,error;
   try{
@@ -128,15 +130,45 @@ test('camera visits are instruction scan centers in traversal order, including r
 const preview=fs.readFileSync(path.join(__dirname,'../viewer/mp_preview.js'),'utf8');
 test('preview sends ordered scan stops and photographed holds in both directions',()=>{
   const ctx={window:{},playing:false,navmeTourUrl:'campus',stepI:0,lastConfirmedSweep:'5',sweepIds:['5','2','7'],
+    savedPoiViews:new Map(),routeDestinationPoiId:'room',routeDest:null,modelId:'campus',modelToSdk:()=>null,
     sweepNodes:[{routeIndex:0},{routeIndex:2},{routeIndex:4}],
     tourGroundPath:[{scanId:'5'},{x:9,y:3},{pause:true,photoId:'2',holdMs:1400},{pause:true},{scanId:'7'}]};
   vm.createContext(ctx);
-  vm.runInContext(preview.slice(preview.indexOf('  function navmeLegOptions'),preview.indexOf('  async function moveTo(i, run)')),ctx);
+  vm.runInContext(preview.slice(preview.indexOf('  function routeGroundBearing'),preview.indexOf('  /** Look-ahead:'))+
+    preview.slice(preview.indexOf('  function navmeLegOptions'),preview.indexOf('  async function moveTo(i, run)')),ctx);
   const forward=ctx.navmeLegOptions(2,{});
   assert.deepEqual(Array.from(forward.path),['5','2','7']);
   assert.equal(forward.scanStops[1].holdMs,1400);
+  const ground=ctx.tourGroundPath.map((point,i)=>({...point,x:i,y:i<3?0:3,z:0}));
+  assert.deepEqual({...ctx.navmeLegOptions(1,{},ctx.sweepIds,ctx.sweepNodes,ground).routeBearing},{x:2,y:3,z:0});
+  const landing=[{x:0,y:0,z:3},{x:0,y:1,z:3},{x:4,y:1,z:0}];
+  assert.deepEqual({...ctx.routeGroundBearing(landing,0,1)},{x:0,y:1,z:0},'do not aim across a short stair landing');
+  assert.deepEqual({...ctx.navmeLegOptions(1,{},ctx.sweepIds,ctx.sweepNodes,ground).travelBearing},{x:2,y:0,z:0});
+  ctx.savedPoiViews.set('room',{modelId:'campus',sweepId:'7',rotation:{pitch:-80,yaw:42}});
+  assert.deepEqual({...ctx.navmeLegOptions(2,{}).rotation},{x:0,y:42});
   ctx.stepI=2;
   assert.deepEqual(Array.from(ctx.navmeLegOptions(0,{}).path),['7','2','5']);
+});
+test('POV centres the visible arrow line and looks through a short landing without skipping lifts',()=>{
+  const ctx={};
+  vm.createContext(ctx);
+  vm.runInContext(preview.slice(preview.indexOf('  function routeGroundBearing'),preview.indexOf('  /** Look-ahead:')),ctx);
+  const ground=[{x:0,y:0,z:0},{x:6,y:0,z:0},{x:7.5,y:0,z:0},{x:7.5,y:6,z:3}];
+  const nodes=ground.map((p,routeIndex)=>({...p,routeIndex}));
+  nodes[0].y=1.5;
+  assert.deepEqual({...ctx.pathFacing(nodes,ground,0)},{x:6,y:-1.5,z:0});
+  const landing=ctx.pathFacing(nodes,ground,1);
+  assert(landing.y>0 && landing.y<=landing.x,'see both landing and exit');
+  assert.equal(landing.z,0);
+  const approach=[{x:3,y:0,z:0,routeIndex:0},...nodes.slice(2)];
+  assert(ctx.pathFacing(approach,ground,0).y>0,'the flight is in view before reaching the stair threshold');
+  const flat=nodes.map(n=>({...n,z:0}));
+  assert(ctx.pathFacing(flat,ground,1).y<=.375,'keep the near path visible on a flat corner');
+  assert.deepEqual({...ctx.pathFacing(nodes,ground,2)},{x:0,y:6,z:3});
+  nodes[3].liftRide={};
+  assert.equal(ctx.pathFacing(nodes,ground,1).y,0);
+  nodes[3]={x:3,y:0,z:0,routeIndex:3};
+  assert.equal(ctx.pathFacing(nodes,ground,1).x,1.5,'no shortcut across a reversal');
 });
 function plan(points,scans,reachable=()=>true,instructions=[]){
   const ctx={};
@@ -164,6 +196,11 @@ test('an unscanned bend remains in the guidance data without selecting an adjace
   assert.deepEqual(p.ground.filter(n=>n.pause).map(p=>[p.x,p.y]),[[12,0]]);
 });
 
+test('corridor photos fill the glide without introducing stops or crossing walls',()=>{
+  const p=plan([[0,0],[16,0]],[[0,0],[4,0],[8,.1],[12,0],[16,0]],c=>c.sw.sid!=='2');
+  assert.deepEqual(p.nodes.map(n=>n.id),['0','4']);
+  assert.deepEqual(p.nodes[1].via.map(v=>v.id),['1','3']);
+});
 test('an instruction on a straight road lands at its reachable scan',()=>{
   const p=plan([[0,0],[5,0],[12,0]],[[0,0],[5,0],[5,1],[12,0]],()=>true,
     [{type:'door',pt:{x:5,y:0,z:0},sweep:'2'}]);
@@ -235,4 +272,25 @@ test('softening peaks during travel and is sharp at rest and with reduced motion
   const reduced=await simulateFlight(scans,[0,1],undefined,{reducedMotion:true});
   assert(reduced.softening.every(value=>value===0));
   reduced.release();
+});
+
+test('the depth glide builds real surfaces without bridging missing or disconnected depths',()=>{
+  class Geometry {
+    setAttribute(_name,value){this.positions=value.array;}
+    setIndex(indices){this.indices=indices;}
+  }
+  const ctx={mobile:false,flightMaterial:{},unavailable:message=>new Error(message),THREE:{
+    BufferGeometry:Geometry,
+    BufferAttribute:class{constructor(array){this.array=array;}},
+    Mesh:class{constructor(geometry){this.geometry=geometry;}}
+  }};
+  vm.createContext(ctx);
+  vm.runInContext(source.slice(source.indexOf('  function depthPatch'),source.indexOf('  async function flyDepthHop')),ctx);
+  const eye={x:1,y:2,z:3},flat=new Uint16Array(32*16).fill(300);
+  const complete=ctx.depthPatch({W:32,H:16,d:flat,unit:.01},eye).geometry;
+  assert(complete.indices.length>0);
+  assert(Math.abs(Math.hypot(complete.positions[0]-eye.x,complete.positions[1]-eye.y,complete.positions[2]-eye.z)-3)<1e-5);
+  const discontinuous=flat.map((d,i)=>i%32<16?d:1000);
+  assert(ctx.depthPatch({W:32,H:16,d:discontinuous,unit:.01},eye).geometry.indices.length<complete.indices.length);
+  assert.throws(()=>ctx.depthPatch({W:32,H:16,d:new Uint16Array(512),unit:.01},eye),/No usable measured surfaces/);
 });

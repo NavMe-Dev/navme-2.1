@@ -2,7 +2,7 @@
 // ceiling cut, scan floor texture + architectural plan lines underneath, progressive chunk loading,
 // decluttered room labels, clickable sweep markers and tags. Falls back to legacy dollhouse.bin if dh2.json is missing.
 import * as THREE from './vendor/three.module.min.js';
-import {createOverheadRoute} from './overhead-route.js';
+import {createOverheadRoute} from './overhead-route.js?v=route-card1';
 import {addEsriOverview} from './esri-overview.js?v=tile-worker1';
 import {frameCampusOverview,frameMarkersInViewport} from './campus-geometry.js';
 import {loadCampusOverview} from './campus-overview.js';

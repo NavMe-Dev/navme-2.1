@@ -215,10 +215,8 @@ function spaWayfindingDevFallbackPlugin() {
         res.statusCode = 200; res.setHeader('Content-Type', mime[path.extname(file).toLowerCase()] || 'application/octet-stream');
         let body = fs.readFileSync(file);
         if (suffix === 'index.html') {
-          // The public Matterport viewer expects the platform API's published
-          // manifest/config endpoints. Keep those requests on the local platform
-          // API, backed by the dev Supabase project, when mounted in Studio.
-          const bootstrap = '<script>window.WF_CONFIG={apiBase:"http://127.0.0.1:8780/api/v1/public/",venue:"all",building:"uncc-main-campus"};(function(){var u=new URL(location.href);if(u.pathname!=="/uncc"&&u.pathname!=="/uncc/"&&u.pathname!=="/unc-charlotte"&&u.pathname!=="/unc-charlotte/"&&!u.searchParams.has("mp")){u.searchParams.set("mp","1");u.searchParams.set("b","uncc-main-campus");history.replaceState(null,"",u.toString());}})();</script>';
+          // Keep viewer requests same-origin so development can recover from a local API outage.
+          const bootstrap = '<script>window.WF_CONFIG={apiBase:"/api/v1/public/",venue:"all",building:"uncc-main-campus"};(function(){var u=new URL(location.href);if(u.pathname!=="/uncc"&&u.pathname!=="/uncc/"&&u.pathname!=="/unc-charlotte"&&u.pathname!=="/unc-charlotte/"&&!u.searchParams.has("mp")){u.searchParams.set("mp","1");u.searchParams.set("b","uncc-main-campus");history.replaceState(null,"",u.toString());}})();</script>';
           body = Buffer.from(body.toString()
             .replace('<base href="/">', '<base href="/wayfinding/">')
             .replace('<head>', '<head>' + bootstrap));
@@ -232,14 +230,27 @@ function spaWayfindingDevFallbackPlugin() {
         }
         res.end(home ? publicHome(body.toString()) : body);
       });
-      // The copied viewer contains a few same-origin public API requests. Proxy
-      // those to the local Wayfinding API so viewer-data, categories and route
-      // metadata come from the same dev project as the Matterport manifest.
+      // Only public reads may fall back to the published viewer. Keep writes local.
       server.middlewares.use(async (req, res, next) => {
         const pathOnly = (req.url || '').split('?')[0];
         if (!pathOnly.startsWith('/api/v1/public/')) return next();
         try {
-          const upstream = await fetch(`http://127.0.0.1:8780${req.url}`, { method: req.method, headers: { accept: req.headers.accept || '*/*' } });
+          const read = ['GET', 'HEAD'].includes(req.method);
+          const options = { method: req.method, headers: { accept: req.headers.accept || '*/*' }, redirect: 'manual' };
+          let upstream;
+          try {
+            upstream = await fetch('http://127.0.0.1:8780' + req.url, {
+              ...options, signal: AbortSignal.timeout(read ? 2500 : 30000)
+            });
+          } catch (error) {
+            if (!read) throw error;
+          }
+          if (read && (!upstream || upstream.status >= 500)) {
+            await upstream?.body?.cancel();
+            const published = new URL('https://wayfinding.navme.space' + req.url);
+            if (!published.pathname.startsWith('/api/v1/public/')) return res.writeHead(400).end();
+            upstream = await fetch(published, { ...options, signal: AbortSignal.timeout(30000) });
+          }
           res.statusCode = upstream.status;
           const type = upstream.headers.get('content-type'); if (type) res.setHeader('Content-Type', type);
           res.end(Buffer.from(await upstream.arrayBuffer()));

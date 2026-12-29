@@ -78,7 +78,7 @@
       });
       await view.when();
       if(closed || failed)return;
-      await reactiveUtils.whenOnce(()=>!view.updating);
+      await reactiveUtils.whenOnce(()=>!view?.updating);
       if(closed || failed)return;
       await new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)));
       container.style.opacity='1';
@@ -92,7 +92,7 @@
       await view.goTo({position:target,tilt:0,heading:0},
         {animate:!reduce,duration:3000,easing:'in-out-cubic'});
       if(closed || failed)return;
-      await reactiveUtils.whenOnce(()=>!view.updating);
+      await reactiveUtils.whenOnce(()=>!view?.updating);
       if(closed || failed)return;
       clearTimeout(timeout);mapReady=true;finish();
       setTimeout(()=>{if(!frameReady && !closed){failed=true;finish();}},2500);

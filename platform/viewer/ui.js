@@ -353,10 +353,16 @@ function wfDbg(level, source, message, meta) {
         document.body.append(panel);
         new ResizeObserver(syncDrawerControls).observe(panel);
       }
-      const mapRoute=overview && S.mode==="dir" ? S.route : null;
+      document.body.classList.toggle("route-map-open", overview);
+      const mapRoute=overview && (S.mode==="dir" || S.mode==="nav") ? S.route : null;
       if(overview && (mapRoute!==lastRoute || target!==lastRouteViewer)){
         target.navmeOverheadRoute?.(mapRoute,S.navSteps);
         lastRoute=mapRoute;lastRouteViewer=target;
+      }
+      if (mapRoute) {
+        const progress=window.MpPreview?.mapVisitProgress?.();
+        const matching=progress && String(progress.from)===String(S.from?.id) && String(progress.to)===String(S.to?.id);
+        target.navmeOverheadProgress?.(matching ? progress : null);
       }
       if(!overview)lastRouteViewer=null;
       panel.hidden = !overview || document.body.classList.contains("scan-editor-open") || ["nav","dir","place","journey","meeting","saved"].includes(S.mode);
@@ -2454,7 +2460,10 @@ function wfDbg(level, source, message, meta) {
     if (!S.route || S.mode === "nav") return;
     setRouteBackground(true);
     S.mode = "nav"; document.body.classList.add("nav");
-    $("navBanner").hidden = false; $("navBar").hidden = false; closePop();
+    const preparing = !!(isMpMode() && window.MpPreview?.prepareWalk);
+    $("navBanner").hidden = preparing;
+    $("navBar").classList.toggle("preparing", preparing);
+    $("navBar").hidden = false; closePop();
     applyPadding();
     arrivedAnnounced = false;
     // Prepare the same sweep-by-sweep walk engine Tour interior uses (FLY transitions,
@@ -2477,6 +2486,8 @@ function wfDbg(level, source, message, meta) {
       let total = 0;
       try { total = await window.MpPreview.prepareWalk(mpRoutePayload()); } catch (_) { /* ignore */ }
       if (S.mode !== "nav") return;
+      $("navBar").classList.remove("preparing");
+      $("navBanner").hidden = document.body.classList.contains("navme-tour-bg");
       if (!total && document.body.classList.contains("navme-tour-bg")) { exitNav(); return; }
       if (total) {
         const pt0 = window.MpPreview.sweepPointAt ? window.MpPreview.sweepPointAt(0) : null;

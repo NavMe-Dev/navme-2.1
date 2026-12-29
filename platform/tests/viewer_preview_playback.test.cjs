@@ -8,7 +8,7 @@ const read = name => fs.readFileSync(path.join(__dirname, '../viewer', name), 'u
 const plain = value => JSON.parse(JSON.stringify(value));
 const flush = async () => { for (let i = 0; i < 40; i++) await Promise.resolve(); };
 
-function environment({ holdFlights = false, holdRotations = false, dashboard = false, cancellable = false } = {}) {
+function environment({ holdFlights = false, holdRotations = false, dashboard = false, cancellable = false, liveRate = false } = {}) {
   let now = 0, nextTimer = 0;
   const timers = new Map(), elements = new Map(), frameWrites = [], events = [];
   function element(id) {
@@ -73,7 +73,7 @@ function environment({ holdFlights = false, holdRotations = false, dashboard = f
     window.MpPreview = {`);
   vm.runInContext(source, c);
 
-  const moves = [], rotations = [], pending = [], pendingRotations = [], poseListeners = new Set();
+  const moves = [], rotations = [], pending = [], pendingRotations = [], poseListeners = new Set(), rates = [];
   let disconnects = 0, poseSubscriptions = 0, moveVersion = 0, cancelMove;
   let pose = { position: { x: -1, y: 1.6, z: -20 }, rotation: { x: 0, y: holdRotations ? 0 : -90 }, sweepId: 'a' };
   const emitPose = patch => { pose = { ...pose, ...patch }; for (const listener of poseListeners) listener(pose); };
@@ -120,6 +120,7 @@ function environment({ holdFlights = false, holdRotations = false, dashboard = f
     disconnect() { disconnects++; }
   };
   if(cancellable)sdk.Sweep.cancelMove=()=>cancelMove?.();
+  if(liveRate)sdk.Sweep.setPlaybackRate=async rate=>{rates.push(rate);};
   c.__playback.bind(sdk);
   const route = { total_m: 424 * 0.3048, sweep_ids: ['a', 'b', 'c'],
     nodes: ['a', 'b', 'c'].map((id, i) => ({ id, kind: 'sweep', x: i * 3, y: 20, z: 1.6 })) };
@@ -139,7 +140,7 @@ function environment({ holdFlights = false, holdRotations = false, dashboard = f
     }
     throw Error('Playback created too many timers');
   }
-  return { c, $, sdk, route, moves, rotations, pending, pendingRotations, timers, frameWrites, events, advance, emitPose,
+  return { c, $, sdk, route, moves, rotations, pending, pendingRotations, timers, frameWrites, events, advance, emitPose, rates,
     counts: () => ({ disconnects, poseSubscriptions }), state: () => c.__playback.state() };
 }
 
@@ -323,6 +324,7 @@ test('repeated Play shares one playback loop and Exit cancels a configured dwell
 test('NavMe visits every prepared preview stop even when there are no text instructions', async () => {
   const f = environment();
   f.c.__playback.useNavme();
+  assert.deepEqual([0,1,2].map(i=>f.c.__playback.dwellMs(i)),[700,700,700]);
   const run = f.c.__playback.begin(0);
   const task = f.c.__playback.play(run);
   await f.advance(20000);
@@ -336,7 +338,7 @@ test('NavMe pauses an unfinished move and applies a selected rate on the next at
   const run=f.c.__playback.begin(0);
   const task=f.c.__playback.play(run);
   await f.advance(0);
-  assert.equal(f.moves[0].options.playbackRate,1.5);
+  assert.equal(f.moves[0].options.playbackRate,1);
   f.c.__playback.speed(.5);
   assert.equal(f.$('mpSpeedDock').value,'1');
   f.c.__playback.pause();
@@ -347,8 +349,24 @@ test('NavMe pauses an unfinished move and applies a selected rate on the next at
   assert.equal(f.c.__playback.play(),task);
   await f.advance(0);
   assert.equal(f.moves[1].id,f.moves[0].id);
-  assert.equal(f.moves[1].options.playbackRate,.75);
+  assert.equal(f.moves[1].options.playbackRate,.5);
   assert.equal(f.$('mpSpeedDock').value,'0.5');
+  f.c.MpPreview.close();
+  await task;
+});
+
+test('NavMe applies exact rates during the active flight without replacing the move', async () => {
+  const f=environment({dashboard:true,holdFlights:true,cancellable:true,liveRate:true});
+  f.c.__playback.useNavme();
+  const task=f.c.__playback.play(f.c.__playback.begin(0));
+  await f.advance(0);
+  assert.equal(f.moves[0].options.playbackRate,1);
+  f.c.__playback.speed(.75);
+  assert.equal(f.$('mpSpeedDock').value,'0.75');
+  f.c.__playback.speed(.5);
+  assert.equal(f.$('mpSpeedDock').value,'0.5');
+  assert.deepEqual(f.rates,[1,.75,.5]);
+  assert.equal(f.moves.length,1);
   f.c.MpPreview.close();
   await task;
 });

@@ -52,6 +52,7 @@ test('NavMe retries with the original leg options and ignores superseded guided 
     walkGen:0,walkSdk:null,openGen:1,navmeTourUrl:'local',tourGroundPath:[{}],
     segDistM:[6,6],flyTransitionMs:()=>300,headingToward:()=>null,remainingDistM:i=>12-i*6,
     nextLegDistM:()=>6,faceElevatorEntry:async()=>true,
+    cameraGuidanceAt:(i, arrived)=>({remaining:arrived ? 0 : 11-i*5}),
     navmeLegOptions:(i,options)=>({...options,path:['a',['a','b','c'][i]],guidanceIndex:i}),
     matchMedia:()=>({matches:false}),faceNavmeDestination:async()=>{},updateStep:()=>{},
     updateDirArrow:async()=>{},updateDistHud:()=>{},updateTourInstruction:()=>{},
@@ -72,13 +73,15 @@ test('NavMe retries with the original leg options and ignores superseded guided 
   assert.deepEqual(events,[]);
   moves[1].reject(Error('retryable'));
   await new Promise(setImmediate);
-  assert.equal(moves[2].options.transition,'fade');
+  assert.equal(moves[2].options.transition,'transition.fly');
+  assert.equal(moves[2].options.panoramaOnly,true);
   assert.equal(moves[2].options.guidanceIndex,2);
   assert.deepEqual(moves[2].options.path,['a','c']);
   moves[2].resolve();
   assert.equal(await second,true);
   assert.equal(context.stepI,2);
   assert.equal(events.length,1);
+  assert.equal(events[0].remainingM,0);
   assert.equal(events[0].landed,true);
 });
 
@@ -103,6 +106,7 @@ test('authored lift retry resumes at the last cabin and cancellation blocks the 
   assert.deepEqual(moves.map(move=>move.id),[liftId(9)]);
   assert.deepEqual(moves[0].options.path,[liftId(94),liftId(9)]);
   assert.equal(moves[0].options.lockHeading,true);
+  assert.deepEqual(moves[0].options.rotation,{x:0,y:180});
 });
 
 test('cold UNCC Walkthrough joins the background and Exit abandons pending preparation', async()=>{
