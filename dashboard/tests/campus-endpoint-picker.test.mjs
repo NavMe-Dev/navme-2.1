@@ -60,12 +60,16 @@ test('choosing a building filters the focused field without replacing the other 
   const input={id:'fromQ',value:'UREC'};
   let shown;
   Object.assign(ctx,{$:id=>id===input.id?input:null,isDesk:()=>true,closeSheet(){},
-    directionCategories:{toQ:'__all__'},renderAc:field=>shown=field});
+    ALL_CAT:'__all__',directionCategories:{toQ:'__all__'},renderAc:field=>shown=field});
   ctx.browseDirectionBuilding('university recreation center');
   assert.equal(ctx.directionCategories.fromQ,'university recreation center');
   assert.equal(ctx.directionCategories.toQ,'__all__');
   assert.equal(shown,input);
   assert.equal(input.value,'');
+  vm.runInContext("directionPicker={role:'from',query:'UREC'}",ctx);
+  ctx.browseDirectionBuilding(ctx.ALL_CAT);
+  assert.equal(input.value,'UREC');
+  assert.equal(ctx.directionCategories.fromQ,ctx.ALL_CAT);
   assert.equal(S.to,to);
   assert.equal(S.from,undefined);
 });

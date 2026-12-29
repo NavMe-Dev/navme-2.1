@@ -1,5 +1,10 @@
 # Department and POI reference review
 
+This is the December 8 source review. The current dashboard can use the
+related-place records independently of floor filters, which are limited to
+Student Union as of `3d2d298`. American display labels may differ from the
+authored POI names recorded here. [Current visitor behavior](uncc-change-review.md#what-changed-in-the-visitor-experience)
+
 Source folder: https://drive.google.com/drive/folders/1hvnfDfY-UoTQKdA-U4-Nfkk9cvjdiGyV
 
 Reviewed 2026-12-08. The supplied UNCC - NavMe Vision document describes 20 illustrative department/function experiences, not confirmed office addresses. The viewer exposes these as a department directory. Related-place assignments are drafts based on existing POI identities and the preceding image review; they do not assert department ownership. Existing building categories and coordinates are retained.

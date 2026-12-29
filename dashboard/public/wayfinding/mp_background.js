@@ -89,12 +89,13 @@
     body.mp-bg-mode #mpBgLoading:not(.err) { display:none !important; }
     body.mp-bg-mode.mp-startup-intro #mpBgLoading:not(.err) { opacity:0; }
     body.mp-bg-mode.mp-startup-complete #mpBgLoading { opacity:0; pointer-events:none; }
-    body.mp-bg-mode #mpBgLoading.err { pointer-events:auto; background:rgba(0,0,0,.75); }
+    body.mp-bg-mode:has(#mpBgLoading.err:not([hidden])) :is(#ui,#overviewDirectory,#mpFrame,#mpDock) {display:none!important}
+    body.mp-bg-mode #mpBgLoading.err { pointer-events:auto; background:var(--bg); }
     body.mp-bg-mode #mpBgLoading.err .navme-bg-splash { display:flex !important; }
     body.mp-bg-mode #mpBgLoading.err > #mpBgLoadingText { display:none !important; }
     body.mp-bg-mode #mpStartupRetry {
       font:inherit; padding:10px 18px; border-radius:20px; border:0; cursor:pointer;
-      background:#8ab4f8; color:#17243a;
+      background:var(--accent); color:white; min-height:44px;
     }
     @media (prefers-reduced-motion:reduce) {
       body.mp-bg-mode #mpBgLoading, body.mp-bg-mode .ui { transition:none; }
@@ -151,7 +152,10 @@
     body.mp-bg-mode .navme-bg-splash-sub:empty { display:none; }
     body.mp-bg-mode .navme-bg-splash.is-err .navme-bg-splash-spinner,
     body.mp-bg-mode .navme-bg-splash.is-err .navme-bg-splash-orbit { display:none; }
-    body.mp-bg-mode .navme-bg-splash.is-err .navme-bg-splash-title { color:#f28b82; }
+    body.mp-bg-mode .navme-bg-splash.is-err {max-width:320px;gap:12px}
+    body.mp-bg-mode .navme-bg-splash.is-err .navme-bg-splash-fact {display:none}
+    body.mp-bg-mode .navme-bg-splash.is-err .navme-bg-splash-title {color:var(--txt);font-size:22px}
+    body.mp-bg-mode .navme-bg-splash.is-err .navme-bg-splash-sub {color:var(--txt2);font-size:15px}
     @keyframes mpBgOrbit { 50% { transform:rotate(10deg) scaleX(1.08); opacity:.55; } }
     @keyframes mpBgPulse { 50% { transform:translateY(-5px) scale(1.18); } }
     @media (prefers-reduced-motion:reduce) { body.mp-bg-mode .navme-bg-splash-spinner, body.mp-bg-mode .navme-bg-splash-orbit::before, body.mp-bg-mode .navme-bg-splash-orbit i { animation:none; } }
@@ -218,8 +222,8 @@
         creepTimer = null;
         clearInterval(factTimer);
         factTimer = null;
-        titleEl.textContent = "Unable to load NavMe";
-        subEl.textContent = "We couldn't load your navigation experience. Please try again.";
+        titleEl.textContent = "Map unavailable";
+        subEl.textContent = "Check your connection and try loading the map again.";
         return;
       }
       titleEl.textContent = title;

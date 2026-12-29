@@ -1,6 +1,10 @@
 ﻿# Campus point-cloud floor viewer
 
-Open /campus-model/union-first.html on the dashboard. The selectors follow the original V2 scan catalog for all 15 levels in the three buildings. Ten levels have plan overlays. Five load the original V2 photo model directly, with an **Open full V2** button. Use ?floor=U1&view=plan for the swimming pool drawing.
+Open `http://localhost:3001/campus-model/union-first.html` on the dashboard.
+The selectors follow the original V2 scan catalog for all 15 levels in the
+three buildings. Ten levels have plan overlays. Five load the original V2
+photo model directly, with an **Open full V2** button. Use
+`?floor=U1&view=plan` for the swimming pool drawing.
 
 - Student Union uses S00, S01 and S02 for the lower, first and second floor.
 - UREC uses 009601 for U1 and 009603 for U3. The first-floor pool lanes and central stair anchor the fit because the detached rooms offset the drawing center. U2, U4 and U5 use the V2 scan alone.
@@ -20,4 +24,7 @@ Sampling reads original XYZ data from the registered main-campus and lift/ramp s
 Drawing registration fits walls with a similarity transform. Student Union lower and second floor use visual anchors to prevent outdoor samples from dominating the fit. These alignments are approximate, especially on sparsely scanned floors. Displayed room numbers come from the drawings. The floor image is built only where horizontal scans support it.
 
 The campus wayfinding, architectural versions, and Connect Labs archive are separate from this viewer.
+
+For the published route map's generated floor assets and the scope of its
+visitor controls, see the [campus overview README](../public/wayfinding/navme-campus/README.md).
 

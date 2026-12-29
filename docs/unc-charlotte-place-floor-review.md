@@ -1,6 +1,11 @@
 # UNC Charlotte place floor review
 
-The campus directory shows the floor of the mapped place. A building overview or entrance pin can describe where a visit starts even when a department office is elsewhere. Floor labels affect the visitor directory and its filters. The route engine still uses the original map coordinates and scan levels.
+At `3d2d298` the dashboard's visitor directory shows floor labels and
+filters for Student Union. The other building rows below are location
+evidence for future review. A building overview or entrance pin can
+describe where a visit starts even when the department office is elsewhere.
+The route engine uses the original map coordinates and scan levels.
+[Current viewer behavior](uncc-change-review.md#what-changed-in-the-visitor-experience)
 
 | Building | Places reviewed | Floor assigned | Overview or entrance | Floor unverified |
 | --- | ---: | ---: | ---: | ---: |

@@ -4,7 +4,10 @@
 > The same code was tested natively (PostgreSQL 17 + PostGIS 3.5, Python 3.13) — see "Native install" below.
 > First Docker deploy: watch `docker compose logs -f api worker` and report issues.
 
-> **Own-cloud (Supabase + Render):** planned cutover only — see [`OWN_CLOUD.md`](OWN_CLOUD.md). Not deployed / not formally approved. Live demos still use box + Cloudflare quick tunnels ([`CONNECTIONS.md`](../../CONNECTIONS.md)).
+This guide covers platform Docker and VM deployment. The [own-cloud runbook](OWN_CLOUD.md)
+records the initial Supabase and Render plan. The [production recovery record](../../docs/production-migration/13-production-deployment.md)
+documents the later deployment it verified. For the current dashboard static
+build, use the [dashboard deployment guide](../../dashboard/DEPLOYMENT.md).
 
 ## Option A – single Ubuntu VM with Docker (recommended)
 
@@ -98,7 +101,8 @@ This project’s current public demos use **Cloudflare Quick Tunnels**, not Clou
 - Binary: `/workspace/cloudflared`
 - Church app → `:8765` → log `/workspace/cloudflared.log`
 - Platform → `:8780` → log `/workspace/cloudflared-admin.log`
-- Full restart commands + live URL table: [`../../CONNECTIONS.md`](../../CONNECTIONS.md)
+- The earlier environment kept its restart commands and tunnel URLs in
+  `CONNECTIONS.md`, which is absent from this checkout.
 
 There is **no** `wrangler publish` / Pages pipeline in-repo. Production path remains Docker + Caddy (or static `wayfinding export-static`) on a real domain.
 

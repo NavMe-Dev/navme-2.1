@@ -565,6 +565,31 @@ function wfDbg(level, source, message, meta) {
         if(error<best){best=error;k=i;at=distances[i]+dir*t*len;}
       }
     }
+    // The camera visits scans off the walking path. Use its progress to advance
+    // the planner's instructions, keeping distances in walking-route metres.
+    if (!reverse && routeTotalM > 0 && distances[last] > 0 && tourNavSteps.length) {
+      const travelled = routeTotalM * at / distances[last];
+      const remaining = Math.max(0, routeTotalM - travelled);
+      if (isLast || k === last || remaining < .15) {
+        return {arrived:true, text:'You have arrived', icon:'location_on', distance:0, remaining:0, seconds:0};
+      }
+      let nextAt = 0;
+      for (let i = 0; i < tourNavSteps.length; i++) {
+        const step = tourNavSteps[i];
+        if (step.type === 'start') continue;
+        nextAt += step.dist || 0;
+        if (nextAt < travelled - .3 && step.type !== 'arrive') continue;
+        const distance = step.type === 'arrive' ? remaining : Math.min(remaining, Math.max(0, nextAt - travelled));
+        const now = step.type !== 'arrive' && distance < .5;
+        return {
+          remaining, distance, now, arrived:false,
+          seconds:remaining * (routeWalkingSeconds ?? routeTotalM / 1.35) / routeTotalM,
+          text:now ? step.text : 'Go straight',
+          icon:now ? step.icon : 'straight',
+          then:now ? tourNavSteps[i+1] : step
+        };
+      }
+    }
     const remaining=Math.max(0,distances[last]-at);
     const seconds=distances[last] && routeWalkingSeconds!=null?remaining/distances[last]*routeWalkingSeconds:remaining/1.35;
     const arrived=isLast || (!reverse && k===last);
@@ -4940,7 +4965,16 @@ function wfDbg(level, source, message, meta) {
       loader.id="mpPreviewLoader";
       loader.setAttribute("role","status");
       loader.className="poi-loading preview-opening";
-      loader.innerHTML='<div class="opening-card"><span class="poi-loading-spinner" aria-hidden="true"></span><div><strong></strong><span class="opening-route"></span></div></div>';
+      loader.innerHTML='<div class="opening-card"><span class="poi-loading-spinner" aria-hidden="true"></span><div><strong></strong><span class="opening-route"></span></div><button type="button" id="cancelPreview"></button></div>';
+      const cancel = loader.querySelector("button");
+      cancel.onclick = () => {
+        if (loader.hidden) return;
+        window.MpPreview.close();
+        window.dispatchEvent(new Event("wf-preview-cancelled"));
+      };
+      loader.onkeydown = event => {
+        if (event.key === "Escape") cancel.click();
+      };
       $("mpFrame").parentElement.appendChild(loader);
     }
     hideDistHud();
@@ -4949,9 +4983,11 @@ function wfDbg(level, source, message, meta) {
     const origin=route?._fromName, destination=route?._destName;
     const title=previewLabel("viewer.preparingPreview","Preparing preview");
     loader.querySelector("strong").textContent=title;
+    loader.querySelector("button").textContent=previewLabel("common.cancel","Cancel");
     loader.querySelector(".opening-route").textContent=[origin,destination].filter(Boolean).join(" \u2192 ");
     loader.hidden=false;
     document.body.classList.add("mp-open");
+    loader.querySelector("button").focus({preventScroll:true});
     try { await openPreview(route,request); }
     finally { if(request===previewRequest)loader.hidden=true; }
   }

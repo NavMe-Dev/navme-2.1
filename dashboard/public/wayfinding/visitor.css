@@ -77,9 +77,6 @@ body:not(.overview-dragging) #overviewDirectory.visitor-home:not(.collapsed) {he
 #overviewDirectory .start-grid,#overviewDirectory .start-pair {display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:9px}
 #overviewDirectory .start-actions button {font:600 var(--caption)/1.25 "Segoe UI",system-ui,sans-serif;border:0;background:none;padding:0;color:var(--txt);cursor:pointer;display:flex;align-items:center;gap:8px;flex-direction:column;overflow-wrap:anywhere;min-width:0}
 #overviewDirectory .start-grid .ms {height:52px;width:100%;max-width:none;display:grid;place-items:center;color:var(--blue);background:var(--wash);border-radius:15px;font-size:26px}
-#overviewDirectory [data-browse=dining] .ms {background:#fff1df;color:#984718}
-#overviewDirectory [data-browse=access] .ms {background:#e0f4e9;color:#126d43}
-#overviewDirectory [data-browse=all] .ms {background:#f1ecff;color:#6944a7}
 #overviewDirectory .start-pair {grid-template-columns:2fr 1fr;margin-top:16px}
 #overviewDirectory .start-pair button {background:var(--wash);color:var(--blue);border-radius:15px;min-height:54px;justify-content:center;flex-direction:row;font-size:var(--fs);padding:8px;gap:6px}
 #overviewDirectory .start-pair button:first-child {background:var(--accent);color:#fff}
@@ -157,6 +154,11 @@ body #dirBox .dirfields>.from-field:has(.from-camera:not([hidden])) input {paddi
 #ui #sheet.route-summary .steps {margin-top:4px;min-height:0;overflow-y:auto;overscroll-behavior:contain;touch-action:pan-y;scrollbar-width:thin}
 #ui #sheet .route-endpoints button {display:block;padding:2px 0;text-align:start;color:inherit;font:inherit;letter-spacing:inherit;max-width:100%;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 #ui #sheet .route-endpoints button:hover {text-decoration:underline}
+@media(max-width:767px) and (orientation:portrait) {
+  #ui #sheet .route-endpoints button {
+    display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;white-space:normal;
+  }
+}
 #sheet .route-endpoints h2 {font-size:var(--title)}
 #sheet :is(.route-endpoints p,.route-distance span,.route-profile-copy>span,.route-speed-note,.st2) {font-size:var(--caption)}
 #sheet .route-distance strong,#sheet .route-profile-copy strong {font-size:1.16em}
@@ -241,7 +243,10 @@ body .loc-modal .loc-panel .muted {font-size:var(--caption);color:var(--txt2)}
 #shareSheet .share-kind:is(.on,:hover,:focus-within) {background:var(--wash);border-color:var(--blue)}
 #shareSheet .share-actions {display:grid;grid-template-columns:1fr 1fr}
 #shareSheet .share-actions .pill {width:100%;justify-content:center;margin:0}
-#shareSheet #shCopy:has(+ #shNative:not([hidden])) {grid-column:1/-1}
+#shareSheet #shCopy:has(+ #shNative[hidden]) {grid-column:1/-1}
+body #shareSheet.loc-modal .dialog-shell>.loc-panel.share-panel {padding:18px;background:var(--bg)}
+#shareSheet .dialog-shell .loc-head {justify-content:flex-start;padding-inline:0 42px;text-align:start}
+#shareSheet .share-kind .share-kind-ic {background:var(--wash);color:var(--blue)}
 #ui .loc-panel :is(label,.muted,.share-kind-txt,.share-kind strong),#ui #accountSheet .loc-panel :is(label,.muted),#ui #sheet :is(.journey-ui,.journey-stop-name strong,.journey-heading p,.journey-note,.journey-field,.journey-stop-name>span,.recent-text) {font-size:var(--fs);line-height:1.4}
 #ui #sheet .journey-ui :is(button,select,input:not([type=checkbox])),#ui .loc-modal .loc-panel :is(select,input:not([type=radio]),.loc-close),#ui #accountSheet .account-phone-row :is(select,input) {font-size:var(--fs)!important;min-height:var(--target);border-radius:13px;box-sizing:border-box}
 #ui #sheet .journey-stop {padding-block:12px;gap:9px}
@@ -256,11 +261,6 @@ body .loc-modal .loc-panel .muted {font-size:var(--caption);color:var(--txt2)}
 #ui #toast button {color:var(--bg);text-decoration:underline;min-height:44px}
 #ui #wfChatPanel :is(input,button),#ui #layersPop :is(label,.ctrl-label) {font-size:var(--fs);min-height:44px}
 #ui #wfChatPanel :is(.wf-chat-bubble,.wf-chat-input) {font-size:var(--fs);line-height:1.45}
-#campusLoadingLabel .arrival-brand {background:var(--bg);color:var(--txt);border-radius:24px;box-shadow:var(--sh2);text-shadow:none;padding:26px}
-#campusLoadingLabel .arrival-brand small {color:var(--txt2);font-size:16px}
-#campusLoadingLabel .arrival-brand:after {content:"";width:100%;height:5px;border-radius:8px;margin-top:16px;background:linear-gradient(to right,var(--accent) 42%,var(--wash) 42%);background-size:165% 100%;animation:visitor-load 1.6s ease-in-out infinite alternate}
-@keyframes visitor-load {from{background-position:100% 0}to{background-position:0% 0}}
-@media(prefers-reduced-motion:reduce){#campusLoadingLabel .arrival-brand:after{animation:none}}
 @media(min-width:768px){
   #ui #top {right:auto;width:var(--panelW)}
   #ui #sheet:not([data-state=collapsed]),body #overviewDirectory,body #overviewDirectory.campus-directory-home,body #overviewDirectory.collapsed {
@@ -333,7 +333,7 @@ body #mpPickBar{background:var(--bg);color:var(--txt);box-shadow:var(--sh2);back
 
 /* Keep the compact desktop layout independent of browser zoom. */
 @media(min-width:768px) and (min-height:541px){
-  body:not(.large){--panelW:300px;--edge:16px;--fs:13px;--caption:12px;--title:17px;--target:36px}
+  body:not(.large){--panelW:clamp(340px,32vw,400px);--edge:16px;--fs:15px;--caption:13px;--title:20px;--target:42px}
   body:not(.large) .wf-arrived[open] :is(.wf-arrived-card,.wf-arrived-route){width:var(--panelW)}
   body:not(.large) #mpDock:not([hidden]){gap:8px;padding:12px}
 }
@@ -379,7 +379,7 @@ body #mpPickBar{background:var(--bg);color:var(--txt);box-shadow:var(--sh2);back
   body:not(.large){--edge:9px;--panelW:calc(100vw - 18px)}
 }
 @media(max-width:350px), (max-height:600px) and (max-width:767px){
-  body:not(.large){--field-scale:.8125;--title:18px}
+  body:not(.large){--field-scale:.9375;--title:18px}
   body:not(.large) #ui #searchBox{grid-template-rows:32px 44px;gap:4px;padding:8px}
   body:not(.large) #overviewDirectory .start-grid .ms{height:36px}
   body:not(.large) #overviewDirectory .start-pair{margin-top:9px}
@@ -456,38 +456,7 @@ body.compact-results.ac-open #ui #acList{
   body:not(.large) #ui .campus-place-details #sheetBody .sheet-pinned { padding:0 }
   body:not(.large) #ui #sheetClose { width:32px;height:32px;top:8px;right:8px }
   body:not(.large) #ui .campus-place-details #sheetBody .directory-location { font-size:11px }
-  body:not(.large) #ui .campus-place-details #sheetBody .actions-row1 {
-    display:flex;
-    flex-wrap:wrap;
-    align-items:center;
-    gap:5px;
-    margin:0;
-    padding:11px 0;
-    border-bottom:1px solid var(--line);
-  }
-  body:not(.large) #ui .campus-place-details #sheetBody .actions-row1 .pill {
-    flex:0 0 auto;
-    width:auto;
-    min-height:30px;
-    padding:4px 8px!important;
-    border:1px solid var(--line);
-    border-radius:999px;
-    background:var(--bg);
-    color:var(--blue);
-    font-size:11px;
-    gap:3px;
-  }
-  body:not(.large) #ui .campus-place-details #sheetBody .actions-row1 .primary {
-    background:var(--accent);
-    border-color:var(--accent);
-    color:white;
-  }
-  body:not(.large) #ui .campus-place-details #sheetBody .actions-row1 .pill-icon {
-    width:30px;
-    padding:0!important;
-  }
-  body:not(.large) #ui .campus-place-details #sheetBody .pill-icon::after { content:none }
-  body:not(.large) #ui .campus-place-details #sheetBody .actions-row1 .ms { font-size:14px }
+
 }
 
 /* Size the fixed row by panel width, including narrow desktop sidebars. */
@@ -619,7 +588,6 @@ body #ui #ctrls.cbot {align-items:center;right:var(--edge)}
   body {
     --wave-mask:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 360 32' preserveAspectRatio='none'%3E%3Cpath d='M0 31 C0 1 14 0 42 5 C91 14 125 25 180 25 C235 25 269 14 318 5 C346 0 360 1 360 31 V32 H0Z'/%3E%3C/svg%3E");
   }
-  body #ui #sheet:not([data-state=collapsed]), body #overviewDirectory:not(.collapsed),
   body #mpDock:not([hidden]),body #navBar,body .wf-arrived[open] .wf-arrived-card {
     --cap:32px;
     -webkit-mask:var(--wave-mask) top / 100% var(--cap) no-repeat,linear-gradient(black,black) bottom / 100% calc(100% - 31px) no-repeat;
@@ -629,13 +597,13 @@ body #ui #ctrls.cbot {align-items:center;right:var(--edge)}
     border-radius:0;
   }
   body #ui #sheet:not([data-state=collapsed]) .handle,
-  body #overviewDirectory:not(.collapsed) .overview-handle {height:43px;box-sizing:border-box;padding:31px 0 7px}
-  body #ui #sheet:not([data-state=collapsed]) #sheetClose {top:36px}
+  body #overviewDirectory:not(.collapsed) .overview-handle {height:32px;box-sizing:border-box;padding:13px 0 14px}
+  body #ui #sheet:not([data-state=collapsed]) #sheetClose {top:10px}
   body:not(.large) #mpDock:not([hidden]),body.large #mpDock:not([hidden]),
   body #navBar,body .wf-arrived[open] .wf-arrived-card {padding-top:34px}
   body:not(.large) #mpDock:not([hidden]) {border:0;border-radius:0}
   body:not(.large) #ui #sheet:not([data-state=collapsed]),body:not(.large) #overviewDirectory:not(.collapsed) {
-    border:0;border-radius:0;
+    border:0;border-radius:20px 20px 0 0;
   }
   /* Mask the background alone so the arrow can straddle the top edge. */
   body :is(#mpDock,#navBar):not([hidden]):has(.preview-curve) {
@@ -704,7 +672,7 @@ body #dirBox .dir-side-btns {gap:0}
   :is(#ui,.wf-arrived-route) #dirBox.folded.has-endpoints {border-radius:28px;padding:6px 7px 6px 12px}
   :is(#ui,.wf-arrived-route) #dirBox.folded.has-endpoints :is(.dirrow,.direction-tools) {display:none}
   :is(#ui,.wf-arrived-route) #dirBox.folded.has-endpoints .compact-route {display:flex;align-items:center;gap:5px}
-  #ui .compact-route [data-endpoint] {min-width:0;flex:1 1 auto;display:flex;align-items:center;gap:4px;min-height:40px;font-weight:600}
+  #ui .compact-route [data-endpoint] {min-width:0;flex:1 1 0;display:flex;align-items:center;gap:4px;min-height:40px;font-weight:600}
   .compact-route [id] {overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
   #ui .compact-route .ms {color:var(--blue);font-size:17px;flex:none}
   #ui .compact-route .pin-d {color:#d93025}
@@ -728,6 +696,11 @@ body #dirBox .dir-side-btns {gap:0}
 .opening-card {display:flex;align-items:center;gap:12px;padding:12px 16px;max-width:min(100%,390px);
   box-sizing:border-box;border-radius:16px;background:var(--accent);color:white;box-shadow:var(--sh2);text-shadow:none}
 .opening-card strong,.opening-route {display:block}
+.opening-card>div {min-width:0}
+#cancelPreview {
+  pointer-events:auto;min-height:44px;padding:0 14px;border:0;border-radius:10px;
+  background:white;color:#00516e;font:inherit;font-weight:600;cursor:pointer;
+}
 .opening-route {font-size:12px;overflow-wrap:anywhere;margin-top:2px}
 .mp-frame-wrap:has(>#mpPreviewLoader:not([hidden])) #poiLoading {visibility:hidden}
 
@@ -766,22 +739,40 @@ body :is(#accountSheet,#savePlaceSheet,#shareSheet,#locateChooser).loc-modal .di
 #accountForm #accountCancel {order:-1}
 .dialog-shell .loc-panel :is(input,select) {background:var(--bg)}
 
-body #overviewDirectory.campus-directory .directory-result[data-number]{grid-template-columns:32px minmax(0,1fr) 44px;gap:9px;padding:8px 5px}
-body #overviewDirectory.campus-directory [data-number] .directory-photo{grid-column:3;width:44px;height:44px}
-.directory-number{display:grid;place-items:center;grid-column:1;grid-row:1;width:28px;height:28px;border:2px solid white;border-radius:50%;background:#00546f;color:white;font:700 12px/1 system-ui;box-shadow:0 1px 4px #00263f42}
+body #overviewDirectory.campus-directory .directory-result[data-number] {
+  display:grid;grid-template-columns:44px minmax(0,1fr) 16px;gap:10px;padding:8px 5px;
+}
+body #overviewDirectory.campus-directory [data-number] .directory-photo {
+  grid-column:1;grid-row:1;width:44px;height:44px;
+}
+#overviewDirectory [data-number] .directory-copy {grid-column:2;min-width:0}
+#overviewDirectory [data-number]::after {
+  content:"";width:6px;height:6px;border:solid var(--txt2);border-width:1.5px 1.5px 0 0;transform:rotate(45deg);
+}
+#overviewDirectory [data-number]:dir(rtl)::after {transform:rotate(-135deg)}
+#overviewDirectory .overview-places .place-group {
+  display:flex;align-items:center;justify-content:space-between;position:sticky;top:0;z-index:1;
+  margin:0;padding:9px 6px;background:var(--bg);border:0;border-bottom:1px solid var(--line);
+  font:600 var(--fs)/1.35 "Segoe UI",system-ui,sans-serif;color:var(--blue);
+}
+#overviewDirectory .place-group span {font-size:var(--caption);font-weight:500;color:var(--txt2)}
+#overviewDirectory .overview-places {scroll-padding-top:42px}
+@media(min-width:768px) and (min-height:541px) {
+  body #overviewDirectory.campus-directory:has(.directory-search):not(.collapsed) {
+    top:var(--overview-desktop-top);bottom:var(--edge);height:auto;max-height:none;
+  }
+}
 body #overviewDirectory .directory-result.pin-focus{background:#d9f2fb}
 body.visitor-campus.dir.ac-open #ui #ctrls #btnDollhouse{visibility:visible;pointer-events:auto}
 body.visitor-campus.dir.ac-open #ui #ctrls.cbot{bottom:calc(14px + env(safe-area-inset-bottom))!important}
 #ui #acList.direction-results .direction-back{min-height:38px;color:var(--blue);font-size:var(--caption)}
 #ui #acList.direction-results [data-building] .s{display:block}
 #ui #acList.direction-results [data-building]>.ms{margin-inline-start:auto;font-size:18px;color:var(--blue)}
-#ui #acList.direction-results .ic:has(.directory-number){background:none;width:32px;height:32px}
 @media(max-width:767px){
   body.visitor-campus.dir:not(.compact-results) #ui #acList.direction-results{
     max-height:min(34dvh,calc(100dvh - var(--acTop) - 140px));padding:6px 10px
   }
 }
-:is(.directory-result,#acList li):is(:hover,:focus-visible,.pin-focus) .directory-number{background:var(--accent,#00516e);box-shadow:0 0 0 3px #65c7e5}
 #ui #acList li.pin-focus{background:#d9f2fb}
 @media(max-width:767px){
   body:not(.large) #overviewDirectory.campus-directory:has([data-number]) .overview-content{gap:6px;padding:4px 14px max(6px,env(safe-area-inset-bottom))}
@@ -789,4 +780,89 @@ body.visitor-campus.dir.ac-open #ui #ctrls.cbot{bottom:calc(14px + env(safe-area
   body:not(.large) #overviewDirectory:has([data-number]) :is(.overview-collapse,.overview-back,.directory-search,.directory-filter-chip){min-height:36px;height:36px}
   body:not(.large) #overviewDirectory.campus-directory [data-number].directory-result{padding-block:5px}
   body:not(.large) #overviewDirectory.campus-directory [data-number] .directory-photo{width:36px;height:36px}
+}
+
+/* Keep place controls legible across the map and panorama themes. */
+body.dark #ui #sheet.campus-place-details #sheetBody .actions-row1 .pill {
+  background:var(--wash)!important;
+  color:var(--txt)!important;
+}
+body.dark #ui #sheet.campus-place-details #sheetBody .actions-row1 .primary {
+  background:var(--blue)!important;
+  color:#102e3b!important;
+}
+#ui .viewer-credit {
+  padding:4px 8px;
+  border-radius:6px;
+  box-shadow:none;
+}
+#ui .viewer-credit-copy {flex-direction:row;align-items:baseline;gap:4px}
+#ui .viewer-credit-copy strong {font-size:11px}
+body.visitor-campus #weatherRow,
+body.visitor-campus.overview-directory-visible:has(#overviewDirectory.visitor-home:not(.collapsed)) #btnDirQuick,
+body:not(.visitor-campus) #sidebarWeather {display:none!important}
+#ui #drawer .viewer-credit {
+  position:static;max-width:none;background:none;border:0;padding:16px;visibility:visible;
+}
+#drawer .viewer-credit-copy,#drawer .viewer-credit-copy strong,#sidebarWeather {color:var(--txt2);font-size:13px}
+#sidebarWeather {padding:8px 16px}
+#moreBuildings {display:none}
+body.visitor-campus.dir #acList.direction-results:not([hidden]) ~ #chipsWrap {
+  gap:6px;
+  --pill-height:44px;
+}
+body.visitor-campus.dir #chipsWrap #chips {
+  scroll-snap-type:x proximity;
+  scrollbar-width:none;
+  scroll-padding-inline-end:12px;
+}
+body.visitor-campus.dir #chipsWrap #chips::after {content:"";flex:0 0 6px}
+body.visitor-campus.dir #chipsWrap #chips .chip.clipped:not(:focus-visible) {
+  opacity:0;
+  pointer-events:none;
+}
+body.visitor-campus.dir #ui #chipsWrap #chips .chip {
+  height:var(--pill-height,40px);
+  max-width:calc(100% - 12px);
+  overflow:hidden;
+  scroll-snap-align:start;
+  border-radius:24px!important;
+  border:1px solid var(--line);
+}
+body.visitor-campus.dir #ui #chipsWrap #chips .chip:not(.on) .ms {color:var(--blue)!important}
+body.visitor-campus.dir #acList.direction-results:not([hidden]) ~ #chipsWrap #moreBuildings {
+  display:grid;place-items:center;flex:none;width:44px;height:44px;
+  border-radius:50%;background:var(--bg);color:var(--blue);box-shadow:var(--sh1);
+}
+#moreBuildings:dir(rtl) .ms {transform:rotate(180deg)}
+#ui #acList .direction-back b {overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+#dirBox input:not(:focus) {text-overflow:ellipsis}
+@media(min-width:768px) and (min-height:541px) {
+  body #ui #sheet.campus-place-details:not([data-state=collapsed]),
+  body #ui #sheet.route-summary:not([data-state=collapsed]),
+  body #overviewDirectory.visitor-home:not(.collapsed) {
+    top:var(--visitor-top,140px);
+    bottom:auto;
+  }
+  body:not(.large) #ui .campus-place-details #sheetBody .directory-location {font-size:13px}
+  #ui #sheetBody .actions-row1 .pill {min-height:42px}
+  #ui #chips {scrollbar-width:thin}
+}
+@media(max-height:540px) and (orientation:landscape) {
+  /* Keep the itinerary and editor in the same column so pins stay visible. */
+  body #ui #sheet.route-summary:not([data-state=collapsed]),
+  body #ui #sheet.campus-place-details:not([data-state=collapsed]) {
+    left:var(--edge);
+    right:auto;
+    width:var(--panelW);
+    top:var(--visitor-top,165px);
+    bottom:8px;
+    height:auto!important;
+    max-height:none;
+  }
+  body #ui:has(#sheet.route-summary:not([hidden]),#sheet.campus-place-details:not([hidden])) #ctrls.cbot {
+    right:12px;
+  }
+  #ui #sheet.route-summary #sheetBody {display:block;overflow-y:auto}
+  #ui #sheet.route-summary .route-summary-details {overflow:visible}
 }

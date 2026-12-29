@@ -1,6 +1,15 @@
 # `navme-2.1` Workspace Handoff & Architecture Summary
 
-This document captures the current setup, Supabase database, running local servers, and all code changes completed in `/Users/mediauser/Documents/GitHub/navme-2.1` so another AI or developer can continue seamlessly.
+The current dashboard-hosted UNCC viewer at revision `3d2d298` runs on port
+3001. Open `/unc-charlotte` for the 3D campus experience and `/access` for
+Spatial Studio. The FastAPI viewer and API run on port 8780. The
+[change review](docs/uncc-change-review.md) covers the latest viewer, model
+pipeline and editor changes. Use the [root README](README.md) for current
+setup, including Windows.
+
+The sections below record the earlier macOS handoff and database setup. The
+connection details, access observations and code excerpts describe that
+workspace at the time of the handoff.
 
 ---
 

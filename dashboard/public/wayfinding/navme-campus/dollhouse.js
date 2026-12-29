@@ -2,10 +2,11 @@
 // ceiling cut, scan floor texture + architectural plan lines underneath, progressive chunk loading,
 // decluttered room labels, clickable sweep markers and tags. Falls back to legacy dollhouse.bin if dh2.json is missing.
 import * as THREE from './vendor/three.module.min.js';
-import {createOverheadRoute} from './overhead-route.js?v=views2';
+import {createOverheadRoute} from './overhead-route.js?v=route-style1';
 import {addEsriOverview} from './esri-overview.js?v=theme-selection1';
 import {frameCampusOverview,frameMarkersInViewport,frameCampusMap,frameCampusHome} from './campus-geometry.js?v=campus-fit3';
 import {groupMapPoints} from './marker-groups.js';
+import {createPinCluster} from './pin-cluster.js';
 import {loadCampusOverview} from './campus-overview.js';
 import {OrbitControls} from './vendor/OrbitControls.js';
 async function inflate(buf){const ds=new DecompressionStream('deflate');return new Uint8Array(await new Response(new Blob([buf]).stream().pipeThrough(ds)).arrayBuffer());}
@@ -60,6 +61,9 @@ export async function createDollhouse(host,{assetUrl,M,S,ROOMS,PLAN,onSweep,onTa
   const themeBackground=()=>{
     const root=document.documentElement, css=getComputedStyle(root);
     const theme=root.dataset.theme||'';
+    if (new URLSearchParams(location.search).get('basemap') === 'esri') {
+      return theme === 'dark' ? '#243d47' : '#d6e2db';
+    }
     const custom=css.getPropertyValue('--dollhouse-bg').trim();
     const token=custom||css.getPropertyValue('--bg-app-gradient').trim();
     const dark=theme==='dark'||document.body.classList.contains('dark')||(!theme&&!document.body.classList.contains('light'));
@@ -126,6 +130,7 @@ export async function createDollhouse(host,{assetUrl,M,S,ROOMS,PLAN,onSweep,onTa
     const timeout=setTimeout(fallback,12000);
     window.navmeOverviewFirstFrame.then(()=>clearTimeout(timeout));
     window.navmeHighlightPin=number=>{
+      buildingCluster.highlight(number);
       for(const label of labels)if(label.number)label.el.classList.toggle('pin-focus',String(label.number)===number);
       for(const button of clusterButtons)button.classList.toggle('pin-focus',!!number && button.numbers?.includes(number));
     };
@@ -219,6 +224,8 @@ export async function createDollhouse(host,{assetUrl,M,S,ROOMS,PLAN,onSweep,onTa
   scene.add(proxy);
   // labels: scanned rooms by size; unscanned only when close; greedy collision avoidance
   const lh=host.querySelector('#dhlabels');
+  const buildingCluster = createPinCluster(lh, categoryIcon, onTag);
+  window.navmeResetCluster = () => buildingCluster.reset();
   const tooltip=document.createElement('div');
   tooltip.className='map-place-tooltip';
   tooltip.hidden=true;
@@ -465,7 +472,13 @@ export async function createDollhouse(host,{assetUrl,M,S,ROOMS,PLAN,onSweep,onTa
         el.hidden = tmp.z < -1 || tmp.z > 1 || x < 0 || y < 0 || x > w || y > h;
         el.style.left = x + 'px';
         el.style.top = y + 'px';
-        el.classList.toggle('name-left', x > w / 2);
+        // Give nearby endpoints opposite sides of the route for their names.
+        const other = labels.find(item=>item.endpoint && item!==label);
+        const otherX = other ? (other.p.clone().project(cam).x + 1) * w / 2 : null;
+        const placeLeft = other && Math.abs(otherX-x) < 180
+          ? x < otherX || (x === otherX && label.endpoint === 'from')
+          : x > (left+right)/2;
+        el.classList.toggle('name-left', placeLeft && x-left > 175 || right-x < 175);
         const inset=Math.min(w*.19,72)+10;
         el.style.setProperty('--label-offset',Math.max(inset-x,Math.min(0,w-inset-x))+'px');
         continue;
@@ -497,7 +510,14 @@ export async function createDollhouse(host,{assetUrl,M,S,ROOMS,PLAN,onSweep,onTa
     }
 
     const compactMap=w<640 || right-left<460 || bottom-top<220;
-    const groups=groupMapPoints(projected.filter(item=>item.label.directoryPlace),
+    const buildingPoints = projected.filter(item => item.label.number && item.label.directoryPlace);
+    if (buildingCluster.layout(buildingPoints, {left,top,right,bottom})) {
+      for (const item of buildingPoints) {
+        item.clustered = true;
+        item.label.el.style.display = 'none';
+      }
+    }
+    const groups=groupMapPoints(projected.filter(item=>item.label.directoryPlace && !item.clustered),
       compactMap ? 58 : 43, compactMap ? 5 : Infinity);
     let clusterIndex=0;
     for(const group of groups){
@@ -781,7 +801,7 @@ export async function createDollhouse(host,{assetUrl,M,S,ROOMS,PLAN,onSweep,onTa
         viewportBounds=key;markerViewport=rect;lastKey='';
         creditPosition(rect);
         if(visible&&!flying) {
-          if(overhead?.active) endpointFrame(); else home(true,220);
+          if (labels.some(label=>label.endpoint)) home(); else home(true,220);
         }
         return;
       }
@@ -804,6 +824,7 @@ export async function createDollhouse(host,{assetUrl,M,S,ROOMS,PLAN,onSweep,onTa
       const nearest=floorLevels.reduce((best,z)=>Math.abs(z-s.floor)<Math.abs(best-s.floor)?z:best,floorLevels[0]);
       if(!allFloors&&nearest!==floorZ)setFloor(nearest);}curMark.visible=id>=0&&(allFloors||Math.abs(S[id].floor-floorZ)<0.75);marks.instanceColor.needsUpdate=true;},
     setTags(tags){
+      buildingCluster.set(tags);
       buildingTags=tags;
       updateSatellite?.setTags?.(tags);
       activeTooltip=null;
@@ -863,7 +884,7 @@ export async function createDollhouse(host,{assetUrl,M,S,ROOMS,PLAN,onSweep,onTa
         labels.unshift({el,r:{scanned:true},category:true,id:t.id,number:t.number,endpointChoice:t.endpointChoice,name,directoryPlace:!!t.directoryPlace,campusLandmark:!!t.campusLandmark,preferName:!!t.preferName,p:new THREE.Vector3(a.x,a.y,a.z),w:0,h:0});
       }
       if(visible&&!flying) {
-        if(overhead?.active) endpointFrame(); else home(true);
+        home(!labels.some(label=>label.endpoint));
       }
       lastKey='';for(const m of tagGroup.children){m.geometry.dispose();m.material.dispose();}tagGroup.clear();for(const t of tags){if(t.directoryPlace || t.campusLandmark)continue;const a=t.anchorPosition;const m=new THREE.Mesh(new THREE.SphereGeometry(0.18,16,12),new THREE.MeshBasicMaterial({color:t.color||'#1e88e5'}));
       m.position.set(a.x,a.y,a.z);m.userData.id=t.id;tagGroup.add(m);}},

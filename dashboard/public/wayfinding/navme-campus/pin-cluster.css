@@ -1,0 +1,55 @@
+.building-places {
+  position:absolute;z-index:5;
+  font:500 13px/1.3 "Segoe UI",system-ui,sans-serif;
+  color:#fafafa;
+  --surface:#19191b;
+}
+.building-places[hidden],.building-places [hidden] {display:none!important}
+.building-places button {
+  display:flex;align-items:center;justify-content:center;
+  background:var(--surface);color:inherit;border:0;border-radius:30px;
+  font:inherit;cursor:pointer;pointer-events:auto;touch-action:manipulation;
+  box-shadow:0 3px 10px #08182840;
+}
+.building-places button:focus-visible {outline:3px solid white;outline-offset:2px}
+.place-hub {
+  position:absolute;transform:translate(-50%,-50%);height:46px;padding:0 16px;
+  max-width:var(--available);z-index:2;
+}
+.place-hub span,.place-symbol {
+  flex:none;display:grid;place-items:center;
+  width:29px;height:29px;border-radius:50%;color:#19191b;
+}
+.place-hub span {margin-left:-6px;box-shadow:0 0 0 2px var(--surface)}
+.place-hub span:last-of-type {margin-right:10px}
+.building-places strong {font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.building-places .place-hub[aria-expanded=true] {width:44px;height:44px;padding:0;font-size:24px}
+#place-ring button {
+  position:absolute;left:-22px;top:-22px;width:44px;height:44px;
+  color:#19191b;
+  transform:rotate(var(--angle)) translateY(calc(-1 * var(--radius))) rotate(calc(-1 * var(--angle)));
+}
+#place-ring svg {width:21px;height:21px}
+#place-ring button[aria-pressed=true] {box-shadow:0 0 0 2px white,0 3px 10px #08182840}
+.building-places .place-preview {
+  position:absolute;top:calc(var(--radius) + 32px);transform:translateX(-50%);
+  width:min(264px,var(--available));height:54px;border-radius:17px;
+  padding:7px 14px 7px 9px;gap:10px;text-align:start;
+}
+.place-symbol {width:36px;height:36px}
+.place-text {min-width:0;flex:1}
+.place-text strong,.place-text small {display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.place-text small {font-size:12px;color:#ceced2}
+.place-preview > span:last-child {font-size:20px}
+.compact #place-ring {
+  position:absolute;top:-23px;left:25px;transform:translateX(-50%);
+  width:calc(var(--available) - 52px);display:flex;overflow-x:auto;gap:6px;
+  padding:2px;scroll-snap-type:x proximity;scrollbar-width:none;pointer-events:auto;
+}
+.compact #place-ring button {position:static;transform:none;flex:none;scroll-snap-align:start}
+.compact .place-hub[aria-expanded=true] {left:calc(22px - var(--available)/2)}
+.building-places.compact .place-preview {top:30px}
+@media(prefers-reduced-motion:no-preference) {
+  .building-places:not(.compact) #place-ring button {animation:fan-out .3s cubic-bezier(.2,.8,.25,1.2) var(--delay) backwards}
+  @keyframes fan-out {from {transform:scale(.4);opacity:0}}
+}

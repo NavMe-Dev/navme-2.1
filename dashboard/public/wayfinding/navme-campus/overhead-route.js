@@ -3,6 +3,7 @@ import {frameCampusOverview} from './campus-geometry.js';
 
 export function createOverheadRoute(host,camera,controls,planeZ){
   const layer=document.createElement('canvas');
+  layer.className='campus-route-overlay';
   layer.style.cssText='position:absolute;inset:0;width:100%;height:100%;pointer-events:none';
   layer.hidden=true;
   host.append(layer);
@@ -68,28 +69,52 @@ export function createOverheadRoute(host,camera,controls,planeZ){
     function screen(p){projected.set(p.x,p.y,planeZ).project(camera);return [(1+projected.x)*w/2,(1-projected.y)*h/2];}
     ctx.lineJoin='round';ctx.lineCap='round';
     const path=points.map(screen);
+    const narrow = w < 500;
+    const routeWidth = narrow ? 8 : 9;
+    // The darker casing separates the blue line from light roofs and dark imagery.
     ctx.beginPath();
     for(const [x,y] of path)ctx.lineTo(x,y);
-    ctx.strokeStyle='white';ctx.lineWidth=7;ctx.stroke();
-    ctx.strokeStyle='#1967da';ctx.lineWidth=4;ctx.stroke();
+    ctx.save();
+    ctx.shadowColor='rgba(6,26,52,.38)';
+    ctx.shadowBlur=4;
+    ctx.shadowOffsetY=1;
+    ctx.strokeStyle='#12488f';
+    ctx.lineWidth=routeWidth+4;
+    ctx.stroke();
+    ctx.restore();
+    ctx.strokeStyle='#5ba9ff';
+    ctx.lineWidth=routeWidth;
+    ctx.stroke();
     function dot(p,r,color,label){
       const [x,y]=screen(p);ctx.beginPath();ctx.arc(x,y,r,0,Math.PI*2);ctx.fillStyle=color;ctx.fill();
       ctx.lineWidth=2;ctx.strokeStyle='white';ctx.stroke();
       if(label){ctx.font='bold 11px system-ui';ctx.fillStyle='white';ctx.textAlign='center';ctx.textBaseline='middle';ctx.fillText(label,x,y);}
     }
-    {
-      // Endpoint names are drawn by the campus marker layer.
-      let travel=0;
-      for(let i=1;i<path.length;i++){
-        const [x,y]=path[i-1],dx=path[i][0]-x,dy=path[i][1]-y;
-        const length=Math.hypot(dx,dy);
-        travel+=length;
-        if(travel<65||length<13)continue;
-        ctx.save();ctx.translate(x+dx/2,y+dy/2);ctx.rotate(Math.atan2(dy,dx));
-        ctx.beginPath();ctx.moveTo(-3,-4);ctx.lineTo(2,0);ctx.lineTo(-3,4);
-        ctx.strokeStyle='white';ctx.lineWidth=2;ctx.stroke();ctx.restore();
-        travel=0;
+    // Space the chevrons along the projected route, away from turns and endpoint labels.
+    const segments = path.slice(1).map(([x,y],i) => {
+      const [startX,startY] = path[i];
+      return {x:startX,y:startY,dx:x-startX,dy:y-startY,length:Math.hypot(x-startX,y-startY)};
+    });
+    const length = segments.reduce((sum,segment) => sum + segment.length,0);
+    const spacing = narrow ? 108 : 124;
+    let distance = 0, next = Math.min(spacing * .6,length / 2);
+    for (const segment of segments) {
+      const end = distance + segment.length;
+      // On long straight segments, keep the same spacing even when zoomed in.
+      for (let at = Math.max(next,distance+10,30); at <= Math.min(end-10,length-30); at += spacing) {
+        const t = (at-distance)/segment.length;
+        ctx.save();
+        ctx.translate(segment.x+t*segment.dx,segment.y+t*segment.dy);
+        ctx.rotate(Math.atan2(segment.dy,segment.dx));
+        ctx.beginPath();
+        ctx.moveTo(-2.2,-2.6);ctx.lineTo(1.8,0);ctx.lineTo(-2.2,2.6);
+        ctx.strokeStyle='#fff';
+        ctx.lineWidth=1.6;
+        ctx.stroke();
+        ctx.restore();
+        next = at + spacing;
       }
+      distance = end;
     }
     if(progress){
       const positions=stops;

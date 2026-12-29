@@ -3,19 +3,23 @@
 **Audience:** Suhas (DevOps) · MetaDigi Labs  
 **Canonical path:** `platform/docs/OWN_CLOUD.md`  
 **As of:** 2026-09-30 (ET)  
-**Status:** **Planned cutover only — not deployed, not formally approved.**  
-Live product remains on the Grok Bot box + Cloudflare **quick tunnels** (`CONNECTIONS.md` / `URLS.txt`). Do **not** treat this file as evidence that `navme.space` or Render/Supabase are already live.
+**Status at the time:** Planned cutover. The demo environment used Cloudflare
+quick tunnels. Later deployment evidence is recorded separately in the
+[production recovery record](../../docs/production-migration/13-production-deployment.md).
 
-**Consolidates (planning sources under `/workspace/reports/`):**
+This runbook consolidated the following reports from the earlier
+`/workspace/reports/` directory. Those source reports and the former
+`CONTINUE.md` and `CONNECTIONS.md` files are absent from this checkout.
 
 | Report | Role |
 |---|---|
-| [`navme-supabase-render-migration-strategy.md`](../../../reports/navme-supabase-render-migration-strategy.md) | Architecture, data move, phases, risks, rollback |
-| [`navme-own-stack-cutover.md`](../../../reports/navme-own-stack-cutover.md) | `navme.space` DNS / subdomain / third-party inventory |
-| [`navme-cloud-config-from-build.md`](../../../reports/navme-cloud-config-from-build.md) | Concrete env + Render sizing from this box |
-| [`navme-render-matterpak-e57-steps.md`](../../../reports/navme-render-matterpak-e57-steps.md) | Worker MatterPak / E57 onboard steps |
+| `navme-supabase-render-migration-strategy.md` | Architecture, data move, phases, risks, rollback |
+| `navme-own-stack-cutover.md` | `navme.space` DNS / subdomain / third-party inventory |
+| `navme-cloud-config-from-build.md` | Concrete env + Render sizing from this box |
+| `navme-render-matterpak-e57-steps.md` | Worker MatterPak / E57 onboard steps |
 
-Also see: [`DEPLOYMENT.md`](DEPLOYMENT.md) (box/Docker/static), [`ARCHITECTURE.md`](ARCHITECTURE.md), root [`CONTINUE.md`](../../CONTINUE.md), [`CONNECTIONS.md`](../../CONNECTIONS.md).
+See the [platform deployment guide](DEPLOYMENT.md), [platform architecture](ARCHITECTURE.md)
+and [workspace handoff](../../WORKSPACE.md).
 
 **Admin runtime knobs (this box):** Spatial Studio **Config** tab (`#/config`) — Config Option 2 (LLM + safe runtime overlay). Non-secrets → `var/runtime_settings.json`; secrets write-only → `var/runtime_secrets.env` (0600). Never echo secrets. Production cutover should still set secrets in **Render / Supabase dashboards**, not only the overlay file.
 

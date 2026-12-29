@@ -2,7 +2,10 @@
   const root=document.getElementById('campusLoadingLabel');
   if(!document.documentElement.classList.contains('navme-starting') || !root)return;
   // The campus panorama owns startup. Release the brand screen when it is ready.
-  if ((window.WFQuery?.().get('b') || window.WF_CONFIG?.building) === 'uncc-main-campus') return;
+  if ((window.WFQuery?.().get('b') || window.WF_CONFIG?.building) === 'uncc-main-campus') {
+    root.classList.add('campus-intro');
+    return;
+  }
   const atlas=root.querySelector('.arrival-map'),credit=root.querySelector('.arrival-credit');
   root.querySelector('canvas')?.remove();
   const container=document.createElement('div');

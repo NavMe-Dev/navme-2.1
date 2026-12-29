@@ -20,7 +20,7 @@ html.navme-embed-ui #tags .tagpin{pointer-events:auto!important;background:#fff!
 .endpoint-pin span{position:absolute;left:13px;bottom:5px;width:max-content;max-width:min(155px,35vw);background:#fffc;border-radius:4px;padding:2px 4px}
 .endpoint-pin.from{color:#104b63}
 .endpoint-pin.name-left span{left:auto;right:13px}
-@media(max-width:640px){
+@media(max-width:640px), (orientation:landscape) and (max-height:540px){
   #dh[data-route] .endpoint-pin span{
     font-size:11px;left:var(--label-offset,0px);right:auto;bottom:32px;
     transform:translateX(-50%);max-width:min(144px,38vw);text-align:center;
@@ -56,5 +56,6 @@ html.navme-embed-ui #tags .tagpin{pointer-events:auto!important;background:#fff!
 <script src="https://navme-maps.onrender.com/maps/uncc-main-campus/voice.js"></script>
 <script src="./uncc-scan-exclusions.js"></script>
 <style>.building-map-label .map-place-number{font:700 12px/16px system-ui;text-align:center}</style>
-<script src="./player.js?v=walk-ahead1"></script>
+<link rel="stylesheet" href="./pin-cluster.css">
+<script src="./player.js?v=campus-layout8"></script>
 </body></html>

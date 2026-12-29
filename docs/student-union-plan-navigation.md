@@ -1,5 +1,10 @@
 # Student Union: draft 2D ↔ Matterport navigation
 
+This guide covers the FastAPI viewer's draft 2D-to-Matterport calibration
+workflow. The dashboard's [campus floor study](../dashboard/scripts/plan-floors.md)
+has its own scan overlays and registration. The draft calibration evidence
+and acceptance results below apply to the FastAPI workflow.
+
 This change extends the existing Student Union panel. It does not redraw the
 published plans, create another viewer, write POI records, change floor
 assignments, modify Matterport tags, or automatically publish/deploy anything. Deployment is a separate authorized step.

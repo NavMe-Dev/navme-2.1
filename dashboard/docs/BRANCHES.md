@@ -1,5 +1,11 @@
 # NavMe Dashboard — branches
 
+This is a branch reference for the earlier `NERDS-GEEKS/Navme_Dashboard`
+repository. For the current `NavMe-Dev/navme-2.1` monorepo, follow the
+[workspace setup](../../README.md) and [deployment guide](../DEPLOYMENT.md).
+The current dashboard host serves the public viewer at `/` and
+`/unc-charlotte`, and Spatial Studio at `/access`.
+
 **Default branch = `feat/project-admin-rbac`.**  
 GitHub **Code → Download ZIP** (and the green Code button ZIP) downloads this branch only — not `main` or `admin-rbac`.
 

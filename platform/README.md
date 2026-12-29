@@ -1,5 +1,9 @@
 # Wayfinding Platform
 
+This guide covers FastAPI, the authoring pipeline and the platform-hosted
+viewer. For the dashboard-hosted UNCC 3D experience on port 3001, see the
+[UNC Charlotte change review](../docs/uncc-change-review.md).
+
 Open-source, low-cost **indoor + outdoor wayfinding** for buildings scanned with Matterport.
 Turn a MatterPak (OBJ + colour plans) and a Matterport model ID into a Google-Maps-style web map with
 search, turn-by-turn multi-floor directions, step-free routing, 3D preview, and an admin dashboard to

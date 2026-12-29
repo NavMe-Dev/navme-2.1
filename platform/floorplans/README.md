@@ -1,5 +1,9 @@
 # Student Union 2D plans
 
+These are source diagrams for the platform's Student Union plan workflow.
+Dashboard campus-model plan overlays use the inputs and levels listed in
+the [point-cloud floor viewer guide](../../dashboard/scripts/plan-floors.md).
+
 The default viewer shows **labels and divisions from the university's public
 floor diagrams**, redrawn as clean SVGs. All five levels are available: Lower
 Level, First Floor, Mezzanine Level, Second Floor and Third Floor. The drawings

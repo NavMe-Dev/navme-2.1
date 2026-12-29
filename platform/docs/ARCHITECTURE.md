@@ -1,8 +1,12 @@
 # Architecture - MetaDigi Labs / NavMe campus wayfinding
 
+This document describes the FastAPI platform and its viewer. The dashboard
+hosts a separate UNCC viewer, with the Esri overview and campus model
+features described in the [UNC Charlotte change review](../../docs/uncc-change-review.md).
+
 Thorough reference for engineers and agents picking up the codebase cold.
 Facts below are from the code and docs under `/workspace/wayfinding/`; do not invent capabilities beyond them.
-Companion docs: [DATA_FORMATS.md](DATA_FORMATS.md), [ONBOARDING_A_MATTERPAK.md](ONBOARDING_A_MATTERPAK.md), [DEPLOYMENT.md](DEPLOYMENT.md), [API.md](API.md), [ADMIN_GUIDE.md](ADMIN_GUIDE.md), [ROADMAP.md](ROADMAP.md). Project handoff: [`../../HANDOFF.md`](../../HANDOFF.md).
+Companion docs: [DATA_FORMATS.md](DATA_FORMATS.md), [ONBOARDING_A_MATTERPAK.md](ONBOARDING_A_MATTERPAK.md), [DEPLOYMENT.md](DEPLOYMENT.md), [API.md](API.md), [ADMIN_GUIDE.md](ADMIN_GUIDE.md), [ROADMAP.md](ROADMAP.md). [Workspace handoff](../../WORKSPACE.md).
 
 ---
 

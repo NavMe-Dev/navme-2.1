@@ -1,5 +1,10 @@
 # UNC Charlotte 3D viewer
 
+Open these paths on the dashboard host, normally `http://localhost:3001`.
+The public `/unc-charlotte` experience uses a separate lightweight campus
+layer and the routing graph. The [visitor overview README](../public/wayfinding/navme-campus/README.md)
+describes that layer and its map asset build.
+
 | Version | Local path | Content |
 | --- | --- | --- |
 | Version 1 | /campus-model/architecture.html#rotunda | Original architectural study with the illustrative route |
@@ -8,6 +13,26 @@
 | Scan comparison | /campus-model/architecture.html?v=survey#rotunda | Earlier neutral-color cutaways |
 
 The default URL still loads Version 1. Use **Photos** on Version 2 to compare the same surfaces with and without their images. **Download GLB** embeds the texture atlas even when Photos is off. The camera and route engine in wayfinding are independent of this reader.
+
+## Scan, architectural and routing views
+
+| View | Geometry and interaction | Route behavior |
+| --- | --- | --- |
+| [Hosted point-cloud dollhouse](https://navme-maps.onrender.com/maps/uncc-main-campus/?mode=dollhouse&dh=dh5) | Progressive colored scan points. A scan marker opens a panorama. The hosted `dh5` manifest lists 24 chunks and about 13.5 million points. | Shows captured locations and views. Displayed detail depends on coverage, loaded data, and device budget. |
+| [Version 1 rotunda](http://localhost:3001/campus-model/architecture.html#rotunda) | Three.js loads modeled GLBs from `architecture/`. Inspect the rotunda, labels, and separated floor levels. | The blue first-floor path is a fixed curve defined in [architecture.js](../public/campus-model/architecture.js). Room geometry, furniture, and elevations include estimates. |
+| [Live UNCC wayfinding](http://localhost:3001/unc-charlotte) | Esri imagery, lightweight building geometry, and the configured panorama player. | Uses the route graph and navmesh for selected endpoints. Preview state is preserved across map and panorama. |
+
+The proposed integration milestone is one calculated Student Union route
+through richer indoor geometry that preserves floor, position, and progress
+across map, model, and panorama. Verify it on a desktop and a physical phone,
+including a floor change and arrival.
+[Meeting brief](../../docs/uncc-meeting-brief.md) · [UI/UX demo PDF](../../output/pdf/NavMe-UNCC-UI-UX-Demo-Brief.pdf)
+
+[Floor Studio](../public/campus-model/floor-editor.html) opens at
+`/campus-model/floor-editor.html`. **Save floor** stores the outline and
+height in the current browser. **Export JSON** keeps a portable copy.
+The [point-cloud floor viewer](plan-floors.md) provides registered plan overlays.
+Use `/campus-model/surface.html` to inspect the registered surface study.
 
 ## Edit architectural objects
 

@@ -1,5 +1,9 @@
 # Campus model builder
 
+This guide describes the platform builder. The dashboard architecture builds
+introduced in `3d2d298` run from `dashboard/` and are documented in the
+[UNC Charlotte 3D viewer guide](../../../dashboard/scripts/architecture.md).
+
 The separate viewer opens at `/campus-model/index.html` on the dashboard server. Its generated files live under `dashboard/public/campus-model/model.local/`. The directory includes the scan poses, connected walk positions, per-tile geometry, campus overview and photographs that the viewer needs.
 
 From the repository root, build a campus into a fresh output directory with Python, NumPy, Pillow, SciPy and a C++17 compiler.
