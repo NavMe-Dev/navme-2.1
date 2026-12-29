@@ -76,12 +76,18 @@ export async function createSurfaceTravel({host,assetUrl,S,mobile,onPose,loadSca
   scene.add(world);
   const camera=new THREE.PerspectiveCamera(60,1,.03,1500);camera.up.set(0,0,1);
   const panoramaBlobs=new Map(),panoramas=new Map(),faceNames=['f','r','b','l','u','d'];
-  const panoUniforms={uNavA:{value:null},uNavB:{value:null},uYawA:{value:0},uYawB:{value:0},uBlend:{value:0}};
+  const panoUniforms={uNavA:{value:null},uNavB:{value:null},uYawA:{value:0},uYawB:{value:0},uBlend:{value:0},
+    uShutter:{value:new THREE.Vector3()},uAlign:{value:false}};
   // Sample a continuous direction across face boundaries. WebGL cube order
   // is right, left, up, down, front, back with the image rows unflipped.
   const panoGLSL=`
     uniform samplerCube uNavA,uNavB;
     uniform float uYawA,uYawB,uBlend;
+    uniform vec3 uShutter;
+    // Only the offscreen frame stores distance. Direct draws must be opaque.
+    float travelAlpha(float inverseDistance){
+      return dot(uShutter,uShutter)>0.?min(1.,inverseDistance):1.;
+    }
     vec3 navCube(samplerCube photo,float yaw,vec3 d){
       float c=cos(yaw),s=sin(yaw);
       return textureCube(photo,vec3(-s*d.x-c*d.y,d.z,c*d.x-s*d.y)).rgb;
@@ -108,6 +114,13 @@ export async function createSurfaceTravel({host,assetUrl,S,mobile,onPose,loadSca
   const endpoints={value:new THREE.Vector2()};
   const projectorUniforms={...panoUniforms,depthA,depthB,depthMix,depthUnits,meshA,meshB,useMesh,tiltA,tiltB,endpoints,eyeA:{value:eyeA},eyeB:{value:eyeB}};
   const calibratedGLSL=`
+    layout(location=1) out vec4 incoming;
+    uniform bool uAlign;
+    void writePair(vec3 a,vec3 b,float weight,float inverseDistance){
+      incoming=vec4(b,weight);
+      gl_FragColor=uAlign?vec4(a,min(1.,inverseDistance)):
+        vec4(mix(a,b,weight),travelAlpha(inverseDistance));
+    }
     uniform mat3 tiltA,tiltB;
     uniform vec2 endpoints;
     // Keep the projection fixed to the scan for the whole interior of the
@@ -158,12 +171,13 @@ export async function createSurfaceTravel({host,assetUrl,S,mobile,onPose,loadSca
         // Blend continuously; squaring visibility causes abrupt triangle
         // swaps where a thin foreground edge partially hides a wall.
         float weight=t*b/((1.-t)*a+t*b);
-        vec3 color=mix(navCube(uNavA,uYawA,fromA(da,t)),navCube(uNavB,uYawB,fromB(db,t)),weight);
-        if(distance(cameraPosition,point)<.25)discard;
-        gl_FragColor=vec4(color,1.);
+        float range=distance(cameraPosition,point);
+        if(range<.25)discard;
+        writePair(navCube(uNavA,uYawA,fromA(da,t)),navCube(uNavB,uYawB,fromB(db,t)),weight,1./range);
       }`
   });
   const bgUniforms={...projectorUniforms,
+    uTravelFallback:{value:0},
     uRideFloors:{value:new THREE.Vector2(-1,-1)},uRideMetres:{value:new THREE.Vector2()},
     uForward:{value:new THREE.Vector3()},uRight:{value:new THREE.Vector3()},uUp:{value:new THREE.Vector3()},uTan:{value:new THREE.Vector2()}};
   const background=new THREE.Mesh(new THREE.PlaneGeometry(2,2),new THREE.ShaderMaterial({
@@ -172,6 +186,7 @@ export async function createSurfaceTravel({host,assetUrl,S,mobile,onPose,loadSca
     vertexShader:'varying vec2 vScreen;void main(){vScreen=position.xy;gl_Position=vec4(position.xy,1.,1.);}',
     fragmentShader:`varying vec2 vScreen;uniform vec3 uForward,uRight,uUp;uniform vec2 uTan;
       uniform vec2 uRideFloors,uRideMetres;
+      uniform float uTravelFallback;
       ${panoGLSL}
       ${calibratedGLSL}
       ${depthGLSL}
@@ -276,15 +291,168 @@ export async function createSurfaceTravel({host,assetUrl,S,mobile,onPose,loadSca
         if(a.x<b.x)w.y*=1.-split*smoothstep(.0,.12,w.x);
         else w.x*=1.-split*smoothstep(.0,.12,w.y);
         // Both photos must project onto the same estimated world point.
-        // With no reliable depth, fall back continuously to distant scenery.
+        // A hole in foliage or a railing must not pin the photo to infinity.
+        // Bound the fallback displacement for widely spaced captures.
         float invRange=dot(w,vec2(1.))/max(dot(w,vec2(a.x,b.x)),.001);
-        invRange*=smoothstep(0.,.45,w.x+w.y);
+        float fallback=uTravelFallback/max(16.,4.*distance(eyeA,eyeB));
+        invRange=mix(fallback,invRange,smoothstep(0.,.45,w.x+w.y));
         vec3 ca=navCube(uNavA,uYawA,fromA(ray+da*invRange,t));
         vec3 cb=navCube(uNavB,uYawB,fromB(ray+db*invRange,t));
-        gl_FragColor=vec4(mix(ca,cb,(w.y+.1*t)/(w.x+w.y+.1)),1.);
+        writePair(ca,cb,(w.y+.1*t)/(w.x+w.y+.1),invRange);
       }`
   }));
   background.frustumCulled=false;background.renderOrder=1000;scene.add(background);
+  // Solve residual optical flow after depth projection. Both inputs already
+  // share the moving camera, including its heading and cube-face calibration.
+  const pairFrame=new THREE.WebGLMultipleRenderTargets(1,1,2);
+  const flowFrame=new THREE.WebGLRenderTarget(1,1,{depthBuffer:false});
+  const smoothFrame=new THREE.WebGLRenderTarget(1,1,{depthBuffer:false});
+  const pairUniforms={uA:{value:pairFrame.texture[0]},uB:{value:pairFrame.texture[1]},uBlend:panoUniforms.uBlend};
+  function screenPass(uniforms,fragmentShader){
+    const pass=new THREE.Mesh(background.geometry,new THREE.ShaderMaterial({
+      uniforms,depthTest:false,depthWrite:false,vertexShader:background.material.vertexShader,
+      fragmentShader:`varying vec2 vScreen;
+        uniform sampler2D uA,uB;
+        uniform float uBlend;
+        ${fragmentShader}`
+    }));
+    pass.frustumCulled=false;
+    return pass;
+  }
+  const opticalFlow=screenPass(pairUniforms,`
+    const vec3 luma=vec3(.299,.587,.114);
+    vec2 samplePair(vec2 uv,vec2 shift,float t){
+      return vec2(dot(texture2D(uA,uv-t*shift).rgb,luma),
+                  dot(texture2D(uB,uv+(1.-t)*shift).rgb,luma));
+    }
+    // Regularized Lucas-Kanade over four adjacent cells of a 3x3 patch.
+    // A flat patch gives zero displacement. A line constrains its normal.
+    vec2 refine(vec2 uv,vec2 shift,vec2 stepUV,float t){
+      vec2 samples[9];
+      for(int y=0;y<3;y++)for(int x=0;x<3;x++)
+        samples[y*3+x]=samplePair(uv+vec2(x-1,y-1)*stepUV,shift,t);
+      mat2 tensor=mat2(.003);
+      vec2 rhs=vec2(0.);
+      for(int y=0;y<2;y++)for(int x=0;x<2;x++){
+        int i=y*3+x;
+        vec2 a=samples[i],b=samples[i+1],c=samples[i+3],d=samples[i+4];
+        vec2 grad=vec2(dot(b+d-a-c,vec2(.25)),dot(c+d-a-b,vec2(.25)));
+        float error=dot(a+b+c+d,vec2(.25,-.25));
+        tensor+=outerProduct(grad,grad);
+        rhs+=grad*error;
+      }
+      vec2 delta=inverse(tensor)*rhs;
+      return shift+stepUV*delta/max(1.,length(delta));
+    }
+    void main(){
+      vec2 uv=.5+.5*vScreen;
+      float t=smoothstep(0.,1.,uBlend);
+      vec2 pixel=1./vec2(textureSize(uA,0));
+      vec2 shift=refine(uv,vec2(0.),pixel*6.,t);
+      shift=refine(uv,shift,pixel*3.,t);
+      // Only accept a warp when it improves agreement in the neighborhood.
+      vec2 cost=vec2(0.);
+      for(int i=0;i<5;i++){
+        vec2 p=uv+pixel*vec2(i==1?2:i==2?-2:0,i==3?2:i==4?-2:0);
+        vec2 initial=samplePair(p,vec2(0.),t),aligned=samplePair(p,shift,t);
+        cost+=abs(vec2(initial.x-initial.y,aligned.x-aligned.y));
+      }
+      float confidence=smoothstep(0.,.18,cost.x-cost.y)*(1.-smoothstep(.35,.95,cost.y));
+      // Store exact zero at byte 128 so rejected matches stay stationary.
+      gl_FragColor=vec4((128.+confidence*shift/pixel*(127./9.))/255.,0.,1.);
+    }`);
+  // A single false match must not bend a straight rail. Average a 5x5
+  // neighborhood using bilinear pairs, including rejected (zero) vectors.
+  // Limit the offset so adjacent windows cannot fold the image over itself.
+  const smoothFlow=screenPass({uA:{value:flowFrame.texture}},`
+    void main(){
+      vec2 uv=.5+.5*vScreen,cell=1./vec2(textureSize(uA,0));
+      vec2 sum=vec2(0.);
+      for(int y=-1;y<=1;y++)for(int x=-1;x<=1;x++){
+        vec2 offset=vec2(x,y);
+        float weight=(x==0?1.:2.)*(y==0?1.:2.);
+        vec2 v=texture2D(uA,uv+1.5*cell*offset).rg*255.-128.;
+        sum+=weight*v/max(1.,length(v)/90.);
+      }
+      gl_FragColor=vec4((128.+sum/25.)/255.,0.,1.);
+    }`);
+  const alignPair=screenPass({...pairUniforms,uFlow:{value:smoothFrame.texture},uShutter:panoUniforms.uShutter},`
+    uniform sampler2D uFlow;
+    uniform vec3 uShutter;
+    void main(){
+      vec2 uv=.5+.5*vScreen;
+      float t=smoothstep(0.,1.,uBlend);
+      vec2 pixel=1./vec2(textureSize(uA,0));
+      vec2 shift=(texture2D(uFlow,uv).rg*255.-128.)*(9./127.)*pixel;
+      vec4 a=texture2D(uA,uv),b=texture2D(uB,uv);
+      vec3 left=texture2D(uA,uv-t*shift).rgb;
+      vec3 right=texture2D(uB,uv+(1.-t)*shift).rgb;
+      // Keep the original occlusion weights and both exact endpoint views.
+      float alpha=dot(uShutter,uShutter)>0.?a.a:1.;
+      gl_FragColor=vec4(mix(left,right,b.a),alpha);
+    }`);
+  // Filter the assembled image so a streak can cross a mesh silhouette
+  // into the panorama filling its gaps. No history buffer or previous frames.
+  const travelFrame=new THREE.WebGLRenderTarget(1,1);
+  const composite=new THREE.Mesh(background.geometry,new THREE.ShaderMaterial({
+    uniforms:{...bgUniforms,uFrame:{value:travelFrame.texture}},
+    depthTest:false,depthWrite:false,
+    vertexShader:background.material.vertexShader,
+    fragmentShader:`varying vec2 vScreen;
+      uniform sampler2D uFrame;
+      uniform vec3 uShutter,uForward,uRight,uUp;
+      uniform vec2 uTan;
+      void main(){
+        vec2 uv=.5+.5*vScreen;
+        vec4 center=texture2D(uFrame,uv);
+        vec2 slope=vScreen*uTan;
+        vec2 lateral=vec2(dot(uShutter,uRight),dot(uShutter,uUp));
+        vec2 flow=.5*(slope*dot(uShutter,uForward)-lateral)/uTan;
+        flow*=length(vec3(slope,1.));
+        vec2 size=vec2(textureSize(uFrame,0));
+        // Include nearby foreground motion on both sides of thin edges.
+        vec2 probe=flow/max(1.,length(flow*size)/4.);
+        float nearDepth=max(texture2D(uFrame,uv-probe).a,texture2D(uFrame,uv+probe).a);
+        vec2 span=flow*max(center.a,.65*nearDepth);
+        span/=max(1.,length(span*size)/${mobile?'9.':'18.'});
+        const int radius=${mobile?3:6};
+        vec3 color=center.rgb;
+        float total=1.;
+        for(int i=1;i<=radius;i++){
+          float fraction=float(i)/float(radius);
+          float weight=1.-.7*fraction;
+          vec2 delta=span*fraction;
+          color+=weight*(texture2D(uFrame,uv-delta).rgb+texture2D(uFrame,uv+delta).rgb);
+          total+=2.*weight;
+        }
+        gl_FragColor=vec4(color/total,1.);
+      }`
+  }));
+  composite.frustumCulled=false;
+  function renderTravelFrame(){
+    const shutter=panoUniforms.uShutter.value;
+    const moving=!!(shutter.x || shutter.y || shutter.z);
+    if(moving)travelFrame.setSize(el.width,el.height);
+    try{
+      if(panoUniforms.uAlign.value){
+        pairFrame.setSize(el.width,el.height);
+        const stride=mobile?6:4;
+        flowFrame.setSize(Math.ceil(el.width/stride),Math.ceil(el.height/stride));
+        smoothFrame.setSize(flowFrame.width,flowFrame.height);
+        renderer.setRenderTarget(pairFrame);
+        renderer.render(scene,camera);
+        renderer.setRenderTarget(flowFrame);
+        renderer.render(opticalFlow,camera);
+        renderer.setRenderTarget(smoothFrame);
+        renderer.render(smoothFlow,camera);
+      }
+      renderer.setRenderTarget(moving?travelFrame:null);
+      renderer.render(panoUniforms.uAlign.value?alignPair:scene,camera);
+    }finally{
+      renderer.setRenderTarget(null);
+    }
+    if(moving)renderer.render(composite,camera);
+  }
   // Show an instruction photo at rest even when its scanner was beside the path.
   const holdUniforms={...bgUniforms,uPhoto:{value:null},uPhotoYaw:{value:0},uOpacity:{value:0}};
   const holdView=new THREE.Mesh(background.geometry,new THREE.ShaderMaterial({
@@ -999,6 +1167,8 @@ export async function createSurfaceTravel({host,assetUrl,S,mobile,onPose,loadSca
       depthMix.value.set(meshA.value?Math.min(1,(now-pa.rangeReadyAt)/120):pa?.depth?(now-pa.depthReadyAt)/180:0,
         meshB.value?Math.min(1,(now-pb.rangeReadyAt)/120):pb?.depth?(now-pb.depthReadyAt)/180:0);
       panoUniforms.uBlend.value=photoProgress===1?1:(photoProgress-blendStart)/(1-blendStart);
+      panoUniforms.uAlign.value=!!timedStops && !riding && !holdView.visible && activeFrom!==activeTo &&
+        panoUniforms.uBlend.value>0 && panoUniforms.uBlend.value<1;
       // At a capture center this projector is the exact camera image. Use
       // one cube lookup for the stationary turn instead of shading hidden walls.
       const direct=cabin && point.segment===cabin.board && point.segmentProgress===0 &&
@@ -1015,7 +1185,7 @@ export async function createSurfaceTravel({host,assetUrl,S,mobile,onPose,loadSca
       const meshVisible=world.visible;
       if(cabinView)world.visible=false;
       if(photoOnly){world.visible=false;background.visible=false;}
-      try{renderer.render(scene,camera);}
+      try{renderTravelFrame();}
       finally{
         if(cabinView)world.visible=meshVisible;
         if(riding){eyeA.z=originalAZ;eyeB.z=originalBZ;}
@@ -1026,7 +1196,10 @@ export async function createSurfaceTravel({host,assetUrl,S,mobile,onPose,loadSca
       if(reportPose && onPose)onPose({...point,z:cameraZ,scanId:previous.id},flightPose);
     };
     // Compile and upload every route geometry while the stationary panorama still covers us.
-    if(!compiled && renderer.compileAsync){await renderer.compileAsync(scene,camera);compiled=true;}
+    if(!compiled && renderer.compileAsync){
+      await Promise.all([scene,opticalFlow,smoothFlow,alignPair,composite].map(object=>renderer.compileAsync(object,camera)));
+      compiled=true;
+    }
     stats.prepareMs=Math.round(performance.now()-begin);
     if(pose.turn)await pose.turn;
     if(pose.control?.cancel)return ()=>{};
@@ -1043,6 +1216,11 @@ export async function createSurfaceTravel({host,assetUrl,S,mobile,onPose,loadSca
       pose.lockHeading,pose.levelLift,pose.glideMs);
     stats.headingMode='cinematic';
     stats.targetFlightMs=track.duration/playbackRate;
+    const shutter=panoUniforms.uShutter.value;
+    const blurEnabled=timedStops && pose.motionBlur!==false && window.NAVME_TOUR_CONFIG?.motionBlur!==false;
+    bgUniforms.uTravelFallback.value=timedStops?1:0;
+    const reducedMotion=window.matchMedia?.('(prefers-reduced-motion: reduce)');
+    shutter.set(0,0,0);
     draw(at(0),false);
     el.style.display='block';
     // Loading the stationary scene changes the viewer's current scan.
@@ -1058,7 +1236,14 @@ export async function createSurfaceTravel({host,assetUrl,S,mobile,onPose,loadSca
       const tick=now=>{try{if(lost)throw new Error('Surface renderer context lost');// A decode or GPU stall must not consume unseen camera travel on mobile.
         // Begin at rest even if loading the next panorama delayed the first frame.
         if(pose.control?.cancel){resolve();return;}
-        if(pose.control?.paused){lastFrame=null;requestAnimationFrame(tick);return;}
+        if(pose.control?.paused){
+          if(shutter.x || shutter.y || shutter.z){
+            shutter.set(0,0,0);
+            renderTravelFrame();
+          }
+          lastFrame=null;requestAnimationFrame(tick);return;
+        }
+        const frameInterval=lastFrame===null?0:now-lastFrame;
         if(lastFrame!==null){
           const frameMs=Math.max(0,now-lastFrame);
           stats.bufferingMs+=Math.max(0,frameMs-50);
@@ -1074,6 +1259,14 @@ export async function createSurfaceTravel({host,assetUrl,S,mobile,onPose,loadSca
         const point=at(localMs>=leg.moveMs?leg.to:leg.from+distanceAt(leg.profile,motionMs));
 
         const held=elapsed-leg.start-leg.moveMs;
+        // Half of a 20 ms exposure, driven by actual camera travel. Never
+        // integrate a jump across a pause, a stationary hold or a lift ride.
+        const riding=cabin && point.segment>=cabin.board && point.segment<cabin.land;
+        if(blurEnabled && !reducedMotion?.matches && !riding && held<0 && t<1 && frameInterval>0){
+          const scale=10/frameInterval;
+          const previous=camera.position;
+          shutter.set((point.x-previous.x)*scale,(point.y-previous.y)*scale,(point.z-previous.z)*scale);
+        }else shutter.set(0,0,0);
         if(leg.holdMs>0 && held>=0 && leg.photoId!=null && !panoramas.has(leg.photoId)){
           // Stop the playback clock until this actual scan's photo is ready.
           elapsed=leg.start+leg.moveMs;

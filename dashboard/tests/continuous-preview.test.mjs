@@ -143,6 +143,7 @@ test('walking runs preserve lift boundaries and repeated visits',()=>{
 const read=name=>readFileSync(new URL('../public/wayfinding/navme-campus/'+name,import.meta.url),'utf8');
 const surface=read('surface-travel.js');
 const flight=read('travel-motion.js').replaceAll('export ','')+
+  surface.slice(surface.indexOf('  function renderTravelFrame('),surface.indexOf('  // Show an instruction photo'))+
   surface.slice(surface.indexOf('  const TRAVEL_EYE_OFFSET'),surface.indexOf('  return{flyRoute,capturePose,'))
     .replaceAll('import.meta.url','"file:///"');
 class Vector {
@@ -153,17 +154,26 @@ class Vector {
   normalize(){return this;}
 }
 async function simulate(control,frame,vertical=false,ride=null,stallStartup=false){
-  const samples=[],prepared=[];
-  const S=ride?Object.fromEntries(ride.scans.map(s=>[s.id,s])):Array.from({length:9},(_,id)=>({id,x:vertical?0:3*id,y:0,z:vertical?1+3*id:1}));
+  const samples=[],prepared=[],renders=[];
+  const S=ride?.scans?Object.fromEntries(ride.scans.map(s=>[s.id,s])):Array.from({length:9},(_,id)=>({id,x:vertical?0:3*id,y:0,z:vertical?1+3*id:1}));
   const positions=[],windows=[],arrivals=[],panoramas=new Map();
   let now=0;
   const noop=()=>{};
   const ctx={bindScan:noop,loadScanDepth:null,warmPanorama:async id=>prepared.push({id,now}),window:{addEventListener:noop},S,panoramas,panoramaBlobs:new Map(),capturePoses:null,detailFaces:null,
     camera:{position:new Vector(),aspect:1,lookAt:noop},THREE:{Vector3:Vector},
-    bgUniforms:Object.fromEntries(['uForward','uRight','uUp','uTan','uRideFloors','uRideMetres'].map(k=>[k,{value:new Vector()}])),
+    bgUniforms:Object.fromEntries(['uForward','uRight','uUp','uTan','uRideFloors','uRideMetres','uTravelFallback'].map(k=>[k,{value:new Vector()}])),
     mobile:false,alignedTiles:false,holdUniforms:{uPhoto:{},uPhotoYaw:{},uOpacity:{}},background:{visible:true},eyeA:{},eyeB:{},depthUnits:{value:new Vector()},depthA:{},depthB:{},meshA:{},meshB:{},useMesh:{value:new Vector()},depthMix:{value:new Vector()},
-    panoUniforms:{uBlend:{}},holdView:{},world:{},el:{style:{}},scene:{},compiled:true,lost:false,
-    renderer:{initTexture:noop,render:noop},resize:noop,prepareRanges:noop,applyPair:noop,
+    panoUniforms:{uBlend:{},uAlign:{},uShutter:{value:new Vector().set(0,0,0)}},holdView:{},world:{},el:{style:{},width:1280,height:720},scene:{},compiled:true,lost:false,
+    travelFrame:{setSize:noop},composite:{},pairFrame:{setSize:noop},flowFrame:{setSize:noop},opticalFlow:{},alignPair:{},
+    smoothFrame:{setSize:noop},smoothFlow:{},
+    renderer:{initTexture:noop,setRenderTarget:target=>{ctx.target=target;},render:object=>{
+      if(object===ctx.opticalFlow)assert.equal(ctx.target,ctx.flowFrame);
+      if(object===ctx.smoothFlow)assert.equal(ctx.target,ctx.smoothFrame);
+      if(ctx.target)return;
+      const {x,y,z}=ctx.panoUniforms.uShutter.value;
+      renders.push({now,blur:Math.hypot(x,y,z),position:ctx.camera.position.x,filtered:object===ctx.composite,
+        aligned:ctx.panoUniforms.uAlign.value});
+    }},resize:noop,prepareRanges:noop,applyPair:noop,
     prewarm:async (points,stats,onReady,current,radius)=>{
       if(stallStartup && radius===8){
         await new Promise(resolve=>{ctx.finishStartup=resolve;});
@@ -197,8 +207,27 @@ async function simulate(control,frame,vertical=false,ride=null,stallStartup=fals
     scanTiming:Array(8).fill(1000),scanHoldMs:200,glideMs:8000,hfov:90,...ride},8000,{},()=>arrivals.push(now));
   release();
   if(startup){ctx.finishStartup();await startup;}
-  return {positions,windows,arrivals,now,samples,prepared};
+  return {positions,windows,arrivals,now,samples,prepared,renders};
 }
+test('motion blur clears on pause, scan holds and arrival without changing the camera track',async()=>{
+  const control={rate:1};
+  const pause=t=>{control.paused=t>=500 && t<1000;};
+  const {renders,samples}=await simulate(control,pause);
+  assert.ok(renders.some(r=>r.now<500 && r.blur>0));
+  assert.ok(renders.every(r=>r.filtered===(r.blur>0)));
+  assert.equal(renders.find(r=>r.now===500).blur,0);
+  assert.ok(renders.find(r=>r.now===500).aligned);
+  assert.ok(renders.filter(r=>r.position%3===0).every(r=>!r.aligned));
+  assert.ok(renders.some(r=>r.now>1000 && r.blur>0));
+  assert.ok(renders.filter(r=>r.position%3===0).every(r=>r.blur===0));
+  const sharp=await simulate(control,pause,false,{motionBlur:false});
+  assert.ok(sharp.renders.every(r=>r.blur===0));
+  assert.deepEqual(samples,sharp.samples);
+  const peak=frames=>Math.max(...frames.map(r=>r.blur));
+  const fast=await simulate({rate:2});
+  assert.ok(peak(fast.renders)>peak(renders));
+  assert.equal(fast.renders.at(-1).blur,0);
+});
 test('an unfinished map warmup does not block timed preview geometry',async()=>{
   const {positions,windows}=await simulate({rate:1},null,false,null,true);
   assert.equal(positions.at(-1),24);
