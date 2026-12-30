@@ -34,7 +34,7 @@
 
     function phaseRemaining() {
       if (!phase) return 0;
-      var elapsed = phase.running ? Math.max(0, now() - phase.startedAt) : 0;
+      var elapsed = phase.running && !phase.rendered ? Math.max(0, now() - phase.startedAt) : 0;
       return Math.max(0, phase.remainingMs - elapsed);
     }
 
@@ -80,13 +80,17 @@
         cancelled = false;
         emit(true);
       },
-      begin: function (milliseconds) {
+      begin: function (milliseconds, rendered = false) {
         if (cancelled) return;
         if (phase) complete();
         var budgetMs = Math.min(pendingMs, duration(milliseconds));
-        phase = { budgetMs: budgetMs, remainingMs: budgetMs, startedAt: now(), running: true };
+        phase = { rendered: rendered, budgetMs: budgetMs, remainingMs: budgetMs, startedAt: now(), running: true };
         emit(false);
         startTimer();
+      },
+      progress: function (fraction) {
+        if (cancelled || !phase || !phase.rendered || !phase.running || !Number.isFinite(fraction)) return;
+        phase.remainingMs = Math.min(phase.remainingMs, phase.budgetMs * Math.max(0, 1 - fraction));
       },
       complete: complete,
       freeze: function () {

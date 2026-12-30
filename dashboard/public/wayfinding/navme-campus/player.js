@@ -1166,14 +1166,14 @@ async function enterWalkthroughFromDollhouse(id,info={}){id=+id;if(!Number.isInt
   finally{dh?.finishEntry?.();dhEntering=false;}}
 let surfaceTravelLoading=null,surfacePose=null;
 function ensureSurfaceTravel(){
-  if(!surfaceTravelLoading)surfaceTravelLoading=import('./surface-travel.js?v=flow2')
-    .then(mod=>mod.createSurfaceTravel({host:$('#inside'),assetUrl:A,S,mobile:IS_MOBILE,loadScanDepth:loadDepth,detailFaces:id=>detailedFaces.get(id)?.blobs,preferPanoramaTiles:!!PB||!!hdBase,alignedTiles:!!hdBase,onPose:(point,view)=>{surfacePose=point?{flightId:view.flightId,segment:point.segment,sweep:view.flightId?point.scanId:cur,mode,position:point,rotation:{x:view.pitch,y:panoYaw(view.yaw,cur)},worldRotation:{x:view.pitch,y:view.yaw},hfov:view.hfov}:null;lastPose='';if(!point){const s=S[cur],pose={sweep:cur,mode,position:{x:s.x,y:s.y,z:s.z},rotation:{x:viewer.getPitch(),y:viewer.getYaw()},worldRotation:{x:viewer.getPitch(),y:worldYaw(viewer.getYaw(),cur)},hfov:viewer.getHfov()};OB['camera.pose'].set(pose);emit('camera.move',pose);}}}))
+  if(!surfaceTravelLoading)surfaceTravelLoading=import('./surface-travel.js?v=flow3')
+    .then(mod=>mod.createSurfaceTravel({host:$('#inside'),assetUrl:A,S,mobile:IS_MOBILE,loadScanDepth:loadDepth,detailFaces:id=>detailedFaces.get(id)?.blobs,preferPanoramaTiles:!!PB||!!hdBase,alignedTiles:!!hdBase,onPose:(point,view)=>{surfacePose=point?{flightId:view.flightId,flightProgress:view.flightProgress,segment:point.segment,sweep:view.flightId?point.scanId:cur,mode,position:point,rotation:{x:view.pitch,y:panoYaw(view.yaw,cur)},worldRotation:{x:view.pitch,y:view.yaw},hfov:view.hfov}:null;lastPose='';if(!point){const s=S[cur],pose={sweep:cur,mode,position:{x:s.x,y:s.y,z:s.z},rotation:{x:viewer.getPitch(),y:viewer.getYaw()},worldRotation:{x:viewer.getPitch(),y:worldYaw(viewer.getYaw(),cur)},hfov:viewer.getHfov()};OB['camera.pose'].set(pose);emit('camera.move',pose);}}}))
     .catch(error=>{surfaceTravelLoading=null;throw error;});
   return surfaceTravelLoading;
 }
 function ensureDollhouse(){if(dh)return Promise.resolve(dh);if(dhLoading)return dhLoading;
   const dhFile=/^dh[2345]$/.test(Q.get('dh')||'')?Q.get('dh'):undefined;
-  dhLoading=import('./dollhouse.js?v=campus-layout8').then(mod=>mod.createDollhouse($('#dh'),{assetUrl:A,M,S,ROOMS,PLAN,dhFile,mobile:IS_MOBILE,touch:IS_TOUCH,onSweep:(id,info)=>enterWalkthroughFromDollhouse(id,Object.assign({source:'click'},info||{})),
+  dhLoading=import('./dollhouse.js?v=campus-layout9').then(mod=>mod.createDollhouse($('#dh'),{assetUrl:A,M,S,ROOMS,PLAN,dhFile,mobile:IS_MOBILE,touch:IS_TOUCH,onSweep:(id,info)=>enterWalkthroughFromDollhouse(id,Object.assign({source:'click'},info||{})),
     onTag:(id,options)=>String(id).startsWith('category:overviewpoi:')?window.parent.dispatchEvent(new CustomEvent(options?.walkthrough?'navme-overview-walkthrough':'navme-overview-poi',{detail:String(id).slice(21)})):String(id).startsWith('category:')?emit('category.select',{id:String(id).slice(9)}):navigateTag(id),onTrimDrawn:b=>{trimAdd([Object.assign(b,{label:'Trim '+(OB['trim.data'].get().length+1)})]);}})).then(d=>{dh=d;d.setCurrent(cur);d.setTags(overviewMarkers||OB['tag.data'].get());d.setLabelsVisible(labelsVisible);
     d.setTrims(OB['trim.data'].get(),trimUI);$('#loading').style.display='none';return d;});
   return dhLoading;}

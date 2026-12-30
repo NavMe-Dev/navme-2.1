@@ -664,6 +664,15 @@ function wfDbg(level, source, message, meta) {
       if (input) bindDirectoryFilters(items,input);
       updateResults(items);
     }
+    window.addEventListener("wf-explore-campus", () => {
+      buildingsOpen=false;
+      collapsed=false;
+      drawerFraction=.36;
+      lastItems=null;
+      toggleChip(null);
+      syncOverview();
+      showCampusSelectionMap();
+    });
     window.addEventListener("wf-category-style", event => {
       const key = (isCampus() && S.filter===ALL_CAT) || CHIPS().some(([key]) => key === S.filter) ? S.filter : "";
       if (activeKey !== key) {
@@ -778,7 +787,10 @@ function wfDbg(level, source, message, meta) {
         panel.setAttribute("aria-label", "Dollhouse places");
         panel.hidden = true;
         document.body.append(panel);
-        new ResizeObserver(syncDrawerControls).observe(panel);
+        new ResizeObserver(() => {
+          syncDrawerControls();
+          if (!panel.hidden && onCampusMap()) fitOverview($("mpFrame"),$("mpFrame").contentWindow);
+        }).observe(panel);
         const navBar=$("navBar");
         if(navBar)new ResizeObserver(()=>{
           const rect=navBar.getBoundingClientRect();
@@ -1360,7 +1372,7 @@ function wfDbg(level, source, message, meta) {
     for(const b of groups){
       const i=acItems.push({browse:b.k})-1;
       const count=t(b.places.length===1?"viewer.onePlace":"viewer.placesCount",{n:b.places.length});
-      html+='<li role="option" id="ac'+i+'" data-building="'+esc(b.k)+'"><span class="ic"><span class="ms" aria-hidden="true">apartment</span></span><span class="t"><b>'+esc(t("viewer.browseBuilding",{name:b.label}))+'</b><span class="s">'+esc(count)+'</span></span><span class="ms" aria-hidden="true">chevron_right</span></li>';
+      html+='<li role="option" id="ac'+i+'" data-building="'+esc(b.k)+'"><span class="ic"><span class="ms" aria-hidden="true">apartment</span></span><span class="t"><b>'+esc(b.label)+'</b><span class="s">'+esc(count)+'</span></span><span class="ms" aria-hidden="true">chevron_right</span></li>';
       mark(b.anchor,b);
     }
     const history=all && !term && !ids ? recent().map(id=>byId[id]).filter(p=>places.includes(p)) : [];
@@ -2789,6 +2801,9 @@ function wfDbg(level, source, message, meta) {
     // Starting points are map-picked for now. Do not advertise GPS/photo location
     // in autocomplete while those acquisition methods are intentionally disabled.
     const noLocationOption = () => [];
+    for(const input of [$("fromQ"),$("toQ")]){
+      input.addEventListener("blur",()=>syncEndpointText(input));
+    }
     acKeys($("fromQ"), noLocationOption); acKeys($("toQ"), noLocationOption);
     $("btnDirBack").onclick = closeDirections;
     $("btnAddDestination").onclick = addTopDestination;
@@ -2816,11 +2831,15 @@ function wfDbg(level, source, message, meta) {
       S.locMeta = null;
     }
   }
+  function syncEndpointText(input) {
+    input.parentElement.dataset.endpointText=input.value;
+  }
   function syncDirFields() {
     normalizeDirectionEndpoints();
     for (const which of ["from", "to"]) {
       const label = directionFieldLabel(S[which]);
       $(which + "Q").value = label;
+      syncEndpointText($(which + "Q"));
       $(which === "from" ? "compactFrom" : "compactTo").textContent = label;
     }
     $("dirBox").classList.toggle("has-endpoints", !!(S.from && S.to));
@@ -5048,10 +5067,12 @@ function wfDbg(level, source, message, meta) {
     const oldStart=start.value, oldEnd=end.value;
     start.value=opts.fromName || nameOf(S.from) || oldStart;
     end.value=destination || opts.toName || nameOf(arrivedPlace) || oldEnd;
+    syncEndpointText(start); syncEndpointText(end);
     restoreArrivalDirections=()=>{
       for(const restore of previous)restore();
       start.value=oldStart;
       end.value=oldEnd;
+      syncEndpointText(start); syncEndpointText(end);
     };
     function editCompletedRoute(event){
       const target=event.target.closest("input,button");
@@ -5065,6 +5086,7 @@ function wfDbg(level, source, message, meta) {
       fields.hidden=false;
       start.value=from;
       end.value=to;
+      syncEndpointText(start); syncEndpointText(end);
       applyPadding();
       if(target.matches("input"))target.focus();
     }
@@ -5095,13 +5117,13 @@ function wfDbg(level, source, message, meta) {
       journey = null;
       S.from = S.to = null;
       S.locMeta = null;
+      if (action === "explore" && isCampus()) S.place = null;
       if (S.mode === "dir") closeDirections();
       if (action === "plan") {
         S.from = arrivedPlace || (wf.lastLoc ? "me" : null);
         openDirections();
       } else if (isCampus()) {
-        toggleChip(ALL_CAT);
-        $("chips").querySelector(`.chip[data-cat="${ALL_CAT}"]`)?.focus();
+        window.dispatchEvent(new Event("wf-explore-campus"));
       } else {
         showHome();
       }

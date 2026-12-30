@@ -273,3 +273,55 @@ test('vertical dolly tracks the walking profile while keeping a level camera',as
   assert.equal(lift.positions.length,walking.positions.length);
   lift.positions.forEach((z,i)=>assert.ok(Math.abs(z-2.6-walking.positions[i])<1e-8));
 });
+
+test('flight countdown follows rendered progress across buffering and pause',()=>{
+  let now=0;
+  const window={};
+  vm.runInNewContext(read('../preview_timing.js'),{window});
+  const clock=window.WFPreviewTiming.create({now:()=>now,setInterval:()=>1,clearInterval:()=>{}});
+  clock.reset(10000);
+  clock.begin(8000,true);
+  now=3000;
+  assert.equal(clock.remainingMs(),10000);
+  clock.progress(.25);
+  now+=5000;
+  assert.equal(clock.remainingMs(),8000);
+  clock.freeze();
+  clock.progress(.5);
+  assert.equal(clock.remainingMs(),8000);
+  clock.resume();
+  clock.progress(.75);
+  clock.progress(.5);
+  assert.equal(clock.remainingMs(),4000);
+  clock.complete();
+  assert.equal(clock.remainingMs(),2000);
+});
+
+test('arrival opens up a tight phone view and restores the matching scan framing',async()=>{
+  const source=read('../mp_preview.js');
+  const calls=[];
+  const sdk={Camera:{
+    getPose:async()=>({position:{x:0,y:1,z:0},sweep:'7',hfov:41}),
+    zoomTo:async value=>calls.push(value),
+    setRotation:async value=>calls.push([value.x,value.y])
+  }};
+  const ctx={navmeTourUrl:'campus',mpSdk:sdk,sweepIds:['1','7'],routeDestinationPoiId:'cafe',
+    modelId:'campus',savedPoiViews:new Map([['cafe',{modelId:'campus',sweepId:'7',position:{},
+      rotation:{pitch:8,yaw:95}}]]),rtReadSweeps:async()=>[],savedScan:()=>({sid:'7'})};
+  vm.runInNewContext(source.slice(source.indexOf('  function poiFacingRotation('),source.indexOf('  function headingToward('))+
+    source.slice(source.indexOf('  async function faceNavmeDestination('),source.indexOf('  function navmeLegOptions(')),ctx);
+  await ctx.faceNavmeDestination(1);
+  assert.deepEqual(calls,[72,[8,95]]);
+  const view=ctx.savedPoiViews.get('cafe');
+  view.authored=true;
+  ctx.savedScan=()=>({sid:'9'});
+  ctx.window={};
+  ctx.matchMedia=()=>({matches:false});
+  ctx.routeHasLookTarget=false;
+  sdk.Sweep={moveTo:async(id,options)=>calls.push([id,options.transition,options.rotation.y])};
+  calls.length=0;
+  await ctx.faceNavmeDestination(1);
+  assert.deepEqual(calls,[72]);
+  await ctx.faceNavmeDestination(1,()=>true,true);
+  assert.deepEqual(calls,[72,['9','fade',95]]);
+});

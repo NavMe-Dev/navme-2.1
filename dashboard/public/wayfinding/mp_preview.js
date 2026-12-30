@@ -108,18 +108,12 @@ function wfDbg(level, source, message, meta) {
   function $(id) { return document.getElementById(id); }
 
   function setPreviewSpeed(value) {
-    const previousSpeed = previewSpeed;
     const now=performance.now();
     elapsedRouteMs=routeTime(now);
     speedEpoch=now;
     previewSpeedChoice = Math.max(.5, Math.min(2, Number(value) || 1));
     previewSpeed = PREVIEW_BASE_RATE * previewSpeedChoice;
     if(previewBudget)controlFlight({rate:previewBudget.rate*previewSpeed});
-    if (previousSpeed !== previewSpeed && previewBudget?.countdown && playbackClock && !previewFinished) {
-      const remaining = previewBudget.countdown.remaining(playbackClock.remainingMs() / previousSpeed);
-      previewBudget.countdown = previewBudget.createCountdown(remaining * previousSpeed / previewSpeed);
-      if (!playing || activeCameraMove?.stalled) previewBudget.countdown.freeze();
-    }
     for (const id of ["mpSpeed", "mpSpeedDock"]) {
       const control = $(id);
       if (control && control.value !== String(previewSpeedChoice)) control.value = String(previewSpeedChoice);
@@ -2565,8 +2559,7 @@ function wfDbg(level, source, message, meta) {
     const group = $("mpDockTime"), value = $("mpDockTimeValue"), label = $("mpDockTimeLabel");
     if (!group || !value) return;
     if (!playbackClock || !window.WFPreviewTiming) { group.hidden = true; return; }
-    const phaseRemaining=playbackClock.remainingMs() / previewSpeed;
-    const remaining=previewBudget?.countdown?.remaining(phaseRemaining) ?? phaseRemaining;
+    const remaining=playbackClock.remainingMs() / previewSpeed;
     if (label) label.textContent = previewLabel('viewer.previewRemaining', 'Preview time remaining');
     const current=previewFinished?0:Math.max(1,remaining);
     const total=journeyPreview?.state && window.WFJourneyPreview
@@ -2581,9 +2574,6 @@ function wfDbg(level, source, message, meta) {
   function ensurePlaybackClock() {
     if (!playbackClock && window.WFPreviewTiming) {
       playbackClock = WFPreviewTiming.create({now:routeTime,onUpdate: () => updateTravelTime()});
-      const {freeze,resume}=playbackClock;
-      playbackClock.freeze=()=>{previewBudget?.countdown?.freeze();freeze();};
-      playbackClock.resume=()=>{previewBudget?.countdown?.resume();resume();};
     }
     return playbackClock;
   }
@@ -2605,6 +2595,7 @@ function wfDbg(level, source, message, meta) {
       [pose.position.x, pose.position.y, pose.position.z, pose.rotation.x, pose.rotation.y] : null;
     const active = activeCameraMove;
     if(active?.flightId && pose?.flightId===active.flightId && Number.isInteger(pose.segment)){
+      playbackClock?.progress(pose.flightProgress);
       const target=Math.min(active.endIndex,active.startIndex+pose.segment);
       if(target>active.guidanceIndex){
         active.guidanceIndex=target;
@@ -2727,7 +2718,6 @@ function wfDbg(level, source, message, meta) {
     const duration=prefixMs+remainingPlaybackSchedule(from);
     previewDuration = duration;
     previewProgress?.(0,true);
-    if(previewBudget)previewBudget.countdown=previewBudget.createCountdown(duration / previewSpeed);
     if(journeyPreview?.state)journeyPreview.state.durations[journeyPreview.index]=duration;
     if(clock)clock.reset(duration);
     return run;
@@ -2753,7 +2743,7 @@ function wfDbg(level, source, message, meta) {
   async function playbackPhase(duration, action, run) {
     if (!(await waitForPlayback(run))) return false;
     const clock = ensurePlaybackClock();
-    if (clock) clock.begin(duration);
+    if (clock) clock.begin(duration, !!activeCameraMove?.rendered);
     let cancel;
     const cancelled = new Promise(resolve => { cancel=()=>resolve({cancelled:true}); playbackCancellers.add(cancel); });
     try {
@@ -2778,7 +2768,7 @@ function wfDbg(level, source, message, meta) {
     clearInterval(active.watch);
     // Pose is the SDK's existing movement observable. If it stops changing,
     // hold the current phase too, rather than spending its remaining time.
-    if (playbackPoseSub) active.watch = setInterval(() => {
+    if (playbackPoseSub && !active.rendered) active.watch = setInterval(() => {
       if (activeCameraMove !== active || !playing || active.stalled) return;
       if (performance.now() - active.lastMotion > 500) {
         active.stalled = true;
@@ -2801,12 +2791,20 @@ function wfDbg(level, source, message, meta) {
   }
   async function timedCameraMove(id, options, run) {
     if (run == null) { await mpSdk.Sweep.moveTo(id,options); return true; }
-    return withCameraActivity(run, active => playbackPhase((options.transitionTime || 0)+(options.previewTurnMs || 0), () => {
-      active.guidanceIndex=options.guidanceIndex;
-      if(options.flightId)Object.assign(active,{flightId:options.flightId,startIndex:options.guidanceIndex,endIndex:options.endIndex});
-      startCameraActivity(active);
-      return active.sdk.Sweep.moveTo(id, options);
-    }, run));
+    return withCameraActivity(run, active => {
+      // A lone walking leg uses the same renderer as a longer flight.
+      if(navmeTourUrl && previewBudget && active.sdk.Sweep.controlFlight && !options.flightId && !options.liftRide &&
+          options.path?.length>1 && Number.isInteger(options.guidanceIndex)){
+        options={...options,flightId:run+"-"+options.guidanceIndex,endIndex:options.guidanceIndex};
+      }
+      if(options.flightId)Object.assign(active,{flightId:options.flightId,startIndex:options.guidanceIndex,endIndex:options.endIndex,
+        rendered:!!playbackPoseSub && window.WF?.building?.slug==="uncc-main-campus"});
+      return playbackPhase((options.transitionTime || 0)+(options.previewTurnMs || 0), () => {
+        active.guidanceIndex=options.guidanceIndex;
+        startCameraActivity(active);
+        return active.sdk.Sweep.moveTo(id, options);
+      }, run);
+    });
   }
   function timedFacing(i, run) {
     return withCameraActivity(run, active => playbackPhase(180, () => faceAlongRoute(i, run, active), run));
@@ -3607,22 +3605,44 @@ function wfDbg(level, source, message, meta) {
     return run == null || playbackCurrent(run);
   }
 
-  async function faceNavmeDestination(i, current = () => true) {
+  async function faceNavmeDestination(i, current = () => true, showPlace = false) {
     if (!navmeTourUrl || i !== sweepIds.length - 1) return;
     const sdk = mpSdk;
     if(!sdk?.Camera || !current())return;
     const pose = await sdk.Camera.getPose().catch(() => null);
     if(sdk!==mpSdk || !current() || !pose?.position)return;
-    // The route already ends at the resolved destination viewing scan. Never
-    // move to a second cached scan at arrival; only restore matching framing.
+    // A mesh route ends on the walkable path, sometimes beside a wall or
+    // beyond the entrance. Only a completed preview can show the authored
+    // place panorama. Manual navigation stays at the actual route endpoint.
     const destinationView = routeDestinationPoiId == null ? null : savedPoiViews.get(String(routeDestinationPoiId));
     const position=destinationView?.position, rotation=destinationView?.rotation;
     const arrivedScan=destinationView && savedScan(await rtReadSweeps(sdk),destinationView.sweepId);
     if(sdk!==mpSdk || !current())return;
-    if(destinationView?.modelId===modelId && position && rotation &&
-      (arrivedScan?String(pose.sweep)===arrivedScan.sid:Math.hypot(pose.position.x-position.x,pose.position.y-position.y,pose.position.z-position.z)<.75) &&
-      Number.isFinite(rotation.pitch) && Number.isFinite(rotation.yaw)){
-      await sdk.Camera.setRotation(poiFacingRotation({x:rotation.pitch,y:rotation.yaw}),{speed:450});
+    const savedFacing=destinationView?.modelId===modelId && Number.isFinite(rotation?.pitch) &&
+      Number.isFinite(rotation?.yaw) ? {x:Math.abs(rotation.pitch)<=30?rotation.pitch:0,y:rotation.yaw} : null;
+    if(showPlace && destinationView?.authored && savedFacing && arrivedScan &&
+        String(pose.sweep)!==arrivedScan.sid && !window.UnccScanExclusions?.blocksRouteId(arrivedScan.sid)){
+      try {
+        await sdk.Sweep.moveTo(arrivedScan.sid,{
+          transition:matchMedia('(prefers-reduced-motion: reduce)').matches?'instant':'fade',
+          transitionTime:450, rotation:savedFacing, zoom:Math.max(72,pose.hfov||0)
+        });
+        return;
+      } catch(e) {
+        if(sdk!==mpSdk || !current())return;
+        console.warn("NavMe destination panorama unavailable",e);
+      }
+    }
+    // The phone walkthrough starts at 2x. Leave enough context around the
+    // entrance when the arrival controls cover the lower part of the photo.
+    if(pose.hfov>0 && pose.hfov<72 && sdk.Camera.zoomTo){
+      try { await sdk.Camera.zoomTo(72); }
+      catch (e) { console.warn("NavMe arrival zoom failed",e); }
+      if(sdk!==mpSdk || !current())return;
+    }
+    if(savedFacing && position &&
+      (arrivedScan?String(pose.sweep)===arrivedScan.sid:Math.hypot(pose.position.x-position.x,pose.position.y-position.y,pose.position.z-position.z)<.75)){
+      await sdk.Camera.setRotation(savedFacing,{speed:450});
       return;
     }
     if (!routeHasLookTarget || !routeDest) return;
@@ -3775,7 +3795,7 @@ function wfDbg(level, source, message, meta) {
       else await faceNavmeNextStop(i+1);
     }
     if(navmeTourUrl && i===sweepIds.length-1){
-      if(run!=null)return playbackPhase(450,()=>faceNavmeDestination(i,()=>playbackCurrent(run)),run);
+      if(run!=null)return playbackPhase(450,()=>faceNavmeDestination(i,()=>playbackCurrent(run),true),run);
       await faceNavmeDestination(i);
     }
     return run==null || playbackCurrent(run);
@@ -3855,7 +3875,6 @@ function wfDbg(level, source, message, meta) {
         }
         const dwell = scheduledDwellMs(i);
         if (dwell > 0 && !(await playbackPhase(dwell, () => playbackDelay(dwell, run), run))) return;
-        if(previewBudget?.countdown && playbackClock)previewBudget.countdown.checkpoint(playbackClock.remainingMs() / previewSpeed);
       }
       if (!playbackCurrent(run)) return;
       previewFinished = true;
@@ -3931,7 +3950,7 @@ function wfDbg(level, source, message, meta) {
           return {path:options.path||sweepIds.slice(j,j+2),scanStops:options.scanStops,ground:options.ground};
         }),excludedPreviewScans);}catch(error){console.warn('Preview timing unavailable',error);previewPreparing=false;setStatus('Preview timing could not load. Please retry.',true);return;}
       }
-      const {planPreview,previewCountdown,walkEnd}=await import('/preview-schedule.mjs?v=dolly-all1');
+      const {planPreview,walkEnd}=await import('/preview-schedule.mjs?v=dolly-all1');
       const rawLegs=[];
       for(let i=1;i<sweepIds.length;i++){
         const options=navmeLegOptions(i,{fromIndex:i-1});
@@ -3955,7 +3974,6 @@ function wfDbg(level, source, message, meta) {
         leg.turnMs=leg.arrivalTurnMs=leg.overheadMs=0;
       }
       previewBudget.walkEnd=(ids,i)=>walkEnd(previewBudget.legs,ids,i);
-      previewBudget.createCountdown=previewCountdown;
     }
     previewPreparing=false;
     if(planningGeneration!==openGen || planningSdk!==mpSdk)return;
@@ -4906,7 +4924,10 @@ function wfDbg(level, source, message, meta) {
       embed.searchParams.set("novoice", "1");
       embed.searchParams.set("embed", "1");
       embed.searchParams.set("mode", "dollhouse");
-      if(campus)embed.searchParams.set("basemap","esri");
+      if(campus){
+        embed.searchParams.set("basemap","esri");
+        embed.searchParams.set("v","rendered1");
+      }
       return embed.toString();
     })() : showcaseUrl(applicationKey, null, { nativeStartup });
     const iframe = $("mpFrame");
@@ -5338,7 +5359,7 @@ function wfDbg(level, source, message, meta) {
   function rememberSavedPoiView(poi, saved, activeModel) {
     if (!poi || !saved || saved.model_id !== activeModel) return;
     const view = {
-      poiId: String(poi.id), modelId: saved.model_id, sweepId: String(saved.sweep_id),
+      poiId: String(poi.id), modelId: saved.model_id, sweepId: String(saved.sweep_id), authored:true,
       position: { ...saved.camera_position }, rotation: { ...saved.camera_rotation }
     };
     savedPoiViews.set(view.poiId, view);

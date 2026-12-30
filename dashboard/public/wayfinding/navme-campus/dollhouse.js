@@ -295,7 +295,8 @@ export async function createDollhouse(host,{assetUrl,M,S,ROOMS,PLAN,onSweep,onTa
           [130,-27],[130,55],[241,-27],[241,55],
           [497,-273],[497,-205],[552,-273],[552,-205]
         ];
-        if(frameCampusHome(cam,ctl,corners,markerViewport,host.clientWidth,host.clientHeight,z))return;
+        const anchors=poiLabels.filter(l=>l.campusLandmark).map(l=>[l.p.x,l.p.y]);
+        if(frameCampusHome(cam,ctl,corners.concat(anchors),markerViewport,host.clientWidth,host.clientHeight,z))return;
       }else if(frameCampusMap(cam,ctl,poiLabels.map(l=>l.p),markerViewport,host.clientWidth,host.clientHeight,z))return;
     }
     if(poiLabels.length){
@@ -444,13 +445,24 @@ export async function createDollhouse(host,{assetUrl,M,S,ROOMS,PLAN,onSweep,onTa
   const tmp=new THREE.Vector3();
   const overlaps = (a,b) => a[0]<b[2] && a[2]>b[0] && a[1]<b[3] && a[3]>b[1];
   const labelBounds = (x,y,w,h) => [x-w/2,y-h/2,x+w/2,y+h/2];
+  // Try the nearest clear space first. Only campus buildings can move this far.
+  const landmarkOffsets=[];
+  for(let dx=-72;dx<=72;dx+=12)for(let dy=-72;dy<=72;dy+=12){
+    if(Math.hypot(dx,dy)<=76)landmarkOffsets.push([dx,dy]);
+  }
+  landmarkOffsets.sort(([x,y],[u,v])=>x*x+y*y-u*u-v*v);
   function layoutLabels(){
     const w=host.clientWidth,h=host.clientHeight;
     const placed=[], projected=[], pins=[];
     for(const button of clusterButtons)button.style.display='none';
     const map=satellite && markerViewport;
+    if(map && credit){
+      const {left,top,right,bottom}=credit.getBoundingClientRect();
+      placed.push([left-2,top-2,right+2,bottom+2]);
+    }
     const left=map ? map.left : 0, top=map ? map.top : 0;
     const right=map ? left+map.width : w, bottom=map ? top+map.height : h;
+    if(map && map.mobile)placed.push([right-48,bottom-48,right,bottom]);
     const pinSize=labels.some(l=>l.number) ? 28 : 24;
     const slots=[];
     if(labels.some(label=>label.directoryPlace || label.campusLandmark)){
@@ -562,13 +574,19 @@ export async function createDollhouse(host,{assetUrl,M,S,ROOMS,PLAN,onSweep,onTa
 
     // Reserve room for the named landmark before assigning compact markers.
     const clamp=(value,min,max)=>max<min ? (min+max)/2 : Math.max(min,Math.min(value,max));
-    const named=projected.find(item=>item.label.preferName);
+    const named=projected.find(({label})=>label.preferName && label.w<=right-left && label.h<=bottom-top);
     if(named){
       const {label,x,y}=named;
       const cx=clamp(x,left+label.w/2,right-label.w/2);
       const cy=clamp(y,top+label.h/2,bottom-label.h/2);
       named.bounds=labelBounds(cx,cy,label.w,label.h);
       placed.push(named.bounds);
+    }
+    // Edge labels have fewer valid positions. Place them before the flexible
+    // center labels, without changing directory numbering or hit targets.
+    if(projected.every(item=>item.label.campusLandmark)){
+      const clearance=({x,label})=>Math.min(x-left,right-x)-label.w/2;
+      projected.sort((a,b)=>clearance(a)-clearance(b));
     }
     for(const item of projected){
       const {label,x,y}=item;
@@ -580,7 +598,8 @@ export async function createDollhouse(host,{assetUrl,M,S,ROOMS,PLAN,onSweep,onTa
         const squared=(slot.x-x)**2+(slot.y-y)**2;
         if(squared<distance){nearest=i;distance=squared;}
       }
-      const slot=nearest<0 ? item : slots.splice(nearest,1)[0];
+      if(nearest<0){label.el.style.display='none';item.clustered=true;continue;}
+      const slot=slots.splice(nearest,1)[0];
       item.pin=labelBounds(slot.x,slot.y,pinSize,pinSize);
       pins.push(item.pin);
     }
@@ -588,13 +607,19 @@ export async function createDollhouse(host,{assetUrl,M,S,ROOMS,PLAN,onSweep,onTa
       if(item.clustered)continue;
       const {label,x,y,pin}=item, el=label.el;
       // Nearby campus landmarks can share a footprint, so try placing their names beside it.
-      const offsets=label.campusLandmark ? [[0,0],[0,-32],[0,32],[-40,0],[40,0],[0,-64],[0,64]] : pin ? [[0,0],[0,-24],[0,24],[-38,0],[38,0]] : [[0,0]];
-      const bounds=item.bounds || offsets.map(([dx,dy])=>labelBounds(x+dx,y+dy,label.w,label.h)).find(box=>{
-        const fits=!pin || (box[0]>=left && box[1]>=top && box[2]<=right && box[3]<=bottom);
-        return fits && !placed.some(other=>overlaps(box,other)) &&
-          !pins.some(other=>other!==pin && overlaps(box,other));
-      });
+      const offsets=label.campusLandmark ? landmarkOffsets : pin ? [[0,0],[0,-24],[0,24],[-38,0],[38,0]] : [[0,0]];
+      let bounds=item.bounds;
+      for(const [dx,dy] of offsets){
+        if(bounds)break;
+        const cx=label.campusLandmark ? clamp(x+dx,left+label.w/2,right-label.w/2) : x+dx;
+        const cy=label.campusLandmark ? clamp(y+dy,top+label.h/2,bottom-label.h/2) : y+dy;
+        const box=labelBounds(cx,cy,label.w,label.h);
+        if(pin && (box[0]<left || box[1]<top || box[2]>right || box[3]>bottom))continue;
+        if(!placed.some(other=>overlaps(box,other)) &&
+           !pins.some(other=>other!==pin && overlaps(box,other)))bounds=box;
+      }
       const full=Boolean(bounds);
+      if(full && pin)pins.splice(pins.indexOf(pin),1);
       if(!full && !pin){
         el.style.display='none';
         continue;
@@ -824,6 +849,7 @@ export async function createDollhouse(host,{assetUrl,M,S,ROOMS,PLAN,onSweep,onTa
       const nearest=floorLevels.reduce((best,z)=>Math.abs(z-s.floor)<Math.abs(best-s.floor)?z:best,floorLevels[0]);
       if(!allFloors&&nearest!==floorZ)setFloor(nearest);}curMark.visible=id>=0&&(allFloors||Math.abs(S[id].floor-floorZ)<0.75);marks.instanceColor.needsUpdate=true;},
     setTags(tags){
+      lastKey='';
       buildingCluster.set(tags);
       buildingTags=tags;
       updateSatellite?.setTags?.(tags);
@@ -856,7 +882,6 @@ export async function createDollhouse(host,{assetUrl,M,S,ROOMS,PLAN,onSweep,onTa
         icon.style.color='currentColor';el.appendChild(icon);
         const name=document.createElement('span');name.textContent=t.label;el.appendChild(name);
         el.classList.add('building-map-label');
-        if(t.campusLandmark && t.sourceLabel==='Student Union')el.classList.add('union-landmark');
         if(t.directoryPlace || t.campusLandmark){
           const show=()=>{
             activeTooltip=el;
@@ -878,9 +903,10 @@ export async function createDollhouse(host,{assetUrl,M,S,ROOMS,PLAN,onSweep,onTa
         }
         el.style.cssText='display:flex;align-items:center;gap:5px;pointer-events:auto;border-radius:10px;box-shadow:0 1px 4px #13282040;padding:6px 8px;font:550 12px system-ui;white-space:nowrap;cursor:pointer;';
         icon.style.cssText+=';width:16px;height:16px;flex:0 0 16px';
-        name.style.cssText='max-width:155px;overflow:hidden;text-overflow:ellipsis';
+        el.style.width='max-content';
+        name.style.cssText='max-width:155px;white-space:normal;overflow-wrap:break-word';
         if(t.campusLandmark){el.title='Double-click or double-tap to open '+t.label;el.style.touchAction='manipulation';}
-        el.onclick=e=>{e.stopPropagation();activeTooltip=null;tooltip.hidden=true;if(updateSatellite?.tapBuildingTag?.(t.id,e))return;updateSatellite?.selectBuildingTag?.(t.id);onTag(t.id);};lh.appendChild(el);
+        el.onclick=e=>{e.stopPropagation();activeTooltip=null;tooltip.hidden=true;if(updateSatellite?.tapBuildingTag?.(t.id,e))return;updateSatellite?.selectBuildingTag?.(t.id);onTag(t.id);};el.style.display='none';lh.appendChild(el);
         labels.unshift({el,r:{scanned:true},category:true,id:t.id,number:t.number,endpointChoice:t.endpointChoice,name,directoryPlace:!!t.directoryPlace,campusLandmark:!!t.campusLandmark,preferName:!!t.preferName,p:new THREE.Vector3(a.x,a.y,a.z),w:0,h:0});
       }
       if(visible&&!flying) {

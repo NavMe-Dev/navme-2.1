@@ -140,7 +140,7 @@ body #dirBox .dirfields>.from-field:has(.from-camera:not([hidden])) input {paddi
 #dirBox .dirfields>.from-field::after {inset-inline-start:10px;top:calc(50% + 14px);height:calc(50% + 6px)}
 #dirBox .dirfields .from-camera {width:44px;height:44px;color:var(--blue);background:transparent}
 #ui #dirBox .dirfields>.dfield input:focus-visible {outline:none;box-shadow:none}
-#dirBox .dirfields>.dfield:focus-within {outline:2px solid var(--blue);outline-offset:2px;border-radius:12px}
+#dirBox .dirfields>.dfield:focus-within .input-frame {box-shadow:inset 0 0 0 2px var(--blue)}
 #dirBox .dirfields>.dfield:focus-within :is(.endpoint,.input-frame,input){background:var(--wash)}
 #dirBox .dir-side-btns {gap:16px;flex-direction:column-reverse}
 #dirBox .dir-side-btns .ib {width:44px;height:44px;min-height:44px}
@@ -152,7 +152,7 @@ body #dirBox .dirfields>.from-field:has(.from-camera:not([hidden])) input {paddi
 #ui #sheet.route-summary .route-summary-details {display:flex;flex-direction:column;overflow:hidden;padding:0}
 .route-summary-details :is(h3,.route-speed-note) {flex:none}
 #ui #sheet.route-summary .steps {margin-top:4px;min-height:0;overflow-y:auto;overscroll-behavior:contain;touch-action:pan-y;scrollbar-width:thin}
-#ui #sheet .route-endpoints button {display:block;padding:2px 0;text-align:start;color:inherit;font:inherit;letter-spacing:inherit;max-width:100%;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+#ui #sheet .route-endpoints button {display:block;padding:2px 0;text-align:start;color:inherit;font:inherit;letter-spacing:inherit;max-width:100%;white-space:normal;overflow-wrap:anywhere}
 #ui #sheet .route-endpoints button:hover {text-decoration:underline}
 @media(max-width:767px) and (orientation:portrait) {
   #ui #sheet .route-endpoints button {
@@ -287,7 +287,11 @@ body #shareSheet.loc-modal .dialog-shell>.loc-panel.share-panel {padding:18px;ba
   #ui #sheet .handle span,#overviewDirectory .overview-handle span {height:5px;width:42px;background:#bfccda}
   body.dir.route-map-open:not(.preview-session-active) #ui:has(#sheet.route-summary:not([hidden])) #ctrls {bottom:calc(var(--sheetH) + 10px)!important}
   body.preview-session-active:not(.route-map-open) #ui #ctrls {bottom:calc(var(--preview-dock-height,154px) + 12px)!important}
-  .wf-arrived[open] .wf-arrived-card {width:calc(100% + 2 * var(--edge));border-radius:24px 24px 0 0;margin-bottom:calc(-1 * max(var(--edge),env(safe-area-inset-bottom)));padding-bottom:max(16px,env(safe-area-inset-bottom))}
+  body .wf-arrived[open] {padding: max(var(--edge),env(safe-area-inset-top)) 0 0;align-items:center;overflow-x:hidden}
+  .wf-arrived[open] .wf-arrived-route {width:calc(100% - 2 * var(--edge))}
+  .wf-arrived[open] .wf-arrived-card {width:100%;border-radius:24px 24px 0 0;padding-bottom:max(16px,env(safe-area-inset-bottom))}
+  .wf-arrived[open] .wf-arrived-actions {grid-template-columns:repeat(2,minmax(0,1fr))}
+  .wf-arrived[open] .wf-arrived-actions button {min-width:0;overflow-wrap:anywhere}
   #ui #acList {max-height:calc(var(--visitor-height,100dvh) - var(--acTop) - max(var(--edge),env(safe-area-inset-top)) - 10px)}
 }
 @media(max-width:370px){
@@ -297,7 +301,7 @@ body #shareSheet.loc-modal .dialog-shell>.loc-panel.share-panel {padding:18px;ba
   #visitorVenue {font-size:14px;padding-inline-start:6px}
   #overviewDirectory .start-grid {gap:5px}
   #ui #sheetBody,#overviewDirectory.campus-directory .overview-content {padding-inline:12px}
-  .wf-arrived[open] .wf-arrived-actions {grid-template-columns:1fr 1fr}
+  .wf-arrived[open] .wf-arrived-actions button {padding-inline:5px;font-size:var(--caption)}
   #ui #sheet .journey-stop-controls {flex-wrap:wrap}
 }
 body.large #overviewDirectory .start-grid {grid-template-columns:1fr 1fr}
@@ -319,7 +323,7 @@ body.large #overviewDirectory .start-pair button {font-size:var(--fs)}
   #ui #acList {max-height:calc(var(--visitor-height,100dvh) - var(--acTop) - 20px)}
   #ui #ctrls {right:calc(45vw + 16px);bottom:10px!important}
   body #mpDock:not([hidden]),.wf-arrived[open] .wf-arrived-card {width:45vw;right:8px;left:auto;bottom:8px;border-radius:18px;max-height:90dvh}
-  .wf-arrived[open]{flex-direction:row;align-items:start}
+  body .wf-arrived[open]{flex-direction:row;align-items:start;padding:var(--edge)}
   .wf-arrived[open] .wf-arrived-card {align-self:end;margin:0}
   .wf-arrived[open] .wf-arrived-route {width:45vw}
 }
@@ -633,7 +637,7 @@ body #ui #ctrls.cbot {align-items:center;right:var(--edge)}
 #ui #sheet.route-summary .steps li {box-sizing:border-box;align-items:center;padding-block:8px}
 body #ui #dirBox .dirfields>.dfield,
 body .wf-arrived #dirBox .dirfields>.dfield {
-  grid-template-rows:40px;
+  grid-template-rows:minmax(44px,auto);
   min-height:40px;
 }
 body #dirBox .dirfields>.dfield .input-frame {
@@ -656,10 +660,15 @@ body #dirBox .dir-side-btns {gap:0}
     -webkit-backdrop-filter:blur(14px);backdrop-filter:blur(14px);
     box-shadow:inset 0 1px 1px #fff7,0 4px 16px #00152635;
   }
-  :is(#ui,.wf-arrived-route) #dirBox .dirfields {gap:1px}
-  :is(#ui,.wf-arrived-route) #dirBox .dirfields>.dfield:not(:focus-within) :is(.input-frame,input) {background:transparent;border-radius:0}
-  :is(#ui,.wf-arrived-route) #dirBox .dirfields>.dfield:not(:focus-within) .input-frame {box-shadow:0 1px 0 var(--line)}
-  :is(#ui,.wf-arrived-route) #dirBox .dirfields>.dfield .input-frame input {padding-inline-start:2px!important}
+  :is(#ui,.wf-arrived-route) #dirBox .dirfields {gap:5px}
+  :is(#ui,.wf-arrived-route) #dirBox .dirfields>.dfield .input-frame {position:relative;border-radius:12px}
+  :is(#ui,.wf-arrived-route) #dirBox .dirfields>.dfield .input-frame input {background:transparent;padding-inline:10px!important;box-shadow:none}
+  #dirBox .dirfields>.dfield .input-frame[data-endpoint-text]:not([data-endpoint-text=""]):not(:focus-within)::before {
+    content:attr(data-endpoint-text);padding:8px 10px;font-weight:600;overflow-wrap:anywhere
+  }
+  #dirBox .dirfields>.dfield .input-frame[data-endpoint-text]:not([data-endpoint-text=""]):not(:focus-within) input {
+    position:absolute;inset:0;opacity:0
+  }
   :is(#ui,.wf-arrived-route) #dirBox .dir-side-btns {gap:2px;align-items:center}
   :is(#ui,.wf-arrived-route) #dirBox #btnSwap,:is(#ui,.wf-arrived-route) #dirBox #editRoute {
     width:37px;height:37px;min-height:37px;background:var(--accent);color:white;flex:none;
@@ -673,14 +682,14 @@ body #dirBox .dir-side-btns {gap:0}
   :is(#ui,.wf-arrived-route) #dirBox.folded.has-endpoints :is(.dirrow,.direction-tools) {display:none}
   :is(#ui,.wf-arrived-route) #dirBox.folded.has-endpoints .compact-route {display:flex;align-items:center;gap:5px}
   #ui .compact-route [data-endpoint] {min-width:0;flex:1 1 0;display:flex;align-items:center;gap:4px;min-height:40px;font-weight:600}
-  .compact-route [id] {overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  .compact-route [id] {white-space:normal;overflow-wrap:anywhere;text-align:start}
   #ui .compact-route .ms {color:var(--blue);font-size:17px;flex:none}
   #ui .compact-route .pin-d {color:#d93025}
   #ui #editRoute .ms {color:white}
   [dir=rtl] .route-link {transform:scaleX(-1)}
-  #mpRouteGuidance .guidance-footer {display:flex;align-items:center;gap:6px;padding-inline-end:12px;background:var(--bg);color:var(--txt)}
-  #mpRouteGuidance .guidance-goal {display:block;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:var(--caption);margin-inline-start:auto}
-  #mpRouteGuidance .guidance-footer .guidance-eta {flex:none;padding-inline-end:0}
+  #mpRouteGuidance .guidance-footer {display:flex;align-items:center;flex-wrap:wrap;gap:2px 12px;padding:7px 14px;background:var(--bg);color:var(--txt)}
+  #mpRouteGuidance .guidance-goal {display:block;min-width:0;white-space:normal;overflow-wrap:anywhere;font-size:var(--caption)}
+  body:not(.large) #mpRouteGuidance .guidance-footer .guidance-eta,body.large #mpRouteGuidance .guidance-footer .guidance-eta {padding:0;white-space:normal;overflow-wrap:anywhere}
   body:not(.large) #mpRouteGuidance .route-guidance-main {padding:12px 14px 5px;gap:12px}
   body:not(.large) #mpRouteGuidance .guidance-then {background:transparent;padding:0 14px 10px 54px}
   body:not(.large) #mpRouteGuidance .guidance-icon {font-size:28px}
@@ -769,9 +778,13 @@ body.visitor-campus.dir.ac-open #ui #ctrls.cbot{bottom:calc(14px + env(safe-area
 #ui #acList.direction-results [data-building] .s{display:block}
 #ui #acList.direction-results [data-building]>.ms{margin-inline-start:auto;font-size:18px;color:var(--blue)}
 @media(max-width:767px){
-  body.visitor-campus.dir:not(.compact-results) #ui #acList.direction-results{
-    max-height:min(34dvh,calc(100dvh - var(--acTop) - 140px));padding:6px 10px
+  body.visitor-campus.dir #ui #acList.direction-results{
+    box-sizing:border-box;max-height:min(48dvh,calc(var(--visitor-height,100dvh) - var(--acTop) - max(var(--edge),env(safe-area-inset-top)) - 8px));padding:6px 10px
   }
+  #ui #acList.direction-results .hdr {text-transform:none;letter-spacing:normal;font-weight:600;min-height:24px}
+  #ui #acList.direction-results li[role=option] {min-height:54px;gap:10px;padding:7px 5px}
+  #ui #acList.direction-results .ic {height:36px;width:36px;border-radius:11px}
+  #ui #acList.direction-results .t .s {margin-top:1px}
 }
 #ui #acList li.pin-focus{background:#d9f2fb}
 @media(max-width:767px){
@@ -835,8 +848,7 @@ body.visitor-campus.dir #acList.direction-results:not([hidden]) ~ #chipsWrap #mo
   border-radius:50%;background:var(--bg);color:var(--blue);box-shadow:var(--sh1);
 }
 #moreBuildings:dir(rtl) .ms {transform:rotate(180deg)}
-#ui #acList .direction-back b {overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-#dirBox input:not(:focus) {text-overflow:ellipsis}
+#ui #acList .direction-back b {white-space:normal;overflow-wrap:anywhere}
 @media(min-width:768px) and (min-height:541px) {
   body #ui #sheet.campus-place-details:not([data-state=collapsed]),
   body #ui #sheet.route-summary:not([data-state=collapsed]),

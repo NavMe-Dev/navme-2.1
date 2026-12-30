@@ -1150,7 +1150,7 @@ export async function createSurfaceTravel({host,assetUrl,S,mobile,onPose,loadSca
       if(!geometryPending && rangeWindow.some(needsRange))prepareRanges(rangeWindow,stats,true);
       // Once the next pair is bound, stage compressed faces one scan beyond
       // it. Keep only three decoded projectors on the GPU.
-      if(queuedAhead && rangeWindow.every(p=>panoramas.has(p.id)) && !rangeWindow.some(needsRange)){
+      if(queuedAhead && (pose.flightId || (rangeWindow.every(p=>panoramas.has(p.id)) && !rangeWindow.some(needsRange)))){
         const id=queuedAhead.id;
         queuedAhead=null;
         if(!panoramas.has(id))warmPanorama(id,stats).catch(()=>{});
@@ -1284,6 +1284,7 @@ export async function createSurfaceTravel({host,assetUrl,S,mobile,onPose,loadSca
           holdUniforms.uOpacity.value=Math.min(1,held/180,(leg.holdMs-held)/180);
           if(stats.instructionPhotos.at(-1)!==leg.photoId)stats.instructionPhotos.push(leg.photoId);
         }
+        flightPose.flightProgress=t;
         draw(point,true,t*track.duration);frames++;if(t<1)requestAnimationFrame(tick);else{stats.frames=frames;stats.flightMs=Math.round(now-animationStart);resolve();}
       }catch(error){reject(error);}};requestAnimationFrame(tick);});
       return ()=>{if(pose.flightId)meshGeneration++;el.style.display='none';if(onPose)onPose(null);};
