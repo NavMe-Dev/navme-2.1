@@ -295,8 +295,7 @@ export async function createDollhouse(host,{assetUrl,M,S,ROOMS,PLAN,onSweep,onTa
           [130,-27],[130,55],[241,-27],[241,55],
           [497,-273],[497,-205],[552,-273],[552,-205]
         ];
-        const anchors=poiLabels.filter(l=>l.campusLandmark).map(l=>[l.p.x,l.p.y]);
-        if(frameCampusHome(cam,ctl,corners.concat(anchors),markerViewport,host.clientWidth,host.clientHeight,z))return;
+        if(frameCampusHome(cam,ctl,corners,markerViewport,host.clientWidth,host.clientHeight,z))return;
       }else if(frameCampusMap(cam,ctl,poiLabels.map(l=>l.p),markerViewport,host.clientWidth,host.clientHeight,z))return;
     }
     if(poiLabels.length){

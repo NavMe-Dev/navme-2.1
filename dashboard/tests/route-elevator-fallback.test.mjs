@@ -41,6 +41,24 @@ test('normal walking path stays preferred and missing connections stay unavailab
   assert.ok(!disconnected.elevatorFallback);
 });
 
+test('an approach needs a clear local walk away from the subject on the same floor',()=>{
+  const pin={x:2,y:.05,z:2.5,expected:{x:2,y:.05,z:.3}};
+  const end=p=>router.route(from,p).path.at(-1);
+  assert.ok(Math.abs(end(pin).z-3.9)<.1);
+  const blocked={...pin,z:4.4,expected:{...pin.expected,z:2}};
+  assert.ok(Math.abs(end(blocked).z-4.4)<.1);
+  assert.ok(Math.abs(end({...pin,expected:{...pin.expected,y:4}}).z-2.5)<.1);
+});
+
+test('frontage selects a reachable perpendicular and falls back when obstructed',()=>{
+  const pin={x:2,y:.05,z:2.5};
+  const frontage={x:2,z:1,nx:0,nz:1,depth:3,cameraX:3,cameraZ:3};
+  const end=wall=>router.route(from,{...pin,frontage:wall}).path.at(-1);
+  assert.ok(Math.abs(end(frontage).z-4)<.1);
+  const fallback=end({...frontage,depth:6,cameraZ:9});
+  assert.ok(Math.abs(fallback.z-pin.z)<.1);
+});
+
 test('step-free route retains its accessible mesh and enabled elevator',()=>{
   router.setElevatorsEnabled(true);
   const result=router.route(from,to);

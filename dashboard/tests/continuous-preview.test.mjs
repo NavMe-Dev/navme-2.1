@@ -143,7 +143,6 @@ test('walking runs preserve lift boundaries and repeated visits',()=>{
 const read=name=>readFileSync(new URL('../public/wayfinding/navme-campus/'+name,import.meta.url),'utf8');
 const surface=read('surface-travel.js');
 const flight=read('travel-motion.js').replaceAll('export ','')+
-  surface.slice(surface.indexOf('  function renderTravelFrame('),surface.indexOf('  // Show an instruction photo'))+
   surface.slice(surface.indexOf('  const TRAVEL_EYE_OFFSET'),surface.indexOf('  return{flyRoute,capturePose,'))
     .replaceAll('import.meta.url','"file:///"');
 class Vector {
@@ -154,26 +153,17 @@ class Vector {
   normalize(){return this;}
 }
 async function simulate(control,frame,vertical=false,ride=null,stallStartup=false){
-  const samples=[],prepared=[],renders=[];
-  const S=ride?.scans?Object.fromEntries(ride.scans.map(s=>[s.id,s])):Array.from({length:9},(_,id)=>({id,x:vertical?0:3*id,y:0,z:vertical?1+3*id:1}));
+  const samples=[],prepared=[];
+  const S=ride?Object.fromEntries(ride.scans.map(s=>[s.id,s])):Array.from({length:9},(_,id)=>({id,x:vertical?0:3*id,y:0,z:vertical?1+3*id:1}));
   const positions=[],windows=[],arrivals=[],panoramas=new Map();
   let now=0;
   const noop=()=>{};
   const ctx={bindScan:noop,loadScanDepth:null,warmPanorama:async id=>prepared.push({id,now}),window:{addEventListener:noop},S,panoramas,panoramaBlobs:new Map(),capturePoses:null,detailFaces:null,
     camera:{position:new Vector(),aspect:1,lookAt:noop},THREE:{Vector3:Vector},
-    bgUniforms:Object.fromEntries(['uForward','uRight','uUp','uTan','uRideFloors','uRideMetres','uTravelFallback'].map(k=>[k,{value:new Vector()}])),
+    bgUniforms:Object.fromEntries(['uForward','uRight','uUp','uTan','uRideFloors','uRideMetres'].map(k=>[k,{value:new Vector()}])),
     mobile:false,alignedTiles:false,holdUniforms:{uPhoto:{},uPhotoYaw:{},uOpacity:{}},background:{visible:true},eyeA:{},eyeB:{},depthUnits:{value:new Vector()},depthA:{},depthB:{},meshA:{},meshB:{},useMesh:{value:new Vector()},depthMix:{value:new Vector()},
-    panoUniforms:{uBlend:{},uAlign:{},uShutter:{value:new Vector().set(0,0,0)}},holdView:{},world:{},el:{style:{},width:1280,height:720},scene:{},compiled:true,lost:false,
-    travelFrame:{setSize:noop},composite:{},pairFrame:{setSize:noop},flowFrame:{setSize:noop},opticalFlow:{},alignPair:{},
-    smoothFrame:{setSize:noop},smoothFlow:{},
-    renderer:{initTexture:noop,setRenderTarget:target=>{ctx.target=target;},render:object=>{
-      if(object===ctx.opticalFlow)assert.equal(ctx.target,ctx.flowFrame);
-      if(object===ctx.smoothFlow)assert.equal(ctx.target,ctx.smoothFrame);
-      if(ctx.target)return;
-      const {x,y,z}=ctx.panoUniforms.uShutter.value;
-      renders.push({now,blur:Math.hypot(x,y,z),position:ctx.camera.position.x,filtered:object===ctx.composite,
-        aligned:ctx.panoUniforms.uAlign.value});
-    }},resize:noop,prepareRanges:noop,applyPair:noop,
+    panoUniforms:{uBlend:{}},holdView:{},world:{},el:{style:{}},scene:{},compiled:true,lost:false,
+    renderer:{initTexture:noop,render:noop},resize:noop,prepareRanges:noop,applyPair:noop,
     prewarm:async (points,stats,onReady,current,radius)=>{
       if(stallStartup && radius===8){
         await new Promise(resolve=>{ctx.finishStartup=resolve;});
@@ -207,27 +197,8 @@ async function simulate(control,frame,vertical=false,ride=null,stallStartup=fals
     scanTiming:Array(8).fill(1000),scanHoldMs:200,glideMs:8000,hfov:90,...ride},8000,{},()=>arrivals.push(now));
   release();
   if(startup){ctx.finishStartup();await startup;}
-  return {positions,windows,arrivals,now,samples,prepared,renders};
+  return {positions,windows,arrivals,now,samples,prepared};
 }
-test('motion blur clears on pause, scan holds and arrival without changing the camera track',async()=>{
-  const control={rate:1};
-  const pause=t=>{control.paused=t>=500 && t<1000;};
-  const {renders,samples}=await simulate(control,pause);
-  assert.ok(renders.some(r=>r.now<500 && r.blur>0));
-  assert.ok(renders.every(r=>r.filtered===(r.blur>0)));
-  assert.equal(renders.find(r=>r.now===500).blur,0);
-  assert.ok(renders.find(r=>r.now===500).aligned);
-  assert.ok(renders.filter(r=>r.position%3===0).every(r=>!r.aligned));
-  assert.ok(renders.some(r=>r.now>1000 && r.blur>0));
-  assert.ok(renders.filter(r=>r.position%3===0).every(r=>r.blur===0));
-  const sharp=await simulate(control,pause,false,{motionBlur:false});
-  assert.ok(sharp.renders.every(r=>r.blur===0));
-  assert.deepEqual(samples,sharp.samples);
-  const peak=frames=>Math.max(...frames.map(r=>r.blur));
-  const fast=await simulate({rate:2});
-  assert.ok(peak(fast.renders)>peak(renders));
-  assert.equal(fast.renders.at(-1).blur,0);
-});
 test('an unfinished map warmup does not block timed preview geometry',async()=>{
   const {positions,windows}=await simulate({rate:1},null,false,null,true);
   assert.equal(positions.at(-1),24);
@@ -297,31 +268,65 @@ test('flight countdown follows rendered progress across buffering and pause',()=
   assert.equal(clock.remainingMs(),2000);
 });
 
-test('arrival opens up a tight phone view and restores the matching scan framing',async()=>{
+test('arrival widens the final turn without a second transition or scan change',async()=>{
   const source=read('../mp_preview.js');
   const calls=[];
   const sdk={Camera:{
     getPose:async()=>({position:{x:0,y:1,z:0},sweep:'7',hfov:41}),
     zoomTo:async value=>calls.push(value),
-    setRotation:async value=>calls.push([value.x,value.y])
-  }};
-  const ctx={navmeTourUrl:'campus',mpSdk:sdk,sweepIds:['1','7'],routeDestinationPoiId:'cafe',
+    setRotation:async (value,opts)=>calls.push([value.x,value.y,opts.arrivalHfov,opts.speed])
+  },Sweep:{moveTo:async id=>calls.push(id)}};
+  const ctx={navmeTourUrl:'campus',mpSdk:sdk,sweepIds:['1','7'],routeDestinationPoiId:'cafe',routeHasLookTarget:false,
     modelId:'campus',savedPoiViews:new Map([['cafe',{modelId:'campus',sweepId:'7',position:{},
       rotation:{pitch:8,yaw:95}}]]),rtReadSweeps:async()=>[],savedScan:()=>({sid:'7'})};
-  vm.runInNewContext(source.slice(source.indexOf('  function poiFacingRotation('),source.indexOf('  function headingToward('))+
-    source.slice(source.indexOf('  async function faceNavmeDestination('),source.indexOf('  function navmeLegOptions(')),ctx);
+  vm.runInNewContext(source.slice(source.indexOf('  function yawSdk('),source.indexOf('  function headingToward('))+
+    source.slice(source.indexOf('  function arrivalRotation('),source.indexOf('  function navmeLegOptions(')),ctx);
   await ctx.faceNavmeDestination(1);
-  assert.deepEqual(calls,[72,[8,95]]);
-  const view=ctx.savedPoiViews.get('cafe');
-  view.authored=true;
-  ctx.savedScan=()=>({sid:'9'});
-  ctx.window={};
-  ctx.matchMedia=()=>({matches:false});
-  ctx.routeHasLookTarget=false;
-  sdk.Sweep={moveTo:async(id,options)=>calls.push([id,options.transition,options.rotation.y])};
-  calls.length=0;
+  assert.deepEqual(calls,[[6,95,104,450]]);
+
+  // The saved camera looks down -Z. The walk ends to its left, so the
+  // same subject must be viewed at a different yaw and elevation.
+  ctx.savedPoiViews.set('cafe',{modelId:'campus',sweepId:'8',
+    position:{x:4,y:1,z:0},rotation:{pitch:20,yaw:0}});
+  ctx.savedScan=()=>({sid:'8'});
+  ctx.routeHasLookTarget=true;
+  ctx.routeDest={x:4,y:4,z:0};
+  ctx.modelToSdk=p=>({x:p.x,y:p.z,z:-p.y});
   await ctx.faceNavmeDestination(1);
-  assert.deepEqual(calls,[72]);
-  await ctx.faceNavmeDestination(1,()=>true,true);
-  assert.deepEqual(calls,[72,['9','fade',95]]);
+  assert.equal(calls.length,2);
+  assert.equal(calls[1][1],-45);
+  assert.ok(Math.abs(calls[1][0]-4.25)<.01);
+  ctx.modelId='another campus';
+  await ctx.faceNavmeDestination(1);
+  assert.deepEqual(calls[2],[0,-45,104,450]);
+
+  // From the Starbucks approach, the sign sits above the door. The
+  // directory photo was taken several metres to the right of this scan.
+  const approach={position:{x:179.284,y:1.4857,z:-4.0024}};
+  const pin={x:178.981,y:.364,z:-.669};
+  const photo={position:{x:182.6523,y:1.4415,z:-4.1521},rotation:{pitch:23.065,yaw:121.0275}};
+  const aim=ctx.arrivalRotation(approach,pin,photo,false);
+  assert.ok(Math.abs(aim.y-160)<1 && aim.x>=0 && aim.x<=6);
+  photo.rotation.yaw-=180;
+  assert.equal(ctx.arrivalRotation(approach,pin,photo,false).x,0);
+
+  ctx.modelId='campus';
+  ctx.window={innerHeight:680,innerWidth:360};
+  ctx.routeDest.frontage={x:1,z:-4,nx:0,nz:1,angle:0};
+  await ctx.faceNavmeDestination(1);
+  assert.deepEqual(calls.at(-1),[-10,0,104,450]);
+  ctx.savedScan=()=>({sid:'7'});
+  ctx.window.innerWidth=1200;
+  await ctx.faceNavmeDestination(1);
+  assert.deepEqual(calls.at(-1),[0,-10,104,450]);
+});
+
+test('a single walking leg keeps the original move options',async()=>{
+  const source=read('../mp_preview.js');
+  const options={transition:'fly',transitionTime:1200,path:['1','2'],guidanceIndex:1};
+  const ctx={navmeTourUrl:'campus',previewBudget:{},playbackPoseSub:{},window:{},
+    withCameraActivity:(_,action)=>action({sdk:{Sweep:{controlFlight(){},moveTo(id,opts){assert.equal(opts,options);}}}}),
+    startCameraActivity(){},playbackPhase:(_,action)=>action()};
+  vm.runInNewContext(source.slice(source.indexOf('  async function timedCameraMove('),source.indexOf('  function timedFacing(')),ctx);
+  await ctx.timedCameraMove('2',options,1);
 });

@@ -368,8 +368,53 @@
     return Math.hypot(a.x - b.x, a.y - b.y, a.z - b.z);
   }
 
-  /** Route strictly on the navmesh between two {x,y,z} points. */
+  // A pin and a separate look target define the public-facing side. Leave
+  // space for a doorway and its surroundings, only on a short walkable line.
+  function approach(pin,destination=false) {
+    const wall=destination && pin.frontage;
+    if(wall){
+      const range=Math.min(6,wall.depth);
+      // The perpendicular may land inside an obstacle. Search toward the
+      // photographer's side of the wall, with the same reachability checks.
+      const x=wall.x+range*wall.nx,z=wall.z+range*wall.nz;
+      for(const fraction of [0,.5,1]){
+        const dx=x+(wall.cameraX-x)*fraction-pin.x,dz=z+(wall.cameraZ-z)*fraction-pin.z;
+        const step=Math.min(1,3.8/Math.hypot(dx,dz));
+        const front=walkableApproach(pin,dx*step,dz*step);
+        if(front!==pin)return front;
+      }
+    }
+    const target=pin.expected;
+    if(!target || ![target.x,target.y,target.z].every(Number.isFinite) ||
+       Math.abs(target.y-pin.y)>.8)return pin;
+    const dx=pin.x-target.x,dz=pin.z-target.z,d=Math.hypot(dx,dz);
+    if(d<.5 || d>=3.6)return pin;
+    const step=Math.min(1.5,3.6-d);
+    return walkableApproach(pin,dx*step/d,dz*step/d);
+  }
+  function walkableApproach(pin,dx,dz){
+    const step=Math.hypot(dx,dz);
+    if(!Number.isFinite(step) || step<.1)return pin;
+    const point={x:pin.x+dx,y:pin.y,z:pin.z+dz};
+    const link=meshRoute(pin,point,{shape:false});
+    if(!link.ok || link.partial || link.length_m>step+.2)return pin;
+    const start=link.path[0],end=link.path.at(-1);
+    if(Math.hypot(start.x-pin.x,start.z-pin.z)>.25 ||
+       Math.hypot(end.x-point.x,end.z-point.z)>.25 ||
+       link.path.some(p=>Math.abs(p.y-start.y)>.35))return pin;
+    return end;
+  }
   function route(from,to,options={}){
+    if(from.expected || to.expected || to.frontage){
+      const a=approach(from),b=approach(to,true);
+      if((a!==from || b!==to) && dist3(a,b)>.5){
+        const result=routeBetween(a,b,options);
+        if(result.ok && !result.partial)return result;
+      }
+    }
+    return routeBetween(from,to,options);
+  }
+  function routeBetween(from,to,options={}){
     const preferred=preferredRoute(from,to,options);
     if(!standardRoute || (preferred.ok && !preferred.partial))return preferred;
     // "Stairs allowed" prefers the walking path, but can also use an authored

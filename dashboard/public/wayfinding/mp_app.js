@@ -279,7 +279,8 @@
         const p = ensureNavmesh(profile);
         if (p) {
           const el=$("routeSummary"); if(el) el.textContent="Preparing the navigation route…";
-          p.then(() => { if(ticket===requestId) route(fromKey,toKey,{...opts,_ticket:ticket,_waited:true}); })
+          const geometry=import('./frontage.js').then(m=>m.prepareFrontage(to)).catch(()=>{});
+          Promise.all([p,geometry]).then(() => { if(ticket===requestId) route(fromKey,toKey,{...opts,_ticket:ticket,_waited:true}); })
             .catch(() => { if(ticket===requestId) window.wf.onRoute?.(null,"The navigation map could not load. Please retry.","mesh_unavailable"); });
           return null;
         }

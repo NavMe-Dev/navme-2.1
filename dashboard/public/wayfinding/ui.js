@@ -5053,8 +5053,9 @@ function wfDbg(level, source, message, meta) {
     // A modal makes the rest of the document inert. Bring the live route
     // controls inside it, retaining their handlers and a single set of IDs.
     const panel=el.querySelector(".wf-arrived-route");
-    foldRoute(false);
     const fields=$("dirBox"), chips=$("chipsWrap");
+    const wasFolded=fields.classList.contains("folded");
+    foldRoute(!isDesk());
     const previous=[fields,chips].map(node=>{
       const marker=document.createComment("route controls");
       node.before(marker);
@@ -5070,6 +5071,7 @@ function wfDbg(level, source, message, meta) {
     syncEndpointText(start); syncEndpointText(end);
     restoreArrivalDirections=()=>{
       for(const restore of previous)restore();
+      foldRoute(wasFolded);
       start.value=oldStart;
       end.value=oldEnd;
       syncEndpointText(start); syncEndpointText(end);

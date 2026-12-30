@@ -1,6 +1,6 @@
 // Isolate Recast imports and route comparisons from rendering and touch input.
 self.window=self;
-importScripts('vendor/recast-navigation.js','wf_navmesh_route.js?v=center1');
+importScripts('vendor/recast-navigation.js','wf_navmesh_route.js?v=front1');
 const router=self.WFNavmeshRoute;
 let queue=Promise.resolve();
 self.onmessage=({data})=>{

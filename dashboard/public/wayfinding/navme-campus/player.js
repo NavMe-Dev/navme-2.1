@@ -568,16 +568,19 @@ async function goTo1(id,opts={}){
   id=+id;if(!Number.isInteger(id)||!S[id])throw new Error('Unavailable sweep '+id);
   if(opts.path?.some(scan=>!S[scan]) || opts.plannedVisits?.some(stop=>!S[stop.id] || (stop.photoId!=null && !S[stop.photoId])) ||
      opts.scanStops?.some(stop=>!S[stop.id])) throw new Error('Route contains an unavailable sweep');
+  if(walkingView){
+    viewer.getConfig().maxHfov=walkingView.maxHfov;
+    if(opts.zoom==null)opts={...opts,zoom:walkingView.hfov};
+    walkingView=null;
+  }
   if(mode===MODES.DOLLHOUSE&&!opts.fromDollhouse&&!['instant','transition.instant'].includes(opts.transition))
     return enterWalkthroughFromDollhouse(id,{...opts,queued:true});
   let kind=String(opts.transition||'fly').replace(/^transition\./,'');
-  // A guided preview or walkthrough explicitly requests movement between
-  // captures. Keep ordinary POI positioning and initial setup separate.
-  const routeFlight=Number.isInteger(opts.guidanceIndex) && opts.path?.length>1;
-  kind=routeFlight?'fly':kind==='instant'||reduceMotion.matches?'instant':kind==='fade'?'fade':'fly';
+  kind=kind==='instant'||reduceMotion.matches?'instant':kind==='fade'?'fade':'fly';
   const fromOther=mode!==MODES.INSIDE;
   if (fromOther && useVrPoses && !opts.worldRotation && !opts.rotation)
     opts = {...opts, rotation:{x:0,y:0}, zoom:opts.zoom ?? (EMBED?120:100)};
+  if(reduceMotion.matches&&kind==='fly')kind='fade';
   const T=kind==='instant'?0:Math.max(350,Math.min(800,Number(opts.transitionTime)||550));
   const rot=opts.worldRotation ? {...opts.worldRotation,y:panoYaw(opts.worldRotation.y,id)} : (opts.rotation||{});
   if(id===cur){if(rot.x!=null||rot.y!=null)await new Promise(resolve=>{let done=false;const finish=()=>{if(!done){done=true;resolve();}};viewer.lookAt(rot.x!=null?rot.x:viewer.getPitch(),rot.y!=null?rot.y:viewer.getYaw(),opts.zoom||undefined,kind==='instant'?false:600,finish);setTimeout(finish,750);});
@@ -655,7 +658,7 @@ async function goTo1(id,opts={}){
       });
       const arrivalWait=performance.now();if(!opts.control?.cancel)await destinationReady;st.arrivalWaitMs=Math.round(performance.now()-arrivalWait);done=true;st.surfaceFlight=true;
     }catch(error){if(turn)await turn.catch(()=>{});st.pathError=String(error.message||error);
-      if(opts.flightId || routeFlight){
+      if(opts.flightId){
         // Never replace a failed walking stretch with a jump to its end.
         transitioning=false;dirty=true;$('#tags').style.visibility='';
         throw error;
@@ -665,10 +668,6 @@ async function goTo1(id,opts={}){
   }
 
   if(!done){
-  if(routeFlight && !fromOther && cur>=0){
-    transitioning=false;dirty=true;$('#tags').style.visibility='';
-    throw Error(st.pathError || 'Could not start the scan flight.');
-  }
   // Keep the old panorama visible until the destination has actually rendered.
   const c=xfCanvas();let snap=fromOther?!!st.preview:false;
   if(!fromOther){snap=snapshot();if(!snap){await waitDrawn(0,350);snap=snapshot();}}
@@ -688,7 +687,7 @@ async function goTo1(id,opts={}){
   transitioning=false;dirty=true;st.totalMs=Math.round(performance.now()-t0);window.__xfStats.push(st);
   if(token===xfToken)emit('transition.end',{to:id,from:prev,kind,pending:Math.max(0,goPending-1)}); // voice narration queues on this
   return id;}
-let mobileWalkthroughZoomed=false;
+let mobileWalkthroughZoomed=false,walkingView=null;
 function onSceneLoaded(){
   const id=+viewer.getScene().slice(1),prev=cur;cur=id;const s=S[id];
   // Start mobile walkthrough panoramas at a 2× framing, then preserve user zoom
@@ -1166,14 +1165,14 @@ async function enterWalkthroughFromDollhouse(id,info={}){id=+id;if(!Number.isInt
   finally{dh?.finishEntry?.();dhEntering=false;}}
 let surfaceTravelLoading=null,surfacePose=null;
 function ensureSurfaceTravel(){
-  if(!surfaceTravelLoading)surfaceTravelLoading=import('./surface-travel.js?v=flow3')
+  if(!surfaceTravelLoading)surfaceTravelLoading=import('./surface-travel.js?v=preview-assets2')
     .then(mod=>mod.createSurfaceTravel({host:$('#inside'),assetUrl:A,S,mobile:IS_MOBILE,loadScanDepth:loadDepth,detailFaces:id=>detailedFaces.get(id)?.blobs,preferPanoramaTiles:!!PB||!!hdBase,alignedTiles:!!hdBase,onPose:(point,view)=>{surfacePose=point?{flightId:view.flightId,flightProgress:view.flightProgress,segment:point.segment,sweep:view.flightId?point.scanId:cur,mode,position:point,rotation:{x:view.pitch,y:panoYaw(view.yaw,cur)},worldRotation:{x:view.pitch,y:view.yaw},hfov:view.hfov}:null;lastPose='';if(!point){const s=S[cur],pose={sweep:cur,mode,position:{x:s.x,y:s.y,z:s.z},rotation:{x:viewer.getPitch(),y:viewer.getYaw()},worldRotation:{x:viewer.getPitch(),y:worldYaw(viewer.getYaw(),cur)},hfov:viewer.getHfov()};OB['camera.pose'].set(pose);emit('camera.move',pose);}}}))
     .catch(error=>{surfaceTravelLoading=null;throw error;});
   return surfaceTravelLoading;
 }
 function ensureDollhouse(){if(dh)return Promise.resolve(dh);if(dhLoading)return dhLoading;
   const dhFile=/^dh[2345]$/.test(Q.get('dh')||'')?Q.get('dh'):undefined;
-  dhLoading=import('./dollhouse.js?v=campus-layout9').then(mod=>mod.createDollhouse($('#dh'),{assetUrl:A,M,S,ROOMS,PLAN,dhFile,mobile:IS_MOBILE,touch:IS_TOUCH,onSweep:(id,info)=>enterWalkthroughFromDollhouse(id,Object.assign({source:'click'},info||{})),
+  dhLoading=import('./dollhouse.js?v=campus-layout10').then(mod=>mod.createDollhouse($('#dh'),{assetUrl:A,M,S,ROOMS,PLAN,dhFile,mobile:IS_MOBILE,touch:IS_TOUCH,onSweep:(id,info)=>enterWalkthroughFromDollhouse(id,Object.assign({source:'click'},info||{})),
     onTag:(id,options)=>String(id).startsWith('category:overviewpoi:')?window.parent.dispatchEvent(new CustomEvent(options?.walkthrough?'navme-overview-walkthrough':'navme-overview-poi',{detail:String(id).slice(21)})):String(id).startsWith('category:')?emit('category.select',{id:String(id).slice(9)}):navigateTag(id),onTrimDrawn:b=>{trimAdd([Object.assign(b,{label:'Trim '+(OB['trim.data'].get().length+1)})]);}})).then(d=>{dh=d;d.setCurrent(cur);d.setTags(overviewMarkers||OB['tag.data'].get());d.setLabelsVisible(labelsVisible);
     d.setTrims(OB['trim.data'].get(),trimUI);$('#loading').style.display='none';return d;});
   return dhLoading;}
@@ -1294,7 +1293,13 @@ const API={
       return {...pose,image:canvas.toDataURL('image/jpeg',.8)};
     }catch(_){return pose;}
   },
-    rotateTo:(yaw,pitch,o={})=>new Promise(r=>{let done=false;const finish=()=>{if(!done){done=true;r(OB['camera.pose'].get());}};const ms=o.speed===0?0:(o.speed||800);viewer.lookAt(pitch!=null?pitch:viewer.getPitch(),yaw,undefined,ms||false,finish);if(!ms)finish();else setTimeout(finish,ms+150);}),
+    rotateTo:(yaw,pitch,o={})=>new Promise(r=>{let done=false;const finish=()=>{if(!done){done=true;r(OB['camera.pose'].get());}};const ms=o.speed===0?0:(o.speed||800);
+      if(o.arrivalHfov>viewer.getHfov()){
+        const config=viewer.getConfig();
+        walkingView??={hfov:viewer.getHfov(),maxHfov:config.maxHfov};
+        config.maxHfov=Math.max(config.maxHfov,o.arrivalHfov);
+      }
+      viewer.lookAt(pitch!=null?pitch:viewer.getPitch(),yaw,o.arrivalHfov,ms||false,finish);if(!ms)finish();else setTimeout(finish,ms+150);}),
     rotateToWorld:(yaw,pitch,o={})=>API.Camera.rotateTo(panoYaw(yaw),pitch,o),
     rotate:(dyaw,dpitch,o={})=>API.Camera.rotateTo(viewer.getYaw()+(dyaw||0),viewer.getPitch()+(dpitch||0),o),
     zoomTo:(hfov)=>{viewer.setHfov(Math.max(25,Math.min(120,hfov)),500);return Math.max(25,Math.min(120,hfov));},

@@ -64,4 +64,10 @@ test('worker paths are reused only for matching endpoints, profile and mesh revi
   await nav.initNavmesh('campus',{});
   nav.routeNavmesh(a,b);
   assert.equal(liveCalls,3);
+
+  const pin={...b,expected:{x:10,y:2,z:3}};
+  await nav.estimateProfile('campus',a,pin,'default');
+  const count=workerCalls;
+  await nav.estimateProfile('campus',a,{...pin,expected:{x:6,y:2,z:3}},'default');
+  assert.equal(workerCalls,count+1);
 });

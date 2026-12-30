@@ -871,7 +871,7 @@ function wfDbg(level, source, message, meta) {
         pose:observe(raw.Camera.pose, pose),
         getPose:async options => pose(await raw.Camera.getPose(options)),
         lookAt:(point,opts) => raw.Camera.lookAt(toTour(point),opts),
-        setRotation:(rotation,opts={}) => raw.Camera.rotateToWorld(-90-rotation.y,rotation.x,{speed:opts.speed || 650}),
+        setRotation:(rotation,opts={}) => raw.Camera.rotateToWorld(-90-rotation.y,rotation.x,{...opts,speed:opts.speed || 650}),
         zoomTo:value => raw.Camera.zoomTo(value < 3 ? value * 180 / Math.PI : value),
         TransitionType:{FLY:"fly",FADEOUT:"fade",INSTANT:"instant"} },
       Tag:{ ...raw.Tag,
@@ -2195,7 +2195,7 @@ function wfDbg(level, source, message, meta) {
     const p = route && route._destXYZ;
     if (!p || ![p.x, p.y, p.z].every(value =>
       value != null && typeof value !== "boolean" && String(value).trim() !== "" && Number.isFinite(Number(value)))) return null;
-    return {x: +p.x, y: +p.y, z: +p.z};
+    return {x: +p.x, y: +p.y, z: +p.z,frontage:route._toPoi?.sdk?.frontage};
   }
 
   function prepareRoute(route) {
@@ -2740,10 +2740,10 @@ function wfDbg(level, source, message, meta) {
     }
     return playbackCurrent(run);
   }
-  async function playbackPhase(duration, action, run) {
+  async function playbackPhase(duration, action, run, rendered = false) {
     if (!(await waitForPlayback(run))) return false;
     const clock = ensurePlaybackClock();
-    if (clock) clock.begin(duration, !!activeCameraMove?.rendered);
+    if (clock) clock.begin(duration, rendered);
     let cancel;
     const cancelled = new Promise(resolve => { cancel=()=>resolve({cancelled:true}); playbackCancellers.add(cancel); });
     try {
@@ -2768,7 +2768,7 @@ function wfDbg(level, source, message, meta) {
     clearInterval(active.watch);
     // Pose is the SDK's existing movement observable. If it stops changing,
     // hold the current phase too, rather than spending its remaining time.
-    if (playbackPoseSub && !active.rendered) active.watch = setInterval(() => {
+    if (playbackPoseSub && !active.flightId) active.watch = setInterval(() => {
       if (activeCameraMove !== active || !playing || active.stalled) return;
       if (performance.now() - active.lastMotion > 500) {
         active.stalled = true;
@@ -2791,20 +2791,12 @@ function wfDbg(level, source, message, meta) {
   }
   async function timedCameraMove(id, options, run) {
     if (run == null) { await mpSdk.Sweep.moveTo(id,options); return true; }
-    return withCameraActivity(run, active => {
-      // A lone walking leg uses the same renderer as a longer flight.
-      if(navmeTourUrl && previewBudget && active.sdk.Sweep.controlFlight && !options.flightId && !options.liftRide &&
-          options.path?.length>1 && Number.isInteger(options.guidanceIndex)){
-        options={...options,flightId:run+"-"+options.guidanceIndex,endIndex:options.guidanceIndex};
-      }
-      if(options.flightId)Object.assign(active,{flightId:options.flightId,startIndex:options.guidanceIndex,endIndex:options.endIndex,
-        rendered:!!playbackPoseSub && window.WF?.building?.slug==="uncc-main-campus"});
-      return playbackPhase((options.transitionTime || 0)+(options.previewTurnMs || 0), () => {
-        active.guidanceIndex=options.guidanceIndex;
-        startCameraActivity(active);
-        return active.sdk.Sweep.moveTo(id, options);
-      }, run);
-    });
+    return withCameraActivity(run, active => playbackPhase((options.transitionTime || 0)+(options.previewTurnMs || 0), () => {
+      active.guidanceIndex=options.guidanceIndex;
+      if(options.flightId)Object.assign(active,{flightId:options.flightId,startIndex:options.guidanceIndex,endIndex:options.endIndex});
+      startCameraActivity(active);
+      return active.sdk.Sweep.moveTo(id, options);
+    }, run, !!options.flightId && !!playbackPoseSub && window.WF?.building?.slug==="uncc-main-campus"));
   }
   function timedFacing(i, run) {
     return withCameraActivity(run, active => playbackPhase(180, () => faceAlongRoute(i, run, active), run));
@@ -2899,8 +2891,7 @@ function wfDbg(level, source, message, meta) {
   function poiFacingRotation(rotation) {
     if (!rotation || !Number.isFinite(rotation.x) || !Number.isFinite(rotation.y)) return null;
     // POI viewpoints are authored at different camera heights and often carry
-    // a stale pitch from the capture. Keep the horizontal heading, but level
-    // the arrival camera so the place is framed instead of the ceiling/floor.
+    // a stale pitch from the capture. Keep map-only framing level.
     return {x:0, y:rotation.y};
   }
 
@@ -3605,52 +3596,67 @@ function wfDbg(level, source, message, meta) {
     return run == null || playbackCurrent(run);
   }
 
-  async function faceNavmeDestination(i, current = () => true, showPlace = false) {
+  function arrivalRotation(pose, target, view, sameScan) {
+    const {position,rotation}=view || {};
+    const level=target && poiFacingRotation(facingRotationNavme(pose.position,target));
+    if(!position || !Number.isFinite(rotation?.yaw) || !Number.isFinite(rotation.pitch))return level;
+    // A saved shot can centre a sign. Keep the entrance near eye level.
+    const pitch=Math.abs(rotation.pitch)<=45 ? Math.max(-6,Math.min(6,rotation.pitch)) : 0;
+    if(sameScan)return {x:pitch,y:rotation.yaw};
+    if(!target)return null;
+
+    // Estimate subject depth by projecting the map pin onto the saved sightline.
+    // The pin is on the floor, so derive elevation from the authored pitch
+    // relative to eye level, not the SDK's walking height.
+    const rad=Math.PI/180;
+    const dx=-Math.sin(rotation.yaw*rad), dz=-Math.cos(rotation.yaw*rad);
+    const depth=(target.x-position.x)*dx+(target.z-position.z)*dz;
+    if(!(depth>0))return level;
+    const subject={x:position.x+depth*dx,z:position.z+depth*dz,
+      y:pose.position.y+depth*Math.tan(pitch*rad)};
+    // Ignore stale captures that would point away from the destination.
+    if((subject.x-pose.position.x)*(target.x-pose.position.x)+
+       (subject.z-pose.position.z)*(target.z-pose.position.z)<=0)return level;
+    const facing=facingRotationNavme(pose.position,subject);
+    if(!facing || !Number.isFinite(facing.x))return level;
+    return {x:Math.max(-6,Math.min(6,facing.x)),y:facing.y};
+  }
+
+  async function faceNavmeDestination(i, current = () => true) {
     if (!navmeTourUrl || i !== sweepIds.length - 1) return;
     const sdk = mpSdk;
     if(!sdk?.Camera || !current())return;
     const pose = await sdk.Camera.getPose().catch(() => null);
     if(sdk!==mpSdk || !current() || !pose?.position)return;
-    // A mesh route ends on the walkable path, sometimes beside a wall or
-    // beyond the entrance. Only a completed preview can show the authored
-    // place panorama. Manual navigation stays at the actual route endpoint.
+    // Stay at the final walking scan, even when the photo was taken elsewhere.
     const destinationView = routeDestinationPoiId == null ? null : savedPoiViews.get(String(routeDestinationPoiId));
-    const position=destinationView?.position, rotation=destinationView?.rotation;
-    const arrivedScan=destinationView && savedScan(await rtReadSweeps(sdk),destinationView.sweepId);
+    const view=destinationView?.modelId===modelId ? destinationView : null;
+    const position=view?.position;
+    const arrivedScan=view && savedScan(await rtReadSweeps(sdk),view.sweepId);
     if(sdk!==mpSdk || !current())return;
-    const savedFacing=destinationView?.modelId===modelId && Number.isFinite(rotation?.pitch) &&
-      Number.isFinite(rotation?.yaw) ? {x:Math.abs(rotation.pitch)<=30?rotation.pitch:0,y:rotation.yaw} : null;
-    if(showPlace && destinationView?.authored && savedFacing && arrivedScan &&
-        String(pose.sweep)!==arrivedScan.sid && !window.UnccScanExclusions?.blocksRouteId(arrivedScan.sid)){
-      try {
-        await sdk.Sweep.moveTo(arrivedScan.sid,{
-          transition:matchMedia('(prefers-reduced-motion: reduce)').matches?'instant':'fade',
-          transitionTime:450, rotation:savedFacing, zoom:Math.max(72,pose.hfov||0)
-        });
-        return;
-      } catch(e) {
-        if(sdk!==mpSdk || !current())return;
-        console.warn("NavMe destination panorama unavailable",e);
+    const sameScan=arrivedScan ? String(pose.sweep)===String(arrivedScan.sid) :
+      position && Math.hypot(pose.position.x-position.x,pose.position.y-position.y,pose.position.z-position.z)<.75;
+    const target=routeHasLookTarget && routeDest ? modelToSdk(routeDest) : null;
+    const wall=target && routeDest.frontage;
+    const facing=arrivalRotation(pose,target,view,sameScan);
+    if(wall && facing){
+      const dx=pose.position.x-wall.x,dz=pose.position.z-wall.z;
+      const along=dx*wall.nx+dz*wall.nz,side=dx*wall.nz-dz*wall.nx;
+      if(along>1 && Math.abs(side)<along*.6){
+        // A different scan cannot reuse the photographer's composition.
+        // Look squarely at the wall. At the authored position retain the
+        // centre of the shot, limiting how far it can pull us off-axis.
+        const correction=sameScan ? Math.max(-10,Math.min(10,Math.atan2(side,along)*180/Math.PI)) : 0;
+        facing.y=wall.angle+correction;
+        // The arrival controls cover the lower part of a portrait viewport.
+        facing.x=window.innerHeight>window.innerWidth ? -10 : 0;
       }
     }
-    // The phone walkthrough starts at 2x. Leave enough context around the
-    // entrance when the arrival controls cover the lower part of the photo.
-    if(pose.hfov>0 && pose.hfov<72 && sdk.Camera.zoomTo){
-      try { await sdk.Camera.zoomTo(72); }
-      catch (e) { console.warn("NavMe arrival zoom failed",e); }
-      if(sdk!==mpSdk || !current())return;
-    }
-    if(savedFacing && position &&
-      (arrivedScan?String(pose.sweep)===arrivedScan.sid:Math.hypot(pose.position.x-position.x,pose.position.y-position.y,pose.position.z-position.z)<.75)){
-      await sdk.Camera.setRotation(savedFacing,{speed:450});
-      return;
-    }
-    if (!routeHasLookTarget || !routeDest) return;
-    const target = modelToSdk(routeDest);
-    if (!sdk?.Camera?.setRotation || !target) return;
-    const facing = poiFacingRotation(facingRotationNavme(pose.position, target));
-    if (!facing) return;
-    try { await sdk.Camera.setRotation(facing,{speed:450}); }
+    if (!sdk.Camera.setRotation || !facing) return;
+    // Open the field of view within the existing turn, never as a second move.
+    const options={speed:450};
+    if(pose.hfov>0 && pose.hfov<104)options.arrivalHfov=104;
+    try { await sdk.Camera.setRotation(facing,options); }
     catch (e) { console.warn("NavMe destination facing failed", e); }
   }
 
@@ -3659,7 +3665,6 @@ function wfDbg(level, source, message, meta) {
     options={...options,guidanceIndex:i};
     // During the preview introduction stepI already names the next stop.
     const from = options.fromIndex ?? (i === stepI && i > 0 && lastConfirmedSweep === sweepIds[i-1] ? i-1 : stepI);
-    // Mesh warnings inform scan selection only. Every selected leg uses the dolly.
     if(playing && previewBudget?.legs[i])options={...options,
       playbackRate:previewBudget.rate * previewSpeed,plannedVisits:previewBudget.legs[i].visits,nextPhoto:ids[i+1],previewFlightMs:previewBudget.legs[i].moveMs,previewTurnMs:previewBudget.legs[i].turnMs / previewSpeed};
     if (from === i) return options;
@@ -3795,7 +3800,7 @@ function wfDbg(level, source, message, meta) {
       else await faceNavmeNextStop(i+1);
     }
     if(navmeTourUrl && i===sweepIds.length-1){
-      if(run!=null)return playbackPhase(450,()=>faceNavmeDestination(i,()=>playbackCurrent(run),true),run);
+      if(run!=null)return playbackPhase(450,()=>faceNavmeDestination(i,()=>playbackCurrent(run)),run);
       await faceNavmeDestination(i);
     }
     return run==null || playbackCurrent(run);
@@ -3861,7 +3866,8 @@ function wfDbg(level, source, message, meta) {
       // Both renderers visit the same ordered stops selected from the route.
       for (let i=stepI; i<sweepIds.length; i++) {
         if (!(await waitForPlayback(run))) return;
-        const canGlide=navmeTourUrl && previewBudget && mpSdk.Sweep.controlFlight;
+        const canGlide=navmeTourUrl && previewBudget && mpSdk.Sweep.controlFlight &&
+          !matchMedia('(prefers-reduced-motion: reduce)').matches;
         const end=canGlide?previewBudget.walkEnd(sweepIds,i):i;
         const useDolly=canGlide && (end>i || previewBudget.legs[i]?.liftPlan || previewBudget.legs[i]?.elevator);
         const ok = useDolly ? await glideThrough(i,end,run) : await moveTo(i,run);
@@ -4926,7 +4932,7 @@ function wfDbg(level, source, message, meta) {
       embed.searchParams.set("mode", "dollhouse");
       if(campus){
         embed.searchParams.set("basemap","esri");
-        embed.searchParams.set("v","rendered1");
+        embed.searchParams.set("v","framing1");
       }
       return embed.toString();
     })() : showcaseUrl(applicationKey, null, { nativeStartup });
@@ -5359,7 +5365,7 @@ function wfDbg(level, source, message, meta) {
   function rememberSavedPoiView(poi, saved, activeModel) {
     if (!poi || !saved || saved.model_id !== activeModel) return;
     const view = {
-      poiId: String(poi.id), modelId: saved.model_id, sweepId: String(saved.sweep_id), authored:true,
+      poiId: String(poi.id), modelId: saved.model_id, sweepId: String(saved.sweep_id),
       position: { ...saved.camera_position }, rotation: { ...saved.camera_rotation }
     };
     savedPoiViews.set(view.poiId, view);
@@ -5851,7 +5857,7 @@ function wfDbg(level, source, message, meta) {
       try {
         await mpSdk.Sweep.moveTo(id, legOptions);
       } catch (e1) {
-        if(navmeTourUrl || legOptions.liftRide)throw e1;
+        if(legOptions.liftRide)throw e1;
         await mpSdk.Sweep.moveTo(id, { transition: (tr && tr.FLY) || "transition.fly", transitionTime: tFly });
       }
     } catch (e2) {

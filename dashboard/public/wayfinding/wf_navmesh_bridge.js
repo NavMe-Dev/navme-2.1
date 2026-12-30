@@ -15,14 +15,13 @@
   // so attaching here would be silently overwritten.
   var WF = window.WFNav = window.WFNav || {};
   var cfg = null;          // { floors:[{id,label,elevation}], modelToLL(x,y) }
-  const entrances={"23527c94-d87d-44a6-a87f-a79bb5314261":{"x":177.5,"y":0.4,"z":-6.6},"triple-uncc-lift-ramp-50":{"x":178.2,"y":0.4,"z":-21.4}};
   var ready = false;
   let activeMeshKey;
   function meshKey(slug,profile,url,info){
     return JSON.stringify([slug,profile,url,info.revision??null]);
   }
   function routeKey(key,from,to){
-    return JSON.stringify([key,from.x,from.y,from.z,to.x,to.y,to.z]);
+    return JSON.stringify([key,from.x,from.y,from.z,from.expected,to.x,to.y,to.z,to.expected,to.frontage]);
   }
   var profile = 'default';
   var elevatorLinks = [];
@@ -115,7 +114,7 @@
     if(workerFailed || typeof Worker==='undefined')return null;
     try{
       if(!estimateWorker){
-        estimateWorker=new Worker(new URL('wf_navmesh_estimate_worker.js?v=center1',document.baseURI));
+        estimateWorker=new Worker(new URL('wf_navmesh_estimate_worker.js?v=front1',document.baseURI));
         estimateWorker.onmessage=({data})=>{const job=workerJobs.get(data.id);if(!job)return;clearTimeout(job.timer);workerJobs.delete(data.id);data.error?job.reject(new Error(data.error)):job.resolve(data.result);};
         estimateWorker.onerror=()=>stopWorker(new Error('Route comparison worker unavailable'));
       }
@@ -140,7 +139,6 @@
     return {total_m:estimate.total_m,time_s:estimate.time_s};
   }
   WF.estimateProfile = function (slug, from, to, requested, fromId, toId) {
-    from=entrances[fromId]??from;to=entrances[toId]??to;
     const corridor=null;
 
     // Re-resolve the uploaded mesh on every comparison; uploads replace its URL.
@@ -172,7 +170,6 @@
    * Returns the viewer-shaped result plus `steps` (turn-by-turn) and the raw `path`.
    */
   WF.routeNavmesh = function (from, to, fromId, toId) {
-    from=entrances[fromId]??from;to=entrances[toId]??to;
     if (!ready) return null;
     const prepared=estimateCache.get(routeKey(activeMeshKey,from,to))?.route;
     // Guidance and image annotations can mutate their copy of the path.

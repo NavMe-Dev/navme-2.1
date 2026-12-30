@@ -2,12 +2,26 @@
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import {gunzipSync} from 'node:zlib';
+import {frontage} from '../public/wayfinding/frontage.js';
 import {decodeFloor} from '../public/wayfinding/navme-campus/floor-stack.js';
 import {interiorLayout,mapFloors,placeBadge,previewInterior} from '../public/wayfinding/navme-campus/stack-layout.js';
 import {frameCampusMap} from '../public/wayfinding/navme-campus/campus-geometry.js';
 import * as T from '../public/wayfinding/navme-campus/vendor/three.module.min.js';
 const dir=new URL('../public/wayfinding/navme-campus/floors/',import.meta.url);
 const catalog=JSON.parse(fs.readFileSync(new URL('catalog.json',dir)));
+
+test('oblique photos of adjacent shops resolve to the same physical wall direction',()=>{
+  const bytes=Uint8Array.from(gunzipSync(fs.readFileSync(new URL('L1.bin',dir)))).buffer;
+  const {center}=catalog['Student-Union'];
+  for(const [x,z,cx,cz,yaw] of [[179.8464,-2.7561,182.6523,-4.1521,121.0275],
+    [174.0427,-8.0013,172.519,-14.7422,159.3301]]){
+    const view={camera_position:{x:cx,z:cz},camera_rotation:{yaw}};
+    const wall=frontage(bytes,center,{x,z},view);
+    assert.ok(Math.abs(wall.angle-135)<4);
+    assert.ok(Math.abs(Math.hypot(wall.nx,wall.nz)-1)<1e-6);
+    assert.equal(frontage(bytes,center,{x:x+2000,z},view),null);
+  }
+});
 
 test('wayfinding shows three Union levels and preserves physical height differences',()=>{
   const union=interiorLayout('Student-Union',catalog['Student-Union']);
