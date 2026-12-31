@@ -1,5 +1,6 @@
 import * as T from './vendor/three.module.min.js';
-import {loadFloor,insetVisibility,warmRegistration} from './floor-cloud.js?v=finishes3';
+import {drawPosition,followInset} from './navigation-heading.js';
+import {loadFloor,insetVisibility,warmRegistration} from './floor-cloud.js?v=tiles1';
 import {containsPoint} from './stack-layout.js';
 import {campusFloor,floorIndex,projectTravel,splitRoute,stackHeight,visitAt} from './indoor-route.js?v=cutaway1';
 
@@ -235,12 +236,7 @@ export function createLiveStack(host,renderer,campus=null){
       canvas.width=Math.round(w*scale);canvas.height=Math.round(h*scale);
       ctx.setTransform(scale,0,0,scale,0,0);
       const bounds=(level.rings||b.rings).flat().map(([x,z])=>V(b.center[0]+x,b.center[1]-z,base));
-      const area=mini?{...r,height:r.height-12}:r;
-      const leg=current.points.filter(p=>floorIndex(b,p.z)===selected);
-      // Hold the inset steady on the whole leg. Only the small cursor overlay
-      // moves between stops, so the GPU can reuse the completed cloud frame.
-      const focus=mini&&leg.length?leg.map(p=>V(p.x,p.y,base)):bounds;
-      campus.fit(focus,area,{tight:true,heading:0,tilt:.0001,padding:mini?12:Math.min(36,r.width*.07)});
+      if(!mini||!pose)campus.fit(bounds,r,{tight:true,heading:0,tilt:.0001,padding:mini?12:Math.min(36,r.width*.07)});
       group.userData.view=null;refit=false;
     }
     layout={project(p){
@@ -248,9 +244,10 @@ export function createLiveStack(host,renderer,campus=null){
       return [(1+q.x)*w/2,(1-q.y)*h/2];
     }};
     const layer=group.userData.layer;
-    if(layer==='cloud'&&group.userData.view!==mini){
-      group.userData.view=mini;
-      insetVisibility(group,cam,renderer,mini,invalidate);
+    const fixedInset=mini&&!pose;
+    if(layer==='cloud'&&group.userData.view!==fixedInset){
+      group.userData.view=fixedInset;
+      insetVisibility(group,cam,renderer,fixedInset,invalidate);
     }
     scene.visible=layer!=='loading';
     campus.open(scene.visible?b.name:null);
@@ -392,15 +389,11 @@ export function createLiveStack(host,renderer,campus=null){
     else doorway(path[0],'Enter');
     if(current.end===routeEnd)dot(path.at(-1),7,'#fb4566');
     else doorway(path.at(-1),'Exit');
-    if(cursor){
-      dot(cursor.point,9,'#1452d4');
-      if(visible(cursor.point)){
-        const [x,y]=layout.project(cursor.point);
-        const next=dots.find((d,i)=>path[i].at>cursor.at&&Math.hypot(d[0]-x,d[1]-y)>3);
-        ctx.save();ctx.translate(x,y);
-        if(next)ctx.rotate(Math.atan2(next[1]-y,next[0]-x)+Math.PI/2);
-        ctx.fillStyle='#fff';ctx.beginPath();ctx.moveTo(0,-5);ctx.lineTo(-4,4);ctx.lineTo(0,2);ctx.lineTo(4,4);ctx.fill();ctx.restore();
-      }
+    if(cursor&&visible(cursor.point)){
+      const point=pose||cursor.point;
+      const [x,y]=layout.project(point);
+      const next=!pose&&dots.find((d,i)=>path[i].at>cursor.at&&Math.hypot(d[0]-x,d[1]-y)>3);
+      drawPosition(ctx,point,layout.project,compact,next);
     }
   }
   return {
@@ -426,11 +419,12 @@ export function createLiveStack(host,renderer,campus=null){
     follow(p){
       if(!p||!path.length)return false;
       if(p.x!==pose?.x||p.y!==pose?.y||p.z!==pose?.z){
-        pose={x:p.x,y:p.y,z:p.z};
+        if(!pose)invalidate();
+        pose=p;
         const old=cursor;cursor=projectTravel(path,p);
         if(visitAt(visits,path,old)!==visitAt(visits,path,cursor)){forced=null;disabled=false}
         update();
-      }
+      }else if(p.yaw!==pose.yaw){pose=p;paint=true}
       return !!current&&current.key===loadedKey;
     },
     frame(viewport){
@@ -445,6 +439,7 @@ export function createLiveStack(host,renderer,campus=null){
         const refresh=dirty;
         if(campus){
           if(dirty)fitCampus(catalog[current.key],r,w,h);
+          if(host.classList.contains('preview-inset'))followInset(cam,campus.ctl,pose,campus.ground+1.9);
           cam.updateMatrixWorld();
           const key=cam.matrixWorld.elements.join(',');
           if(key!==lastCamera){lastCamera=key;paint=true}

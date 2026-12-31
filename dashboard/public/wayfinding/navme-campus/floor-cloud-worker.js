@@ -1,22 +1,35 @@
 // The map consumes the same packed local samples as the standalone viewer.
 // Keep the coordinates quantized through upload. The GPU applies scale and origin.
-export function unpackCloud(buffer,n){
+export function unpackCloud(buffer,n,tileSize=0){
   if(buffer.byteLength!==n*10)throw Error('Incomplete point cloud');
   const words=new Uint16Array(buffer),bytes=new Uint8Array(buffer);
   const xyz=new Uint16Array(3*n),rgba=new Uint8Array(4*n);
-  for(let i=0;i<n;i++){
-    xyz[3*i]=words[5*i];xyz[3*i+1]=words[5*i+1];xyz[3*i+2]=words[5*i+2];
-    rgba[4*i]=bytes[10*i+6];rgba[4*i+1]=bytes[10*i+7];
-    rgba[4*i+2]=bytes[10*i+8];rgba[4*i+3]=bytes[10*i+9];
+  // Group samples while unpacking, so a rotating inset can cull whole
+  // tiles without rebuilding a visibility mask or copying the floor again.
+  const side=tileSize?Math.ceil(65536/tileSize):1;
+  const cell=i=>Math.floor(words[5*i]/tileSize)+side*Math.floor(words[5*i+2]/tileSize);
+  const ends=new Uint32Array(side*side);
+  if(tileSize){
+    for(let i=0;i<n;i++)ends[cell(i)]++;
+    let start=0;
+    for(let k=0;k<ends.length;k++){
+      const count=ends[k];ends[k]=start;start+=count;
+    }
   }
-  return {xyz,rgba};
+  for(let i=0;i<n;i++){
+    const j=tileSize?ends[cell(i)]++:i;
+    xyz[3*j]=words[5*i];xyz[3*j+1]=words[5*i+1];xyz[3*j+2]=words[5*i+2];
+    rgba[4*j]=bytes[10*i+6];rgba[4*j+1]=bytes[10*i+7];
+    rgba[4*j+2]=bytes[10*i+8];rgba[4*j+3]=bytes[10*i+9];
+  }
+  return tileSize?{xyz,rgba,ends}:{xyz,rgba};
 }
 export function unpackMesh(buffer){
   const [n,len]=new Uint32Array(buffer,0,2),start=8+4*len;
   if(!n||len%3||buffer.byteLength!==start+n*9)throw Error('Incomplete floor mesh');
   return {index:new Uint32Array(buffer,8,len),xyz:new Int16Array(buffer,start,3*n),rgb:new Uint8Array(buffer,start+6*n)};
 }
-// The inset has a fixed north-up camera and opaque round splats. Run a
+// For a stationary inset with opaque round splats, run a
 // depth pass over every original sample at the actual framebuffer resolution.
 // Return source indices so color, size and shading still use the real samples.
 export function visiblePoints({xyz,m,width,height,scalePx}){
@@ -64,7 +77,7 @@ export async function decode(job,signal){
   const response=await fetch(url,{signal,priority:'low'});
   if(!response.ok)throw Error('Missing scan '+url);
   const data=await new Response(response.body.pipeThrough(new DecompressionStream('gzip'))).arrayBuffer();
-  return n?unpackCloud(data,n):unpackMesh(data);
+  return n?unpackCloud(data,n,job.tileSize):unpackMesh(data);
 }
 if(typeof WorkerGlobalScope!=='undefined'&&self instanceof WorkerGlobalScope){
   self.onmessage=async({data})=>{

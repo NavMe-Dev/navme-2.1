@@ -1,5 +1,6 @@
 import * as THREE from './vendor/three.module.min.js';
 import {frameCampusOverview} from './campus-geometry.js';
+import {drawPosition,followInset} from './navigation-heading.js';
 
 export function createOverheadRoute(host,camera,controls,planeZ){
   const layer=document.createElement('canvas');
@@ -52,8 +53,10 @@ export function createOverheadRoute(host,camera,controls,planeZ){
 
   function follow(point){
     if(layer.hidden || !point || !Number.isFinite(point.x)||!Number.isFinite(point.y))return;
-    if(cursor?.x===point.x && cursor?.y===point.y)return;
-    cursor={x:point.x,y:point.y,z:point.z};
+    const moved=cursor?.x!==point.x||cursor?.y!==point.y;
+    if(!moved && cursor?.yaw===point.yaw)return;
+    cursor=point;
+    if(!moved||host.classList.contains('preview-inset'))return;
     controls.target.set(point.x,point.y,planeZ);
     camera.position.set(point.x,point.y-.01,planeZ+Math.max(45,Math.min(105,total*.4))/Math.min(1,camera.aspect));
     controls.update();
@@ -62,8 +65,10 @@ export function createOverheadRoute(host,camera,controls,planeZ){
     if(layer.hidden)return;
     const w=host.clientWidth,h=host.clientHeight;
     if(!w||!h)return;
+    const mini=host.classList.contains('preview-inset');
+    if(mini)followInset(camera,controls,cursor,planeZ);
     camera.updateMatrixWorld();
-    const key=[w,h,...camera.matrixWorld.elements,camera.fov,cursor?.x,cursor?.y].join(',');
+    const key=[w,h,...camera.matrixWorld.elements,camera.fov,cursor?.x,cursor?.y,cursor?.yaw].join(',');
     if(lastView===key)return;lastView=key;
     const scale=Math.min(devicePixelRatio||1,2);
     if(layer.width!==Math.round(w*scale)||layer.height!==Math.round(h*scale)){
@@ -74,7 +79,6 @@ export function createOverheadRoute(host,camera,controls,planeZ){
     ctx.lineJoin='round';ctx.lineCap='round';
     const path=points.map(screen);
     const narrow = w < 500;
-    const mini=host.classList.contains('preview-inset');
     const routeWidth = mini?3:narrow ? 8 : 9;
     // The darker casing separates the blue line from light roofs and dark imagery.
     ctx.beginPath();
@@ -142,7 +146,7 @@ export function createOverheadRoute(host,camera,controls,planeZ){
         dot(s,here?11:9,visited?'#087f5b':here?'#1967da':'#ffffff',visited?'✓':here?'●':null);
         if(!visited&&!here){const [x,y]=screen(s);ctx.strokeStyle='#1556ac';ctx.lineWidth=2;ctx.stroke();ctx.fillStyle='#1556ac';ctx.font='bold 11px system-ui';ctx.textAlign='center';ctx.textBaseline='middle';ctx.fillText(String(i+1),x,y);}
       });
-      if(!progress.finished && progress.stops[progress.index])dot(progress.stops[progress.index],7,'#1967da','●');
+      if(!cursor&&!progress.finished && progress.stops[progress.index])dot(progress.stops[progress.index],7,'#1967da','●');
       // Compact, non-interactive key: symbols communicate status without color alone.
       // Leave the lower right corner free for the panorama button.
       const mobile=w<500,width=Math.min(w-(mobile?80:24),310),x=mobile?10:(w-width)/2,y=h-54;
@@ -151,7 +155,7 @@ export function createOverheadRoute(host,camera,controls,planeZ){
       [['✓ Visited','#087f5b'],['● You are here','#1967da'],['○ Upcoming','#374151']].forEach(([label,color],i)=>{ctx.fillStyle=color;ctx.fillText(label,x+width*(i+.5)/3,y+18);});
       layer.setAttribute('aria-label',`${progress.finished?positions.length:instructionScans.filter(n=>n<=progress.index+1e-6).length} instruction points passed. Current section ${currentInstruction+1} of ${positions.length}.`);
     }
-    if(cursor&&(!progress||progress.scanPath||mini))dot(cursor,mini?5:7,'#00875a');
+    if(cursor)drawPosition(ctx,cursor,screen,mini);
   }
   return {set,setProgress,follow,frame,get active(){return !layer.hidden;}};
 }

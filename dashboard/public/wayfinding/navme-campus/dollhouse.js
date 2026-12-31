@@ -2,13 +2,13 @@
 // ceiling cut, scan floor texture + architectural plan lines underneath, progressive chunk loading,
 // decluttered room labels, clickable sweep markers and tags. Falls back to legacy dollhouse.bin if dh2.json is missing.
 import * as THREE from './vendor/three.module.min.js';
-import {createOverheadRoute} from './overhead-route.js?v=cutaway1';
+import {createOverheadRoute} from './overhead-route.js?v=heading1';
 import {addEsriOverview} from './esri-overview.js?v=cutaway1';
 import {frameCampusOverview,frameMarkersInViewport,frameCampusMap,frameCampusHome} from './campus-geometry.js?v=campus-fit3';
 import {groupMapPoints} from './marker-groups.js';
 import {createPinCluster} from './pin-cluster.js';
 import {loadCampusOverview} from './campus-overview.js';
-import {createLiveStack} from './live-stack.js?v=finishes3';
+import {createLiveStack} from './live-stack.js?v=heading1';
 import {OrbitControls} from './vendor/OrbitControls.js';
 async function inflate(buf){const ds=new DecompressionStream('deflate');return new Uint8Array(await new Response(new Blob([buf]).stream().pipeThrough(ds)).arrayBuffer());}
 const VS=`uniform float uSize,uScale,uCut,uFloor,uMin,uMax;uniform int uTrimN;uniform vec3 uTMin[32];uniform vec3 uTMax[32];attribute vec3 nrm;varying vec3 vC;
@@ -672,7 +672,9 @@ export async function createDollhouse(host,{assetUrl,M,S,ROOMS,PLAN,onSweep,onTa
     if(!flying&&indoor?.frame(markerViewport))lastKey='';
     if(!host.dataset.indoor)overhead?.frame();
     const tilesChanged=updateSatellite?.();
-    const key=cam.position.toArray().map(v=>v.toFixed(2)).join()+labelsOn;const changed=key!==lastKey;
+    const key=cam.position.toArray().map(v=>v.toFixed(2)).join()+labelsOn+
+      (host.classList.contains('preview-inset')?cam.quaternion.toArray().map(v=>v.toFixed(5)).join():'');
+    const changed=key!==lastKey;
     const now=performance.now();
     if(!satellite || changed || tilesChanged || flying || (!host.dataset.indoor && now-lastSatellitePaint>=1000)){
       renderer.render(scene,cam);lastSatellitePaint=now;

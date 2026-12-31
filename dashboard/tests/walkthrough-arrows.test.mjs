@@ -5,9 +5,32 @@ import vm from 'node:vm';
 
 const source=readFileSync(new URL('../public/wayfinding/navme-campus/player.js',import.meta.url),'utf8');
 const context=vm.createContext({window:{}});
-vm.runInContext(source.slice(source.indexOf('function breadcrumbPath('),source.indexOf('// Project a subdivided floor image')),context);
+vm.runInContext(source.slice(source.indexOf('function breadcrumbPath('),source.indexOf('const breadcrumbIcons=')),context);
 const scan=(x,y=0,z=1.5)=>({x,y,z});
 const phone={F:[1,0,0],H:844,f:220};
+test('walkthrough icons stay readable, separated and above the controls on resize',()=>{
+  for(const [W,H,top,inset] of [[320,568,137,127],[390,844,118,124],[667,375,106,101],[1366,768,0,0]]){
+    const path=context.breadcrumbPath([scan(0),scan(5)],{from:0,to:1,top,inset});
+    const view={...phone,W,H,R:[0,-1,0]};
+    for(const y of [0,H/2,H*2]){
+      const [near,far]=context.breadcrumbLayout(path,view,[{q:[W/2,y]},{q:[W/2,y]}]);
+      assert.ok(near.size>=(W>1000?75:50));
+      assert.ok(far.size>=40);
+      assert.ok(near.y+near.size/2<H-inset);
+      assert.ok(far.y-far.size/2>top);
+      assert.ok(near.y-far.y>=(near.size+far.size)*.79/2);
+      assert.equal(near.angle,0);
+    }
+  }
+});
+
+test('when the next scan is offscreen, keep a turn cue above the bar',()=>{
+  const path=context.breadcrumbPath([scan(0),scan(0,-2)],{from:0,to:1,inset:125});
+  const icons=context.breadcrumbLayout(path,{...phone,W:375,R:[0,-1,0]},[]);
+  assert.equal(icons.length,1);
+  assert.equal(icons[0].angle,Math.PI/2);
+  assert.ok(icons[0].y+icons[0].size/2<phone.H-path.inset);
+});
 function arrows(scans,view=phone,inset=0){
   const path=context.breadcrumbPath(scans,{from:'0',ahead:scans.slice(1).map((_,i)=>String(i+1)),inset});
   return path ? context.breadcrumbFootprints(path,0,view) : [];

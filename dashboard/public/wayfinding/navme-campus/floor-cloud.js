@@ -1,6 +1,6 @@
 import * as T from './vendor/three.module.min.js';
 import {addTexturedFloor} from '../../campus-model/plan-geometry.js?v=finishes3';
-import {decode} from './floor-cloud-worker.js';
+import {decode} from './floor-cloud-worker.js?v=tiles1';
 
 const root=new URL('../../campus-model/',import.meta.url);
 const local=file=>new URL(file,import.meta.url).href;
@@ -30,7 +30,7 @@ export function warmRegistration(level){
 // One request at a time. A floor change cancels both network and decompression.
 function decoder(signal){
   let worker;
-  try{worker=new Worker(new URL('./floor-cloud-worker.js',import.meta.url),{type:'module'})}catch{}
+  try{worker=new Worker(new URL('./floor-cloud-worker.js?v=tiles1',import.meta.url),{type:'module'})}catch{}
   const close=()=>{worker?.terminate();worker=null};
   signal.addEventListener('abort',close,{once:true});
   async function next(job){
@@ -47,7 +47,12 @@ function decoder(signal){
         signal.removeEventListener('abort',cancel);close();
         resolve(decode(job,signal));
       };
-      worker.postMessage(job);
+      // A tile can be a small view into a multi-megabyte chunk. Transfer
+      // only its samples and keep the originals available for free rotation.
+      if(job.m){
+        const xyz=job.xyz.slice(),rgba=job.rgba.slice();
+        worker.postMessage({...job,xyz,rgba},[xyz.buffer,rgba.buffer]);
+      }else worker.postMessage(job);
     });
   }
   return {next,close};
@@ -183,21 +188,28 @@ export async function loadFloor(level,group,renderer,signal,changed){
       state.compact?.forEach(g=>g.dispose());
       if(state.full)cloud.children.forEach((points,i)=>{points.geometry=state.full[i]});
     },{once:true});
+    const quantum=info.quantum||.002;
+    const tileSize=Math.max(1024,Math.round(16/quantum));
+    const setPointScale=(r,s,camera)=>{
+      cloud.userData.drawn=true;
+      mat.uniforms.scalePx.value=.96*info.spacing*r.domElement.height*camera.projectionMatrix.elements[5];
+    };
     try{
       for(const {file,n} of info.chunks){
-        const {xyz,rgba}=await reader.next({url:new URL(file,base).href,n});
+        const {xyz,rgba,ends}=await reader.next({url:new URL(file,base).href,n,tileSize});
         signal.throwIfAborted();
-        const geo=new T.BufferGeometry();
-        geo.setAttribute('position',new T.BufferAttribute(xyz,3));
-        geo.setAttribute('rgba',new T.BufferAttribute(rgba,4,true));
-        const points=new T.Points(geo,mat);
-        points.position.fromArray(origin);points.scale.setScalar(info.quantum||.002);
-        points.frustumCulled=false;
-        points.onBeforeRender=(r,s,camera)=>{
-          cloud.userData.drawn=true;
-          mat.uniforms.scalePx.value=.96*info.spacing*r.domElement.height*camera.projectionMatrix.elements[5];
-        };
-        cloud.add(points);
+        let start=0;
+        for(const end of ends){
+          if(end===start)continue;
+          const geo=new T.BufferGeometry();
+          geo.setAttribute('position',new T.BufferAttribute(xyz.subarray(start*3,end*3),3));
+          geo.setAttribute('rgba',new T.BufferAttribute(rgba.subarray(start*4,end*4),4,true));
+          const points=new T.Points(geo,mat);
+          points.position.fromArray(origin);points.scale.setScalar(quantum);
+          points.onBeforeRender=setPointScale;
+          cloud.add(points);
+          start=end;
+        }
       }
     }finally{
       await Promise.all([walls,image]);

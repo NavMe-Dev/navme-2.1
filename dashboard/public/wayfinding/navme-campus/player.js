@@ -175,10 +175,11 @@ function breadcrumbPath(scans,leg){
     }
     start=end;
   }
-  return total>=.8 ? {from,segments,total,inset:leg.inset||0} : null;
+  return total>.05 ? {from,segments,total,inset:leg.inset||0,top:leg.top||0} : null;
 }
 window.navmeWalkthroughBreadcrumbs=leg=>{
   breadcrumbLeg=breadcrumbPath(S,leg);
+  if(!breadcrumbLeg)renderBreadcrumbs();
   dirty=true;
 };
 
@@ -207,32 +208,85 @@ function breadcrumbFootprints(path,floor,B){
   });
 }
 
-// Project a subdivided floor image, rather than stretching three corners of a
-// screen-space rectangle. Its top edge (arrow tip) is always the forward edge.
-function drawFloorBreadcrumb(point,forward,right,half,B){
-  if(!breadcrumbLogo.complete||!breadcrumbLogo.naturalWidth)return;
-  const grid=4,points=[];
-  for(let v=0;v<=grid;v++)for(let u=0;u<=grid;u++){
-    const q=project(add(point,add(mul(right,(u/grid*2-1)*half),mul(forward,(1-v/grid*2)*half))),B);
-    if(!q)return;
-    points.push(q);
+// Keep two readable direction cues in the uncovered part of the panorama.
+// Use the measured floor projections for placement, but give the icons a
+// screen-space size so long, shallow camera angles cannot flatten the logo.
+function breadcrumbLayout(path,B,projected){
+  const {W,H}=B;
+  const top=Math.max(0,path.top||0)+12,bottom=H-path.inset-18;
+  const room=bottom-top;
+  if(room<24||W<36)return [];
+  const size=Math.min(Math.max(50,Math.min(W*.145,H*.105)),88,room*.49,W*.34);
+  const pad=size*.54;
+  const minY=top+pad,maxY=bottom-pad;
+  const clamp=(n,a,b)=>Math.max(a,Math.min(b,n));
+  const sep=size*.86;
+  const pair=[];
+  for(let i=0;i<2;i++){
+    const slot=projected[i],forward=slot?.forward||path.segments[0].forward;
+    const right=forward[0]*B.R[0]+forward[1]*B.R[1];
+    const ahead=forward[0]*B.F[0]+forward[1]*B.F[1];
+    const angle=Math.atan2(right,ahead);
+    // Looking away from the next leg, keep a single turn cue above the
+    // controls instead of projecting a floor marker behind the viewer.
+    const visible=slot?.q&&slot.q[0]>=0&&slot.q[0]<=W;
+    if(!visible&&i)break;
+    const x=clamp(visible?slot.q[0]:W*(.5+.28*Math.sin(angle)),pad,W-pad);
+    const y=clamp(visible?slot.q[1]:maxY,minY,maxY);
+    pair.push({x,y,angle,size:i?size*.81:size});
   }
-  function triangle(ids,uv){
-    const [a,b,c]=ids.map(i=>points[i]),[[u0,v0],[u1,v1],[u2,v2]]=uv;
-    const det=(u1-u0)*(v2-v0)-(u2-u0)*(v1-v0);
-    const ax=((b[0]-a[0])*(v2-v0)-(c[0]-a[0])*(v1-v0))/det;
-    const ay=((b[1]-a[1])*(v2-v0)-(c[1]-a[1])*(v1-v0))/det;
-    const bx=((c[0]-a[0])*(u1-u0)-(b[0]-a[0])*(u2-u0))/det;
-    const by=((c[1]-a[1])*(u1-u0)-(b[1]-a[1])*(u2-u0))/det;
-    ctx.save();ctx.beginPath();ctx.moveTo(a[0],a[1]);ctx.lineTo(b[0],b[1]);ctx.lineTo(c[0],c[1]);ctx.closePath();ctx.clip();
-    ctx.transform(ax,ay,bx,by,a[0]-ax*u0-bx*v0,a[1]-ay*u0-by*v0);
-    ctx.drawImage(breadcrumbLogo,0,0,1,1);ctx.restore();
+  if(pair.length===2){
+    const [a,b]=pair;
+    const dy=Math.sqrt(Math.max(0,sep*sep-(b.x-a.x)**2));
+    if(a.y-b.y<dy){
+      a.y=clamp((a.y+b.y+dy)/2,minY+dy,maxY);
+      b.y=a.y-dy;
+    }
   }
-  for(let v=0;v<grid;v++)for(let u=0;u<grid;u++){
-    const a=v*(grid+1)+u,b=a+1,c=a+grid+1,d=c+1;
-    triangle([a,b,c],[[u/grid,v/grid],[(u+1)/grid,v/grid],[u/grid,(v+1)/grid]]);
-    triangle([b,d,c],[[(u+1)/grid,v/grid],[(u+1)/grid,(v+1)/grid],[u/grid,(v+1)/grid]]);
+  return pair;
+}
+
+const breadcrumbIcons=[0,1].map(()=>{
+  const icon=new Image();
+  icon.alt='';icon.src=breadcrumbLogo.src;icon.hidden=true;
+  icon.className='walkthrough-arrow';
+  icon.style.cssText='position:absolute;left:0;top:0;z-index:6;pointer-events:none;object-fit:contain;filter:drop-shadow(0 1px 1px white) drop-shadow(0 -1px 1px white) drop-shadow(0 3px 4px #001b4599)';
+  $('#inside').append(icon);
+  return icon;
+});
+function renderBreadcrumbs(){
+  let icons=[];
+  if(breadcrumbLeg&&mode===MODES.INSIDE&&viewer&&cur>=0&&!panoramaInset){
+    const B=basis();
+    const projected=[];
+    const floor=scanRingHeight(S[breadcrumbLeg.from]);
+    const eye=surfacePose?.position;
+    if(eye){
+      const yaw=surfacePose.worldRotation.y*D2R,pitch=surfacePose.worldRotation.x*D2R;
+      B.F=[Math.cos(pitch)*Math.cos(yaw),-Math.cos(pitch)*Math.sin(yaw),Math.sin(pitch)];
+      B.R=[-Math.sin(yaw),-Math.cos(yaw),0];
+      B.U=cross(B.R,B.F);
+      B.f=B.W/2/Math.tan(surfacePose.hfov*D2R/2);
+    }
+    for(const {point,forward} of breadcrumbFootprints(breadcrumbLeg,floor,B)){
+      const v=sub(point,eye?[eye.x,eye.y,eye.z]:cam()),depth=dot(v,B.F);
+      let q=depth>.05?[B.W/2+B.f*dot(v,B.R)/depth,B.H/2-B.f*dot(v,B.U)/depth]:null;
+      if(q&&!eye){
+        const hit=raycast(norm(v),false);
+        if(hit&&(!hit.floor||Math.hypot(hit.position[0]-point[0],hit.position[1]-point[1])>.65))q=null;
+      }
+      projected.push({q,forward});
+    }
+    icons=breadcrumbLayout(breadcrumbLeg,B,projected);
   }
+  breadcrumbIcons.forEach((el,i)=>{
+    const icon=icons[i];
+    el.hidden=!icon;
+    if(!icon)return;
+    const {x,y,size,angle}=icon;
+    el.style.width=el.style.height=size+'px';
+    el.style.transform='translate3d('+(x-size/2)+'px,'+(y-size/2)+'px,0) scaleY(.79) rotate('+angle+'rad)';
+  });
 }
 
 const ringSamples=Array.from({length:41},(_,i)=>{
@@ -269,21 +323,6 @@ function drawOverlay(){
     ctx.lineWidth=2;ctx.strokeStyle=L.live?'#ffd54f':'#ffc107';ctx.setLineDash(L.live?[6,4]:[]);ctx.beginPath();ctx.moveTo(p[0],p[1]);ctx.lineTo(q[0],q[1]);ctx.stroke();ctx.setLineDash([]);
     for(const e of [p,q]){ctx.fillStyle='#ffc107';ctx.beginPath();ctx.arc(e[0],e[1],4,0,7);ctx.fill();}
     if(L.t){const mx=(p[0]+q[0])/2,my=(p[1]+q[1])/2,w=ctx.measureText(L.t).width+12;ctx.fillStyle='rgba(0,0,0,.75)';ctx.fillRect(mx-w/2,my-11,w,22);ctx.fillStyle='#ffc107';ctx.textAlign='center';ctx.textBaseline='middle';ctx.fillText(L.t,mx,my);}}
-  if(breadcrumbLeg && cur===breadcrumbLeg.from){
-    for(const footprint of breadcrumbFootprints(breadcrumbLeg,scanRingHeight(S[cur]),B)){
-      let {point,forward,right,half}=footprint;
-      // Use the current panorama's measured surface when available. Never lerp
-      // toward a distant floor height: that puts nearby arrows in mid-air.
-      const hit=raycast(norm(sub(point,cam())),false);
-      if(hit){
-        if(!hit.floor || Math.hypot(hit.position[0]-point[0],hit.position[1]-point[1])>.65)continue;
-        point=[...hit.position];point[2]+=.035;
-      }
-      const q=project(point,B);
-      if(!q||q[0]<0||q[0]>W||q[1]<0||q[1]>H-breadcrumbLeg.inset)continue;
-      drawFloorBreadcrumb(point,forward,right,half,B);
-    }
-  }
   // tag stems
   if(tagsVisible){for(const t of OB['tag.data'].get()){const s=tagScreen[t.id];if(!s||!s.vis)continue;ctx.lineWidth=1.5;ctx.strokeStyle='rgba(255,255,255,.85)';ctx.beginPath();ctx.moveTo(s.a[0],s.a[1]);ctx.lineTo(s.t[0],s.t[1]);ctx.stroke();ctx.fillStyle='#fff';ctx.beginPath();ctx.arc(s.a[0],s.a[1],2.5,0,7);ctx.fill();}}
   // Small rings at the actual neighbouring scan positions.
@@ -1117,6 +1156,7 @@ function showPanoramaInset(rect){
   if(!rect){
     if(!panoramaInset)return;
     panoramaInset='';
+    dirty=true;
     layer.classList.remove('panorama-inset');
     layer.style.removeProperty('--inset-transform');
     layer.style.removeProperty('--inset-clip');
@@ -1130,6 +1170,7 @@ function showPanoramaInset(rect){
   const key=[w,h,left,top,width,height].join(',');
   if(key===panoramaInset)return;
   panoramaInset=key;
+  dirty=true;
   const scale=Math.max(width/w,height/h);
   const x=Math.max(0,(w-width/scale)/2),y=Math.max(0,(h-height/scale)/2);
   layer.style.setProperty('--inset-transform',`translate(${left-x*scale}px,${top-y*scale}px) scale(${scale})`);
@@ -1234,7 +1275,7 @@ function ensureSurfaceTravel(){
 }
 function ensureDollhouse(){if(dh)return Promise.resolve(dh);if(dhLoading)return dhLoading;
   const dhFile=/^dh[2345]$/.test(Q.get('dh')||'')?Q.get('dh'):undefined;
-  dhLoading=import('./dollhouse.js?v=campus-floors1').then(mod=>mod.createDollhouse($('#dh'),{assetUrl:A,M,S,ROOMS,PLAN,dhFile,mobile:IS_MOBILE,touch:IS_TOUCH,onSweep:(id,info)=>enterWalkthroughFromDollhouse(id,Object.assign({source:'click'},info||{})),
+  dhLoading=import('./dollhouse.js?v=heading1').then(mod=>mod.createDollhouse($('#dh'),{assetUrl:A,M,S,ROOMS,PLAN,dhFile,mobile:IS_MOBILE,touch:IS_TOUCH,onSweep:(id,info)=>enterWalkthroughFromDollhouse(id,Object.assign({source:'click'},info||{})),
     onTag:(id,options)=>String(id).startsWith('category:overviewpoi:')?window.parent.dispatchEvent(new CustomEvent(options?.walkthrough?'navme-overview-walkthrough':'navme-overview-poi',{detail:String(id).slice(21)})):String(id).startsWith('category:')?emit('category.select',{id:String(id).slice(9)}):navigateTag(id),onTrimDrawn:b=>{trimAdd([Object.assign(b,{label:'Trim '+(OB['trim.data'].get().length+1)})]);}})).then(d=>{dh=d;d.setCurrent(cur);d.setTags(overviewMarkers||OB['tag.data'].get());d.setLabelsVisible(labelsVisible);
     d.setTrims(OB['trim.data'].get(),trimUI);$('#loading').style.display='none';return d;});
   return dhLoading;}
@@ -1450,14 +1491,17 @@ function loop(){requestAnimationFrame(loop);if(!viewer||cur<0)return;
     // Surface flight positions are optical centers. The floor catalog and
     // primary scan stops use the ground datum. Do not change the dolly pose.
     const eye=surfacePose?.position,scan=S[cur];
-    dh.followMap(eye?{x:eye.x,y:eye.y,z:eye.z-1.6}:scan.hasCapturePose?{x:scan.x,y:scan.y,z:scan.z-1.6}:scan);
+    const yaw=surfacePose?.worldRotation.y??worldYaw(viewer.getYaw(),cur);
+    const p=eye||scan;
+    dh.followMap({x:p.x,y:p.y,z:p.z-(eye||scan.hasCapturePose?1.6:0),yaw});
   }
+  if(surfacePose&&breadcrumbLeg)renderBreadcrumbs();
   if(surfacePose){const now=performance.now();if(now-lastSurfaceBroadcast>=(IS_MOBILE?100:50)){lastSurfaceBroadcast=now;OB['camera.pose'].set(surfacePose);emit('camera.move',surfacePose);}return;}
   const key=viewer.getYaw().toFixed(2)+':'+viewer.getPitch().toFixed(2)+':'+viewer.getHfov().toFixed(1)+':'+cur+':'+mode+':'+Boolean(pickingScan())+':'+(pickingScan()?window.frameElement.dataset.replacedScans+':'+window.frameElement.dataset.scanScope:'');
   if(key!==lastPose){lastPose=key;const s=S[cur];const pose={sweep:cur,mode,position:{x:s.x,y:s.y,z:s.z},rotation:{x:+viewer.getPitch().toFixed(2),y:+viewer.getYaw().toFixed(2)},worldRotation:{x:+viewer.getPitch().toFixed(2),y:+worldYaw(viewer.getYaw(),cur).toFixed(2)},hfov:+viewer.getHfov().toFixed(1)};
     OB['camera.pose'].set(pose);emit('camera.move',pose);dirty=true;wedgeUpdate(mini,2.2);if(mode===MODES.FLOORPLAN)wedgeUpdate(fpv,2.5);
     if(mouse&&!dragging&&mode===MODES.INSIDE)updateHover();}
-  if(dirty&&mode===MODES.INSIDE){dirty=false;layoutTags();drawOverlay();}}
+  if(dirty&&mode===MODES.INSIDE){dirty=false;layoutTags();drawOverlay();if(breadcrumbLeg)renderBreadcrumbs();}}
 
 /* ---------- boot ---------- */
 async function readJson(url) {

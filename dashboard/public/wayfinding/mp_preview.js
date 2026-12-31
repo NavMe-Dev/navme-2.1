@@ -432,23 +432,36 @@ function wfDbg(level, source, message, meta) {
     }catch{}
   }
   let walkthroughBreadcrumbsEnabled=false;
+  let arrowObserver=null;
   function updateWalkthroughArrows() {
     try{
       const frame=$("mpFrame"), player=frame?.contentWindow;
       if(!player?.navmeWalkthroughBreadcrumbs)return;
       if(!walkthroughBreadcrumbsEnabled || !document.body.classList.contains('nav') || stepI>=sweepIds.length-1){
+        arrowObserver?.disconnect();
+        arrowObserver=null;
         player.navmeWalkthroughBreadcrumbs(null);
         return;
       }
-      const view=frame.getBoundingClientRect(),bar=$("navBar")?.getBoundingClientRect();
+      const controls=$("navBar"),instructions=$("navBanner");
+      if(!arrowObserver && window.ResizeObserver){
+        arrowObserver=new ResizeObserver(updateWalkthroughArrows);
+        for(const el of [frame,controls,instructions])if(el)arrowObserver.observe(el);
+      }
+      const view=frame.getBoundingClientRect(),bar=controls?.getBoundingClientRect();
+      const banner=instructions?.getBoundingClientRect(),viewport=window.visualViewport;
       const center=view.left+view.width/2;
-      const inset=bar?.height && bar.left<center && center<bar.right ? Math.max(0,view.bottom-bar.top) : 0;
+      const coversCenter=rect=>rect?.height && rect.left<center && center<rect.right;
+      const bottom=viewport?viewport.offsetTop+viewport.height:window.innerHeight;
+      const inset=Math.max(0,view.bottom-Math.min(bottom,coversCenter(bar)?bar.top:bottom));
+      const top=Math.max(0,Math.max(viewport?.offsetTop||0,coversCenter(banner)?banner.bottom:0)-view.top);
       player.navmeWalkthroughBreadcrumbs({
-        from:sweepIds[stepI],ahead:sweepIds.slice(stepI+1,stepI+9),inset
+        from:sweepIds[stepI],ahead:sweepIds.slice(stepI+1,stepI+9),inset,top
       });
     }catch{}
   }
   window.addEventListener('resize',()=>{if(walkthroughBreadcrumbsEnabled)updateWalkthroughArrows();});
+  window.visualViewport?.addEventListener('resize',()=>{if(walkthroughBreadcrumbsEnabled)updateWalkthroughArrows();});
   function updateStep() {
     updateWalkthroughArrows();
     const el = $("mpStep");

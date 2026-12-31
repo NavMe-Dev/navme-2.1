@@ -86,6 +86,16 @@ test('point unpacking preserves quantized XYZ and RGBA including alpha',()=>{
   assert.throws(()=>unpackCloud(bytes.buffer,3));
   assert.throws(()=>unpackMesh(bytes.buffer));
 });
+test('rotating map tiles preserve the location and color of every point',()=>{
+  const input=Uint16Array.of(65535,1,65535,0x0201,0x0403, 10,2,8,0x0605,0x0807,
+    1,3,4000,0x0a09,0x0c0b, 2,4,2,0x0e0d,0x100f);
+  const {xyz,rgba,ends}=unpackCloud(input.buffer,4,4000);
+  assert.equal(ends[0],2);
+  assert.equal(ends[17],3);
+  assert.equal(ends.at(-1),4);
+  assert.deepEqual([...xyz],[10,2,8,2,4,2,1,3,4000,65535,1,65535]);
+  assert.deepEqual([...rgba],[5,6,7,8,13,14,15,16,9,10,11,12,1,2,3,4]);
+});
 test('inset visibility keeps front splats, including adjacent visible pixels and original colors',async()=>{
   const job={
     xyz:Uint16Array.of(0,0,4, 0,0,2, 1,0,2, 99,0,1),
