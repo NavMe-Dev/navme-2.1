@@ -1,5 +1,6 @@
 ﻿import * as T from '../wayfinding/navme-campus/vendor/three.module.min.js';
 import {OrbitControls} from '../wayfinding/navme-campus/vendor/OrbitControls.js';
+import {addFloorSlabs,buildPlanWalls,createPlanMaterials,texturedPlanMaterials} from './plan-geometry.js?v=pool1';
 
 const $=id=>document.getElementById(id),canvas=$('world');
 const floorId=new URLSearchParams(location.search).get('floor')||'L1';
@@ -13,8 +14,62 @@ const controls=new OrbitControls(camera,canvas);
 controls.minDistance=4;controls.maxDistance=640;controls.maxPolarAngle=1.435;
 controls.screenSpacePanning=false;controls.zoomToCursor=true;
 const cloud=new T.Group();scene.add(cloud);
+let reconstructed=null,showEstimates=true,showTextures=false,drawing,planData,finishes;
+const toggle=$('unscanned'),textureButton=$('finishes');
+const modelMaterials=createPlanMaterials();
+function syncTheme(){
+  let theme='light';
+  try{if(localStorage.getItem('wf_theme')==='dark')theme='dark'}catch{}
+  document.documentElement.dataset.theme=theme;
+  modelMaterials.setDark(theme==='dark');
+  dirty=true;
+}
+window.addEventListener('storage',e=>{if(e.key==='wf_theme'||e.key===null)syncTheme()});
+function syncEstimates(){
+  const visible=!!reconstructed&&showEstimates&&!planMode&&!trimming;
+  if(reconstructed){
+    reconstructed.visible=visible;
+    if(showTextures&&!finishes){
+      finishes=texturedPlanMaterials(planData,extent,modelMaterials.slab[0].aoMap);
+    }
+    const materials=showTextures?finishes:modelMaterials;
+    for(const mesh of reconstructed.children){
+      if(mesh.isInstancedMesh)mesh.material=materials.wall;
+      else if(Array.isArray(mesh.material))mesh.material=materials.slab;
+    }
+  }
+  if(drawing)drawing.visible=!visible||!reconstructed?.userData.slabs;
+  toggle.hidden=!reconstructed||planMode||trimming;
+  textureButton.hidden=!visible||!reconstructed?.userData.slabs;
+  textureButton.setAttribute('aria-pressed',String(showTextures));
+  toggle.textContent=showEstimates?'Hide unscanned':'Show unscanned';
+  toggle.setAttribute('aria-pressed',String(showEstimates));
+  $('key').textContent=planMode?'Floor drawing · Room numbers':visible
+    ?(showTextures?'Unscanned areas use estimated finishes':'Gray model shows unscanned areas')
+    :'Color shows scans · Outlines show plan only';
+  dirty=true;
+}
+toggle.onclick=()=>{showEstimates=!showEstimates;syncEstimates()};
+textureButton.onclick=()=>{showTextures=!showTextures;showEstimates=true;syncEstimates()};
+
+async function addPlanWalls(id){
+  const res=await fetch('./plan-walls/'+id+'.json?v=finishes2');
+  if(!res.ok)throw Error('Missing wall overlay for '+id);
+  const data=await res.json(),runs=data.walls;
+  if(data.id!==id||!runs?.length||runs.length%4)throw Error('Invalid plan walls');
+  planData=data;
+  const mesh=buildPlanWalls(data,modelMaterials);
+  reconstructed=new T.Group();reconstructed.add(mesh);scene.add(reconstructed);syncEstimates();
+  try{
+    const response=await fetch('../wayfinding/navme-campus/interiors/slabs.json?v=pool1');
+    if(!response.ok)throw Error('Missing floor outlines');
+    const plates=(await response.json())[id];
+    if(plates?.length){addFloorSlabs(plates,data,reconstructed,extent,origin,compact,renderer,modelMaterials);syncEstimates()}
+  }catch(error){console.warn('Using wall estimates only.',error.message)}
+}
 const labels=[],textures=new T.TextureLoader();
 let planMode=false,trimming=false,dirty=true,animation,drag,floor,loaded=0,zoomed=false,pointCount=0,spacing=.036,quantum=.002;
+syncTheme();
 const storageKey='navme:plan-floor:'+floorId+':trim:1';
 let boxes=[];
 try{boxes=JSON.parse(localStorage.getItem(storageKey)||'[]').slice(-32);}catch{}
@@ -98,6 +153,7 @@ async function layer(name){
   o.position.set(origin[0]+extent[0]/2,photo?-.015:-.04,origin[2]+extent[1]/2);
   o.renderOrder=photo?-1:-2;
   if(photo){floor=o;o.visible=!planMode;}
+  else{drawing=o;syncEstimates()}
   scene.add(o);dirty=true;
 }
 function fly(to,offset,instant=false){
@@ -146,7 +202,7 @@ function setMode(plan,trim=false){
   controls.enabled=!trim;
   cloud.visible=!plan;
   if(floor)floor.visible=!plan;
-  $('key').textContent=plan?'Floor drawing · Room numbers':'Color shows scans · Outlines show plan only';
+  syncEstimates();
   if(trim){
     const target=controls.target.clone();
     fly(target,V(0,controls.getDistance(),.001),true);
@@ -193,7 +249,7 @@ function place(){
     if(!r.name&&!planMode&&dist>(r.covered?77:53))show=false;
     if(!r.name&&planMode&&dist>100&&r.number.length>3)show=false;
     if(floorId==='U1'&&!r.name&&planMode&&dist>240)show=false;
-    if((left<345&&top<80)||(right>innerWidth-210&&top<(compact?125:76))||(right>innerWidth-71&&Math.abs(y-innerHeight/2)<82&&innerWidth>=innerHeight))show=false;
+    if((left<345&&top<80)||(right>innerWidth-480&&top<(innerWidth<=880?125:76))||(right>innerWidth-71&&Math.abs(y-innerHeight/2)<82&&innerWidth>=innerHeight))show=false;
     if(show&&occupied.some(o=>o[0]<right&&o[2]>left&&o[1]<bottom&&o[3]>top))show=false;
     el.hidden=!show;
     if(show){occupied.push([left,top,right,bottom]);el.style.left=x+'px';el.style.top=y+'px';}
@@ -263,7 +319,7 @@ async function showScan(entry){
   fit(true);
   $('status').hidden=true;
 }
-async function showPlan(){
+async function showPlan(id){
   const res=await fetch(dir+'manifest.json');
   if(!res.ok)throw Error('Missing point manifest');
   const info=await res.json();
@@ -272,6 +328,7 @@ async function showPlan(){
   fit(true);
   pointCount=info.count;spacing=info.spacing;quantum=info.quantum||.002;
   makeLabels(info.labels);
+  addPlanWalls(id).catch(error=>console.warn('Using the original 2D drawing.',error.message));
   if(new URLSearchParams(location.search).get('view')==='plan'){
     setMode(true);
     fit(true);
@@ -286,7 +343,7 @@ async function showPlan(){
 try{
   const catalogResponse=await fetch('./plan-floors/catalog.json');
   if(!catalogResponse.ok)throw Error('Floor list unavailable');
-  const catalog=await catalogResponse.json();
+  const catalog=(await catalogResponse.json()).filter(f=>f.id!=='M');
   const entry=catalog.find(f=>f.id===floorId)||catalog.find(f=>f.id==='L1');
   dir=entry.dir;
   document.title=entry.title+' · '+entry.name+' · NavMe';
@@ -300,7 +357,7 @@ try{
   building.onchange=()=>go(catalog.find(f=>f.building===building.value&&/^(First floor|Floor 1)$/i.test(f.name))?.id||catalog.find(f=>f.building===building.value).id);
   level.onchange=()=>go(level.value);
   if(entry.model)await showScan(entry);
-  else await showPlan();
+  else await showPlan(entry.id);
 }catch(e){
   console.error(e);$('status').hidden=false;
   $('status').textContent='Some floor data could not load. Reload to try again.';

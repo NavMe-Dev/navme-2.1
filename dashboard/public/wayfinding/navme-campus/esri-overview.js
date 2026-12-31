@@ -1,5 +1,5 @@
 import * as THREE from './vendor/three.module.min.js';
-import {createBuildingSelection} from './building-selection.js?v=theme-selection1';
+import {createBuildingSelection} from './building-selection.js?v=plates2';
 
 const worldImagery = 'https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer';
 
@@ -34,10 +34,11 @@ export async function addEsriOverview(scene,overview,host,cam,onBuildingSelect){
     return {x:(d*dx-b*dy)/det,y:(a*dy-c*dx)/det};
   };
   let buildings=null;
-  let buildingTags=[],route=[];
+  let buildingTags=[],route=[],openBuilding=null;
   createBuildingSelection(scene,host,cam,toLocal,zPlane,onBuildingSelect).then(value=>{
     if(value.homeCorners.length)overview.homeCorners=value.homeCorners;
     buildings=value;buildings.setTags(buildingTags);buildings.setRoute(route);
+    buildings.open(openBuilding);
   }).catch(error=>console.warn(error.message));
   const ground=new THREE.Plane(new THREE.Vector3(0,0,1),-zPlane);
   const ray=new THREE.Raycaster(), hit=new THREE.Vector3();
@@ -119,7 +120,7 @@ export async function addEsriOverview(scene,overview,host,cam,onBuildingSelect){
     const far=Math.max(3000,altitude*8);
     // Keep roof trim and slabs at distinct depths even on 16-bit mobile buffers.
     const near=Math.max(.1,Math.min(50,(altitude-32)*.12));
-    if(cam.far!==far||cam.near!==near){
+    if(Math.abs(cam.far-far)>.01||Math.abs(cam.near-near)>.0001){
       cam.near=near;cam.far=far;cam.updateProjectionMatrix();tilesChanged=true;
     }
     const extent=new THREE.Box2();
@@ -207,22 +208,30 @@ export async function addEsriOverview(scene,overview,host,cam,onBuildingSelect){
       }
     }
   };
-  let lastUpdate=-Infinity;
+  let lastUpdate=-Infinity,viewKey='';
   const tick=()=>{
     const now=performance.now();
-    if(now-lastUpdate>=100){lastUpdate=now;update();}
+    if(now-lastUpdate>=100){
+      lastUpdate=now;
+      const next=[cam.aspect,cam.fov,cam.zoom,host.clientWidth,host.clientHeight,
+        ...cam.position.toArray(),...cam.quaternion.toArray()].map(n=>n.toFixed(6)).join(',');
+      if(!tick.ready||globeHost?.style.visibility==='visible'||next!==viewKey){
+        viewKey=next;update();
+      }
+    }
     const buildingChanged=buildings?.update();
     const changed=tilesChanged||buildingChanged;tilesChanged=false;return changed;
   };
   tick.setTags=tags=>{buildingTags=tags;buildings?.setTags(tags);};
   tick.setRoute=points=>{route=points;buildings?.setRoute(points);};
+  tick.open=name=>{openBuilding=name;buildings?.open(name);};
   tick.pickBuilding=ray=>buildings?.pick(ray);
   tick.hoverBuilding=entry=>buildings?.hover(entry);
   tick.selectBuilding=(entry,point)=>buildings?.select(entry,point);
   tick.tapBuildingTag=(id,event)=>buildings?.tapTag(id,event);
   tick.cancelBuildingTap=()=>buildings?.cancelTap();
   tick.selectBuildingTag=id=>buildings?.selectTag(id);
-  tick.hide=()=>{if(globeHost)globeHost.style.visibility='hidden';};
+  tick.hide=()=>{viewKey='';if(globeHost)globeHost.style.visibility='hidden';};
   tick.ready=false;
   return tick;
 }

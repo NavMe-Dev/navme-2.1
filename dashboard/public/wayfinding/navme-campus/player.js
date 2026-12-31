@@ -1110,12 +1110,74 @@ let overviewMarkers=[];
 window.navmeShowOverview=()=>{
   if(mode!==MODES.DOLLHOUSE) setMode(MODES.DOLLHOUSE,{transition:'instant'}).catch(console.warn);
 };
-window.navmeOverviewMode=()=>mode===MODES.DOLLHOUSE && !!dh;
+let previewInset='';
+let panoramaInset='';
+function showPanoramaInset(rect){
+  const layer=$('#inside');
+  if(!rect){
+    if(!panoramaInset)return;
+    panoramaInset='';
+    layer.classList.remove('panorama-inset');
+    layer.style.removeProperty('--inset-transform');
+    layer.style.removeProperty('--inset-clip');
+    return;
+  }
+  // Scale and crop the existing panorama, dolly and transition layers as
+  // one surface. Keep their drawing buffers and camera aspect unchanged.
+  const w=layer.clientWidth,h=layer.clientHeight;
+  const {left,top,width,height}=rect;
+  if(!(w&&h&&width>0&&height>0))return;
+  const key=[w,h,left,top,width,height].join(',');
+  if(key===panoramaInset)return;
+  panoramaInset=key;
+  const scale=Math.max(width/w,height/h);
+  const x=Math.max(0,(w-width/scale)/2),y=Math.max(0,(h-height/scale)/2);
+  layer.style.setProperty('--inset-transform',`translate(${left-x*scale}px,${top-y*scale}px) scale(${scale})`);
+  layer.style.setProperty('--inset-clip',`inset(${y}px ${x}px round ${17/scale}px)`);
+  layer.classList.add('panorama-inset');
+}
+window.navmeOverviewMode=()=>!!dh&&(mode===MODES.DOLLHOUSE||(followingRouteOnMap&&!previewInset));
+window.navmePreviewInset=(rect,overview=false)=>{
+  if(rect&&overview&&followingRouteOnMap&&!previewInset&&mode===MODES.INSIDE){
+    showPanoramaInset(rect);
+    return;
+  }
+  if(panoramaInset)showPanoramaInset(null);
+  if(!rect){if(previewInset)window.navmeEndLiveMap();return}
+  if(overview||!dh?.overhead||mode!==MODES.INSIDE)return;
+  const signature=[rect.left,rect.top,rect.width,rect.height].join(',');
+  if(signature===previewInset)return;
+  previewInset=signature;followingRouteOnMap=true;
+  const layer=$('#dh');
+  layer.style.zIndex='100';layer.classList.remove('off');
+  dh.inset(rect);dh.show();
+};
 window.navmeShowPanorama=()=>setMode(MODES.INSIDE,{transition:'instant'}).catch(console.warn);
-// Both renderers live in this frame. Toggle their layers without reloading
-// a sweep or disturbing the paused surface flight and panorama orientation.
-window.navmeSwitchView=async map=>{
+// Keep the dolly clock and the underlying panorama running on the map.
+// Only the displayed layer changes. Never seek, restart or skip a scan.
+window.navmeLiveMap=true;
+window.navmeEndLiveMap=()=>{
+  if(panoramaInset)showPanoramaInset(null);
+  if(!followingRouteOnMap)return;
+  if(previewInset){previewInset='';dh.inset(null)}
+  followingRouteOnMap=false;
+  $('#dh').style.removeProperty('z-index');
+  $('#dh').style.removeProperty('pointer-events');
+  if(mode===MODES.INSIDE){$('#dh').classList.add('off');dh.hide()}
+  OB['mode.current'].set(mode);
+};
+window.navmeSwitchView=async (map,live=false)=>{
   if(map && !dh)await ensureDollhouse();
+  if(map&&live&&mode===MODES.INSIDE&&dh?.overhead){
+    if(previewInset){previewInset='';dh.inset(null)}
+    followingRouteOnMap=true;
+    const layer=$('#dh');
+    layer.style.zIndex='100';layer.style.pointerEvents='auto';
+    layer.classList.remove('off');dh.show();
+    OB['mode.current'].set(MODES.DOLLHOUSE);
+    return true;
+  }
+  window.navmeEndLiveMap();
   await setMode(map?MODES.DOLLHOUSE:MODES.INSIDE,{transition:'instant'});
   return mode===MODES.DOLLHOUSE;
 };
@@ -1138,7 +1200,7 @@ window.navmeRouteBackground=(enabled,route,steps)=>{
   }
 };
 window.navmeOverviewViewport=rect=>{
-  if(mode===MODES.DOLLHOUSE)dh?.fitViewport?.(rect);
+  if(mode===MODES.DOLLHOUSE||followingRouteOnMap)dh?.fitViewport?.(rect);
 };
 window.navmeOverviewMarkers=markers=>{
   overviewMarkers=markers;
@@ -1165,14 +1227,14 @@ async function enterWalkthroughFromDollhouse(id,info={}){id=+id;if(!Number.isInt
   finally{dh?.finishEntry?.();dhEntering=false;}}
 let surfaceTravelLoading=null,surfacePose=null;
 function ensureSurfaceTravel(){
-  if(!surfaceTravelLoading)surfaceTravelLoading=import('./surface-travel.js?v=preview-assets2')
+  if(!surfaceTravelLoading)surfaceTravelLoading=import('./surface-travel.js?v=campus-floors1')
     .then(mod=>mod.createSurfaceTravel({host:$('#inside'),assetUrl:A,S,mobile:IS_MOBILE,loadScanDepth:loadDepth,detailFaces:id=>detailedFaces.get(id)?.blobs,preferPanoramaTiles:!!PB||!!hdBase,alignedTiles:!!hdBase,onPose:(point,view)=>{surfacePose=point?{flightId:view.flightId,flightProgress:view.flightProgress,segment:point.segment,sweep:view.flightId?point.scanId:cur,mode,position:point,rotation:{x:view.pitch,y:panoYaw(view.yaw,cur)},worldRotation:{x:view.pitch,y:view.yaw},hfov:view.hfov}:null;lastPose='';if(!point){const s=S[cur],pose={sweep:cur,mode,position:{x:s.x,y:s.y,z:s.z},rotation:{x:viewer.getPitch(),y:viewer.getYaw()},worldRotation:{x:viewer.getPitch(),y:worldYaw(viewer.getYaw(),cur)},hfov:viewer.getHfov()};OB['camera.pose'].set(pose);emit('camera.move',pose);}}}))
     .catch(error=>{surfaceTravelLoading=null;throw error;});
   return surfaceTravelLoading;
 }
 function ensureDollhouse(){if(dh)return Promise.resolve(dh);if(dhLoading)return dhLoading;
   const dhFile=/^dh[2345]$/.test(Q.get('dh')||'')?Q.get('dh'):undefined;
-  dhLoading=import('./dollhouse.js?v=campus-layout10').then(mod=>mod.createDollhouse($('#dh'),{assetUrl:A,M,S,ROOMS,PLAN,dhFile,mobile:IS_MOBILE,touch:IS_TOUCH,onSweep:(id,info)=>enterWalkthroughFromDollhouse(id,Object.assign({source:'click'},info||{})),
+  dhLoading=import('./dollhouse.js?v=campus-floors1').then(mod=>mod.createDollhouse($('#dh'),{assetUrl:A,M,S,ROOMS,PLAN,dhFile,mobile:IS_MOBILE,touch:IS_TOUCH,onSweep:(id,info)=>enterWalkthroughFromDollhouse(id,Object.assign({source:'click'},info||{})),
     onTag:(id,options)=>String(id).startsWith('category:overviewpoi:')?window.parent.dispatchEvent(new CustomEvent(options?.walkthrough?'navme-overview-walkthrough':'navme-overview-poi',{detail:String(id).slice(21)})):String(id).startsWith('category:')?emit('category.select',{id:String(id).slice(9)}):navigateTag(id),onTrimDrawn:b=>{trimAdd([Object.assign(b,{label:'Trim '+(OB['trim.data'].get().length+1)})]);}})).then(d=>{dh=d;d.setCurrent(cur);d.setTags(overviewMarkers||OB['tag.data'].get());d.setLabelsVisible(labelsVisible);
     d.setTrims(OB['trim.data'].get(),trimUI);$('#loading').style.display='none';return d;});
   return dhLoading;}
@@ -1384,7 +1446,12 @@ function loop(){requestAnimationFrame(loop);if(!viewer||cur<0)return;
     const id=cur;
     setTimeout(()=>{if(cur===id && mode===MODES.INSIDE && !transitioning)prepareDetail(id);},400);
   }
-  if(followingRouteOnMap)dh.overhead.follow(surfacePose?.position||S[cur]);
+  if(followingRouteOnMap){
+    // Surface flight positions are optical centers. The floor catalog and
+    // primary scan stops use the ground datum. Do not change the dolly pose.
+    const eye=surfacePose?.position,scan=S[cur];
+    dh.followMap(eye?{x:eye.x,y:eye.y,z:eye.z-1.6}:scan.hasCapturePose?{x:scan.x,y:scan.y,z:scan.z-1.6}:scan);
+  }
   if(surfacePose){const now=performance.now();if(now-lastSurfaceBroadcast>=(IS_MOBILE?100:50)){lastSurfaceBroadcast=now;OB['camera.pose'].set(surfacePose);emit('camera.move',surfacePose);}return;}
   const key=viewer.getYaw().toFixed(2)+':'+viewer.getPitch().toFixed(2)+':'+viewer.getHfov().toFixed(1)+':'+cur+':'+mode+':'+Boolean(pickingScan())+':'+(pickingScan()?window.frameElement.dataset.replacedScans+':'+window.frameElement.dataset.scanScope:'');
   if(key!==lastPose){lastPose=key;const s=S[cur];const pose={sweep:cur,mode,position:{x:s.x,y:s.y,z:s.z},rotation:{x:+viewer.getPitch().toFixed(2),y:+viewer.getYaw().toFixed(2)},worldRotation:{x:+viewer.getPitch().toFixed(2),y:+worldYaw(viewer.getYaw(),cur).toFixed(2)},hfov:+viewer.getHfov().toFixed(1)};

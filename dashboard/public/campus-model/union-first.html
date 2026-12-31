@@ -38,7 +38,22 @@ nav button{min-height:42px}
 }
 @media(max-width:370px){nav button{padding:0 7px;font-size:11px}nav svg{width:15px}}
 @media(max-width:760px) and (orientation:portrait){.zoom{flex-direction:row;right:50%;top:auto;bottom:max(77px,calc(env(safe-area-inset-bottom) + 62px));transform:translateX(50%)}#status{bottom:127px}}
-@media(max-height:500px){header small{display:none}.tools{top:10px}#tip{top:60px}.zoom{right:6px}}
+@media(max-height:500px){header small{display:none}#tip{top:60px}.zoom{right:6px}}
+#unscanned{color:#c9e4ff;border:1px solid #9bc8e642}
+#unscanned[aria-pressed=true]{background:#263d51}
+#finishes{border:1px solid #9bc8e642}
+#finishes[aria-pressed=true]{background:#263d51;color:#c9e4ff}
+@media(max-width:880px){
+ header{left:10px;right:10px;top:10px;padding:8px 10px}
+ header select{max-width:55%;font-size:12px}header #level{max-width:38%}
+ .tools{top:76px;right:10px;max-width:calc(100vw - 20px);font-size:12px}
+ .tools button{padding-inline:8px;min-height:34px;gap:4px}
+}
+@media(max-width:440px){
+ .tools :is(#trim,#undo){font-size:0;gap:0;width:36px;padding-inline:0}
+}
+@media(max-width:355px){.tools button{padding-inline:6px;font-size:11px}.tools :is(#trim,#undo){width:32px}}
+@media(max-height:500px){.tools{top:56px}#tip{top:105px}}
 </style>
 </head>
 <body>
@@ -46,6 +61,8 @@ nav button{min-height:42px}
 <div id="labels"></div>
 <header><select id="building" aria-label="Building"></select> · <select id="level" aria-label="Floor"></select><small id="key">Color shows scans · Outlines show plan only</small></header>
 <div class="tools" id="tools">
+<button id="unscanned" aria-pressed="true" hidden>Hide unscanned</button>
+<button id="finishes" aria-pressed="false" aria-label="Textures for unscanned areas" title="Use estimated finishes for unscanned areas" hidden>Textures</button>
 <button id="trim" aria-pressed="false" title="Hide points inside a rectangle"><svg viewBox="0 0 24 24"><circle cx="6" cy="6" r="3"/><circle cx="6" cy="18" r="3"/><path d="m8 8 13 12M8 16 21 4"/></svg>Trim</button>
 <button id="undo" disabled title="Undo trim (Ctrl or Command + Z)"><svg viewBox="0 0 24 24"><path d="M9 5 3 11l6 6M3 11h12a6 6 0 0 1 6 6v2"/></svg>Undo</button>
 </div>
@@ -63,5 +80,5 @@ nav button{min-height:42px}
 <div id="selection" hidden></div>
 <div id="tip" hidden>Drag a box to hide scan points and floor color. The plan stays visible. Press Trim to finish.</div>
 <div id="status" role="status">Opening floor…</div>
-<script type="module" src="./union-first.js"></script>
+<script type="module" src="./union-first.js?v=pool1"></script>
 </body></html>

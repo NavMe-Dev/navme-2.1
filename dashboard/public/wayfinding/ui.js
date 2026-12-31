@@ -775,7 +775,69 @@ function wfDbg(level, source, message, meta) {
       }
       const rect={left:Math.max(0,left),top:Math.max(0,top),
         width:Math.max(1,right-left),height:Math.max(1,bottom-top)};
+      if(document.body.classList.contains('campus-live-map')){
+        for(const id of ['mpDock','navBar','mpRouteGuidance','navBanner']){
+          const el=$(id);
+          if(!el?.getClientRects().length)continue;
+          const box=el.getBoundingClientRect();
+          if(!box.height)continue;
+          if(isDesk()&&box.width<bounds.width*.55){
+            const edge=box.right-bounds.left+12;
+            if(edge>rect.left){rect.width-=edge-rect.left;rect.left=edge}
+            continue;
+          }
+          if(id==='mpDock'||id==='navBar'){
+            bottom=Math.min(bottom,box.top-bounds.top-6);
+            document.body.style.setProperty('--live-map-bottom',Math.ceil(innerHeight-box.top)+'px');
+          }
+          else top=Math.max(top,box.bottom-bounds.top+6);
+        }
+        if(insetBox&&!insetBox.hidden){
+          const box=insetBox.getBoundingClientRect();
+          const freeWidth=box.left-bounds.left-rect.left-10;
+          if(isDesk()&&freeWidth>260)rect.width=Math.min(rect.width,freeWidth);
+          else if(bottom-box.bottom+bounds.top>120)top=Math.max(top,box.bottom-bounds.top+8);
+        }
+        if(bottom-top>110){rect.top=top;rect.height=bottom-top}
+      }
       target.navmeOverviewViewport?.({...rect,mobile:!isDesk()});
+    }
+    let insetBox,previewRow;
+    function syncPreviewInset(target,frame,overview){
+      const active=!!(target?.navmePreviewInset&&isCampus()&&S.route&&
+        document.body.matches('.preview-session-active.nav:not(.route-arrived)'));
+      document.body.classList.toggle('preview-with-inset',active);
+      if(!active){
+        if(previewRow)previewRow.hidden=insetBox.hidden=true;
+        target?.navmePreviewInset?.(null);
+        return false;
+      }
+      if(!previewRow){
+        previewRow=document.createElement('button');
+        previewRow.id='previewEditRoute';
+        previewRow.type='button';
+        previewRow.innerHTML='<span class="ms">trip_origin</span><strong></strong><span class="ms">arrow_forward</span><span class="ms fill">location_on</span><strong></strong><span class="ms">edit</span>';
+        previewRow.onclick=()=>{window.MpPreview.close();foldRoute(false)};
+        insetBox=document.createElement('button');insetBox.type='button';
+        insetBox.id='expandPreviewMap';
+        insetBox.innerHTML='<span class="ms">open_in_full</span>';
+        insetBox.onclick=()=>$('btnDollhouse').click();
+        document.body.append(previewRow,insetBox);
+      }
+      previewRow.hidden=insetBox.hidden=false;
+      const action=overview?'Expand 360° preview':'Expand route map';
+      if(insetBox.title!==action){
+        insetBox.title=action;
+        insetBox.setAttribute('aria-label',action);
+        insetBox.classList.toggle('panorama',overview);
+      }
+      const names=[$('compactFrom').textContent||S.from?.name,$('compactTo').textContent||S.to?.name];
+      previewRow.querySelectorAll('strong').forEach((el,i)=>{if(el.textContent!==names[i])el.textContent=names[i]});
+      previewRow.setAttribute('aria-label','Edit route from '+names[0]+' to '+names[1]);
+      const map=insetBox.getBoundingClientRect(),outer=frame.getBoundingClientRect();
+      target.navmePreviewInset({left:Math.round(map.left-outer.left),top:Math.round(map.top-outer.top),
+        width:Math.round(map.width),height:Math.round(map.height)},overview);
+      return true;
     }
     function syncOverview(){
       const frame = $("mpFrame");
@@ -798,13 +860,21 @@ function wfDbg(level, source, message, meta) {
         }).observe(navBar);
       }
       document.body.classList.toggle("route-map-open", overview);
+      const inset=syncPreviewInset(target,frame,overview);
       const picking=overview && directionPicker && choosingEndpoint() && !$("acList").hidden;
-      const mapRoute=overview && !picking && (S.mode==="dir" || S.mode==="nav") ? S.route : null;
-      if(overview && (mapRoute!==lastRoute || target!==lastRouteViewer)){
+      const mapRoute=(inset||overview) && !picking && (S.mode==="dir" || S.mode==="nav") ? S.route : null;
+      if((overview||inset) && (mapRoute!==lastRoute || target!==lastRouteViewer)){
         target.navmeOverheadRoute?.(mapRoute,S.navSteps);
         lastRoute=mapRoute;lastRouteViewer=target;
+        if(isCampus()&&overview&&mapRoute){
+          const current=()=>mapRoute===lastRoute&&target===lastRouteViewer&&S.route===mapRoute&&
+            !window.MpPreview?.mapVisitProgress?.()&&target.navmeOverviewMode?.();
+          window.MpPreview?.mapScanRoute?.(mapRoute,S.navSteps,S.from,S.to,current).then(scanPath=>{
+            if(current()&&scanPath?.length>1)target.navmeOverheadRoute?.({navPath:scanPath,scanPath},[]);
+          }).catch(error=>console.warn('[Map scans]',error.message));
+        }
       }
-      if(overview && mapRoute){
+      if((overview||inset) && mapRoute){
         const progress=window.MpPreview?.mapVisitProgress?.();
         const matching=progress && String(progress.from)===String(S.from?.id) && String(progress.to)===String(S.to?.id);
         target.navmeOverheadProgress?.(matching?progress:null);
@@ -4208,7 +4278,8 @@ function wfDbg(level, source, message, meta) {
     }
 
     $("sheet").classList.toggle("campus-place-details", isCampus() && Boolean(body.querySelector("#pDir")));
-    if (!routeSummary || state === "peek") foldRoute(routeSummary && !isDesk());
+    if (isCampus()&&isDesk()) foldRoute(routeSummary);
+    else if (!routeSummary || state === "peek") foldRoute(routeSummary && !isDesk());
     $("sheet").classList.toggle("route-summary", routeSummary);
     $("sheet").classList.toggle("venue-info", !!$("sheetBody").querySelector(".venue-panel"));
     $("sheet").hidden = false;

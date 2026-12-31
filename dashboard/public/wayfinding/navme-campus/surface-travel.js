@@ -10,6 +10,7 @@ export async function createSurfaceTravel({host,assetUrl,S,mobile,onPose,loadSca
     return response.json();
   }).catch(()=>null);
   const cache=new Map();
+  const constrained=mobile||navigator.deviceMemory<=4;
   let sections=campus?.tiles;
   let capturePoses=campus?.scans;
   let tileWorker=null;
@@ -588,7 +589,7 @@ export async function createSurfaceTravel({host,assetUrl,S,mobile,onPose,loadSca
     for(const [id,mesh] of cache)if(!keep.has(id))residentBytes+=mesh.userData.gpuBytes;
     for(const [id,mesh] of cache){
       // Keep drawing the outgoing corridor while the new window streams.
-      if(!keep.has(id)&&residentBytes>Math.max(bytes,(mobile?48:120)*1024*1024)){
+      if(!keep.has(id)&&residentBytes>Math.max(bytes,(constrained?48:120)*1024*1024)){
         residentBytes-=mesh.userData.gpuBytes;
         world.remove(mesh);mesh.geometry.dispose();cache.delete(id);
       }
@@ -717,7 +718,7 @@ export async function createSurfaceTravel({host,assetUrl,S,mobile,onPose,loadSca
     if(!routeGeometryStarted && !startupWarm && S[id]){
       const stats={};
       startupWarm=prewarm([capturePose(S[id])],stats,undefined,()=>!routeGeometryStarted,8)
-        .then(()=>{if(!routeGeometryStarted){window.navmeGeometryWarmup={ready:true,tiles:stats.cachedTiles};if(window.NAVME_TOUR_CONFIG?.preloadEntireCampus)void downloadCampus().catch(()=>{});}})
+        .then(()=>{if(!routeGeometryStarted){window.navmeGeometryWarmup={ready:true,tiles:stats.cachedTiles};if(!constrained&&window.NAVME_TOUR_CONFIG?.preloadEntireCampus)void downloadCampus().catch(()=>{});}})
         .catch(error=>{window.navmeGeometryWarmup={ready:false,error:String(error.message||error)};});
     }
     return startupWarm;

@@ -14,7 +14,8 @@
   // navigation itself doesn't start until resolveConfig()'s fetch resolves, so
   // without this every mobile connection pays that handshake cost serially,
   // on top of an already-heavy embed load.
-  ["https://my.matterport.com", "https://cdn-2.matterport.com", "https://static.matterport.com"].forEach((href) => {
+  const campus=(window.WFQuery?.().get("b")||window.WF?.building?.slug)==="uncc-main-campus" || /^\/(unc-charlotte|uncc)(\/|$)/.test(location.pathname);
+  if(!campus)["https://my.matterport.com", "https://cdn-2.matterport.com", "https://static.matterport.com"].forEach((href) => {
     const l = document.createElement("link");
     l.rel = "preconnect"; l.href = href; l.crossOrigin = "";
     document.head.appendChild(l);

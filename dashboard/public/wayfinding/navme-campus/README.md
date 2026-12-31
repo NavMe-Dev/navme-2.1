@@ -8,12 +8,20 @@ Selecting a building while choosing an endpoint filters that field. The
 opposite endpoint remains selected. Student Union has visitor floor filters
 and American floor labels. Other buildings have building directories.
 
-Drag to pan, right-drag to orbit, and scroll or pinch to zoom. The blue route stays over the Esri campus and the building exteriors remain visible. Tap Student Union to open its place directory. Existing links such as /unc-charlotte?stack=UREC open that building's directory. The wayfinding player does not load the floor-stack renderer or its scan assets.
+Drag to pan, right-drag to orbit, and scroll or pinch to zoom. Tap a building to open its place directory. Existing links such as /unc-charlotte?stack=UREC open its directory.
 
-The map and panorama icons switch the local player's existing layers. During a running route preview, the player pauses the camera and countdown on map entry and resumes on return. A manually paused preview stays paused. Walkthroughs retain their current step. External providers keep their SDK-specific controls.
+During Preview, the map follows the camera below the compact route row. Tap the inset to swap the live map and 360° preview. Both views share the same playback position and pause state. Outdoors the map shows campus exteriors. At an entrance, the active building opens to a single top-down floor in the same Esri scene. The line follows the ordered scan positions, including intermediate captures. Their walking-surface elevations select the visible floor. The standalone floor browser retains its stacked view and floor controls.
 
-During route previews the overview can expose available scanned sections
-along the route and restore the exteriors when the route is cleared.
+## Indoor map data
+
+Run `node scripts/build-indoor-stacks.mjs campus.local` from the dashboard directory when source data changes. The optional argument is the directory containing the previously extracted drawings.json. The build uses the saved plan registration, floors/catalog.json and campus-sections.json. Commit the generated interiors directory with the viewer. No Matterport SDK, account, API key or scan download is needed to rebuild those layers from the saved inputs.
+
+The viewer reads its catalog and per-building JSON from this site. The live app still uses NavMe services, hosted panorama assets and Esri imagery. The standalone /campus-model/floor-stacks.html page uses only same-origin files. Its building list includes the separate Dubois Center drawings for viewing only.
+
+Ten main-campus floors use registered point clouds and plan-based estimates for unscanned areas. UREC levels U2, U4 and U5 use point clouds with estimated slabs and walls from scan sections. Run `node scripts/build-urec-clouds.mjs campus.local` with the local floor samples to rebuild those three levels. Eleven other visible levels use colored scan meshes, including partial entrance coverage at Friday and Lynch. Wayfinding skips the Student Union mezzanine. Footprint and elevation tests are approximate. A pass through a building must travel at least four meters inside and reach two meters from the perimeter unless a route endpoint is inside.
+
+The map warms registration files for the first two route levels. It streams one floor at a time. The floor worker decompresses local chunks and resolves visible samples for the fixed inset at its actual pixel dimensions. Expanding restores the complete point buffers. The route cursor paints on a separate canvas so a stationary map can reuse its WebGL frame.
+
 Walkthrough arrows follow the next eligible same-level scan and stop
 near the destination or a level change.
 

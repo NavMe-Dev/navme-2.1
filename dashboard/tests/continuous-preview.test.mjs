@@ -28,22 +28,22 @@ test('a route without saved scans keeps the live viewer during lookup and on fai
   assert.equal(messages.length,1);
 });
 
-for(const running of [true,false]){
-  test('campus map round trip preserves '+(running?'playing':'paused')+' preview during a pending move',async()=>{
+for(const live of [false,true])for(const running of [true,false]){
+  test((live?'live ':'legacy ')+'campus map round trip preserves '+(running?'playing':'paused')+' preview during a pending move',async()=>{
     const source=readFileSync(new URL('../public/wayfinding/mp_preview.js',import.meta.url),'utf8');
     const toggle=source.slice(source.indexOf('  function toggleHomeView()'),source.indexOf('  async function currentScanPoint()'));
     const calls=[];
     let map=false;
     const frame={
-      navmeOverviewMode:()=>map,
-      navmeSwitchView:async next=>{calls.push(next?'map':'pano');map=next;return map;}
+      navmeLiveMap:live,navmeOverviewMode:()=>map,
+      navmeSwitchView:async (next,follow)=>{assert.equal(follow,live);calls.push(next?'map':'pano');map=next;return map;}
     };
     const context=vm.createContext({
       window:{WF:{building:{slug:'uncc-main-campus'}},dispatchEvent:()=>{}},
       Event,document:{body:{classList:{contains:()=>false,toggle:()=>{}}}},
       $:()=>({contentWindow:frame}),navmeTourUrl:'/wayfinding/navme-campus/',
       viewerEpoch:4,backgroundSession:{},mpSdk:{},homeToggleTask:null,homeTogglePose:null,
-      playing:running,playbackGeneration:7,mapPausedPreview:null,mapWasNav:false,
+      playing:running,mapProgressActive:true,playbackGeneration:7,mapPausedPreview:null,mapWasNav:false,
       pendingRawMove:{catch(){throw Error('Switch cannot wait for the dolly');}},
       pause(){calls.push('pause');context.playing=false;},
       playbackCurrent:run=>run===7,play:run=>calls.push('resume '+run)
@@ -53,9 +53,52 @@ for(const running of [true,false]){
     assert.equal(context.toggleHomeView(),first);
     assert.equal((await first).active,true);
     assert.equal((await context.toggleHomeView()).active,false);
-    assert.deepEqual(calls,running?['pause','map','pano','resume 7']:['map','pano']);
+    assert.deepEqual(calls,running&&!live?['pause','map','pano','resume 7']:['map','pano']);
   });
 }
+
+test('preview swaps the existing map and panorama, resizes and clears both on exit',async()=>{
+  const player=readFileSync(new URL('../public/wayfinding/navme-campus/player.js',import.meta.url),'utf8');
+  const rect={left:190,top:65,width:120,height:105};
+  const calls=[],layer={style:{removeProperty(){}},classList:{add(){},remove(){}}};
+  const styles=new Map(),classes=new Set();
+  const inside={clientWidth:320,clientHeight:568,
+    style:{setProperty:(k,v)=>styles.set(k,v),removeProperty:k=>styles.delete(k)},
+    classList:{add:k=>classes.add(k),remove:k=>classes.delete(k)}};
+  const window={},context=vm.createContext({
+    window,mode:'inside',MODES:{INSIDE:'inside',DOLLHOUSE:'map'},$:id=>id==='#inside'?inside:layer,
+    dh:{overhead:{},inset:r=>calls.push(r),show(){},hide(){}},
+    OB:{'mode.current':{set(){}}},setMode:async next=>assert.equal(next,'inside')
+  });
+  vm.runInContext(player.slice(player.indexOf("let previewInset="),player.indexOf('window.navmeRouteBackground=')),context);
+  window.navmePreviewInset(rect);
+  window.navmePreviewInset({...rect});
+  assert.equal(window.navmeOverviewMode(),false);
+  const wider={...rect,width:280};
+  window.navmePreviewInset(wider);
+  assert.equal(await window.navmeSwitchView(true,true),true);
+  assert.equal(window.navmeOverviewMode(),true);
+  window.navmePreviewInset(rect,true);
+  assert.ok(classes.has('panorama-inset'));
+  assert.match(styles.get('--inset-transform'),/scale\(0\.375\)/);
+  assert.ok(styles.get('--inset-clip').startsWith('inset('));
+  inside.clientWidth=640;inside.clientHeight=320;
+  window.navmePreviewInset(rect,true);
+  assert.match(styles.get('--inset-transform'),/scale\(0\.328125\)/);
+  assert.equal(window.navmeOverviewMode(),true);
+  await window.navmeSwitchView(false,true);
+  assert.equal(classes.size,0);
+  assert.equal(styles.size,0);
+  window.navmePreviewInset(wider);
+  window.navmeEndLiveMap();
+  assert.equal(window.navmeOverviewMode(),false);
+  assert.deepEqual(calls,[rect,wider,null,wider,null]);
+  await window.navmeSwitchView(true,true);
+  window.navmePreviewInset(rect,true);
+  window.navmeEndLiveMap();
+  assert.equal(styles.size,0);
+  assert.equal(window.navmeOverviewMode(),false);
+});
 
 test('an elevator link uses the same timing as a walking segment',()=>{
   const moves=[true,false].map(elevator=>({moveMs:1000,dwellMs:0,elevator,final:false}));

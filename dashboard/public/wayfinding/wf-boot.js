@@ -88,7 +88,7 @@
       window.WF.viewerData.catch(() => {});
       // The endpoint enforces the current publication's access policy. Keep its
       // anonymous response for this first connection only; PIN requests stay fresh.
-      if (window.WF.building) window.WF.matterportRequest = {
+      if (window.WF.building && selectedSlug!=="uncc-main-campus") window.WF.matterportRequest = {
         slug: selectedSlug, apiBase,
         response: fetch(apiBase + "buildings/" + encodeURIComponent(selectedSlug) + "/matterport", { cache: "no-store" }).catch(() => null),
       };

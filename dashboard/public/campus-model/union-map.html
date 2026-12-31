@@ -1,0 +1,51 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Student Union · Indoor Map | NavMe</title>
+<link rel="stylesheet" href="union-map/map.css">
+</head>
+<body>
+<header>
+  <div class="brand"><svg width="32" height="34" viewBox="0 0 32 34" aria-hidden="true"><path fill="#5049ff" d="M14 2q2-3 4 0l13 26q1 4-3 3L16 25 4 31q-4 1-3-3Z"/><path fill="#fff" d="M16 11 23 24 16 20 9 24Z"/><path fill="#302bc6" d="M16 20v5L4 31q-2 .6-2.8-.6Z"/></svg>NavMe</div>
+  <div class="building"><span>UNC Charlotte</span><i data-icon="ChevronRight"></i><strong>Student Union</strong></div>
+  <button id="search"><i data-icon="Search"></i><span>Search places</span><kbd>/</kbd></button>
+</header>
+<main>
+  <section id="map" aria-label="Interactive Student Union floor plan">
+    <canvas id="scene" tabindex="0" aria-label="Drag to pan, use the wheel or pinch to zoom and right-drag or use two fingers to rotate"></canvas>
+    <div id="markers"></div>
+    <div id="loading" role="status">Opening Student Union…</div>
+    <aside id="place" hidden></aside>
+  </section>
+  <section id="panel" aria-label="Directions">
+    <button id="handle" aria-label="Show or hide directions" aria-expanded="false"><span></span></button>
+    <div class="title"><h1>Directions</h1><button id="clear" aria-label="Clear route" title="Clear route"><i data-icon="X"></i></button></div>
+    <div class="inputs">
+      <div class="connector"><b></b><span></span><i data-icon="MapPin"></i></div>
+      <div><button id="from" aria-label="Choose starting point"></button><button id="to" aria-label="Choose destination"></button></div>
+      <button id="swap" aria-label="Reverse route" title="Reverse route"><i data-icon="ArrowUpDown"></i></button>
+    </div>
+    <div id="summary"></div>
+    <div id="steps"></div>
+    <div id="actions"><button id="preview" class="primary"></button><button id="restart" aria-label="Restart preview" hidden><i data-icon="RotateCcw"></i></button></div>
+  </section>
+  <nav id="floors" aria-label="Choose a floor"><i data-icon="Layers3"></i></nav>
+  <div id="view"><button id="angle" title="Toggle flat or tilted view">2D</button><button id="fit" title="Fit floor" aria-label="Fit floor"><i data-icon="Maximize2"></i></button>
+  <div><button id="plus" aria-label="Zoom in"><i data-icon="Plus"></i></button><button id="minus" aria-label="Zoom out"><i data-icon="Minus"></i></button></div></div>
+  <button id="floorName" aria-label="View map details"><i data-icon="Layers3"></i><span></span><i data-icon="Info"></i></button>
+  <div id="notice" role="status" hidden></div>
+</main>
+<dialog id="picker" aria-labelledby="picktitle">
+  <div class="title"><h2 id="picktitle"></h2><button class="close" aria-label="Close"><i data-icon="X"></i></button></div>
+  <label><i data-icon="Search"></i><input type="search" id="query" placeholder="Search by place or room number" autocomplete="off"></label>
+  <div id="filters"></div><div id="results"></div>
+</dialog>
+<dialog id="details" aria-label="Map details">
+  <div class="title"><h2>Student Union</h2><button class="close" aria-label="Close"><i data-icon="X"></i></button></div>
+  <p>Drag to pan. Pinch or scroll to zoom. Rotate with two fingers or the right mouse button. Select a place to set either end of your route.</p>
+  <p>The lower, first and second floors use university drawings. The mezzanine and third floor use approximate architectural outlines. Furniture is illustrative.</p>
+  <p>This preview uses schematic paths and assumes the west elevator connects all five levels. Distances and walking times are estimates. Check the posted signs and elevator service on site.</p>
+</dialog>
+<script type="module" src="union-map/app.mjs"></script>
+</body></html>

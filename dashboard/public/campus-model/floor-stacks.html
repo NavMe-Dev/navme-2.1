@@ -1,0 +1,56 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>UNC Charlotte · Indoor maps</title>
+<link rel="stylesheet" href="../wayfinding/navme-campus/live-stack.css">
+<style>
+*{box-sizing:border-box}
+body{background:#f1f4fc;color:#20284d;font:14px/1.4 system-ui;margin:0;height:100dvh;display:flex;flex-direction:column}
+header{display:flex;align-items:center;gap:12px;background:white;padding:10px 16px;border-bottom:1px solid #dce1f3}
+header strong{margin-right:auto;font-size:18px;letter-spacing:-.5px}
+select,a{font:inherit;color:inherit;padding:10px;border:1px solid #dce1f3;border-radius:10px;background:white;min-width:0}
+select{flex:0 1 300px}
+a{white-space:nowrap;flex:none;text-decoration:none;background:#4241e8;color:white}
+#dh{position:relative;flex:1;overflow:hidden}
+#dh .campus-return{display:none}
+footer{text-align:center;color:#4e5b78;padding:8px 14px 14px;font-size:13px}
+@media(max-width:610px){header strong{display:none}header{gap:6px;padding:8px}select{font-size:16px}footer{font-size:12px}}
+</style>
+</head>
+<body>
+<header><strong>NavMe · Indoor maps</strong><select aria-label="Building"></select><a href="/unc-charlotte">Wayfinding</a></header>
+<main id="dh" aria-label="3D floor plans"></main>
+<footer role="status">Loading floor plans…</footer>
+<script type="module">
+import {WebGLRenderer} from '../wayfinding/navme-campus/vendor/three.module.min.js';
+import {createLiveStack} from '../wayfinding/navme-campus/live-stack.js?v=levels3';
+const host=document.querySelector('#dh'),menu=document.querySelector('select'),note=document.querySelector('footer');
+try{
+  const renderer=new WebGLRenderer({antialias:true});
+  host.append(renderer.domElement);
+  const stack=createLiveStack(host,renderer);
+  const catalog=await stack.ready;
+  for(const [key,b] of Object.entries(catalog))menu.add(new Option(
+    key==='Student-Union'?'Student Union':key==='UREC'?'UREC':b.title,key));
+  const initial=new URLSearchParams(location.search).get('building');
+  if(Object.hasOwn(catalog,initial))menu.value=initial;
+  menu.onchange=()=>{
+    const key=menu.value,b=catalog[key];
+    history.replaceState(null,'','?building='+encodeURIComponent(key));
+    note.textContent=b.viewOnly?'Uptown · Floor plans only. No campus route available.':
+      b.floors.length===1?'Entrance scan only · Coverage is partial.':
+      'Select a floor for a closer look. Outlines and alignment are approximate.';
+    stack.browse(key);
+  };
+  menu.onchange();
+  new ResizeObserver(()=>{
+    renderer.setPixelRatio(Math.min(devicePixelRatio||1,2));
+    renderer.setSize(host.clientWidth,host.clientHeight);
+  }).observe(host);
+  renderer.setAnimationLoop(()=>stack.frame());
+}catch(error){note.textContent='Unable to open floor plans. Check that WebGL is enabled and reload.';console.warn(error)}
+</script>
+</body>
+</html>

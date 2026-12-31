@@ -25,6 +25,10 @@ export function createOverheadRoute(host,camera,controls,planeZ){
     bounds.expandByScalar(7);frameCampusOverview(camera,controls,bounds,[bounds]);
   }
   function setProgress(value){
+    if(value?.scanPath){
+      if(progress?.index===value.index&&progress.finished===value.finished)return;
+      progress=value;lastView='';return;
+    }
     const key=value?JSON.stringify([value.index,value.finished,value.stops]):'';
     if(key===progressKey)return;
     progressKey=key;progress=value;lastView='';
@@ -70,7 +74,8 @@ export function createOverheadRoute(host,camera,controls,planeZ){
     ctx.lineJoin='round';ctx.lineCap='round';
     const path=points.map(screen);
     const narrow = w < 500;
-    const routeWidth = narrow ? 8 : 9;
+    const mini=host.classList.contains('preview-inset');
+    const routeWidth = mini?3:narrow ? 8 : 9;
     // The darker casing separates the blue line from light roofs and dark imagery.
     ctx.beginPath();
     for(const [x,y] of path)ctx.lineTo(x,y);
@@ -116,7 +121,14 @@ export function createOverheadRoute(host,camera,controls,planeZ){
       }
       distance = end;
     }
-    if(progress){
+    if(current.scanPath){
+      ctx.fillStyle='#fff';ctx.beginPath();
+      for(const [x,y] of path.slice(1,-1)){
+        const r=mini?1.2:2.6;
+        ctx.moveTo(x+r,y);ctx.arc(x,y,r,0,2*Math.PI);
+      }
+      ctx.fill();
+    }else if(progress&&!mini){
       const positions=stops;
       let currentInstruction=0;
       instructionScans.forEach((scan,i)=>{if(scan<=progress.index)currentInstruction=i;});
@@ -139,7 +151,7 @@ export function createOverheadRoute(host,camera,controls,planeZ){
       [['✓ Visited','#087f5b'],['● You are here','#1967da'],['○ Upcoming','#374151']].forEach(([label,color],i)=>{ctx.fillStyle=color;ctx.fillText(label,x+width*(i+.5)/3,y+18);});
       layer.setAttribute('aria-label',`${progress.finished?positions.length:instructionScans.filter(n=>n<=progress.index+1e-6).length} instruction points passed. Current section ${currentInstruction+1} of ${positions.length}.`);
     }
-    if(cursor&&!progress)dot(cursor,7,'#00875a');
+    if(cursor&&(!progress||progress.scanPath||mini))dot(cursor,mini?5:7,'#00875a');
   }
   return {set,setProgress,follow,frame,get active(){return !layer.hidden;}};
 }

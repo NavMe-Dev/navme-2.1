@@ -58,7 +58,7 @@ export async function createBuildingSelection(scene, host, camera, project, z, o
     entries.push(entry); group.add(fill,outline);
   }
   scene.add(group);
-  let models=null,route=[];
+  let models=null,route=[],openBuilding=null;
   loadBuildings(project,z,data.buildings).then(layer=>{
     models=layer;
     scene.add(layer.group);
@@ -68,8 +68,9 @@ export async function createBuildingSelection(scene, host, camera, project, z, o
     const active = route.length?null:hovered || selected;
     const light=!dark || !!hovered;
     models?.highlight(active?.name,light);
+    for(const mesh of models?.layers||[])mesh.visible=mesh.name!==openBuilding;
     for (const entry of entries) {
-      const enabled = !models && tags.has(entry.name);
+      const enabled = !models && entry.name!==openBuilding && tags.has(entry.name);
       entry.fill.visible = entry.outline.visible = entry.shadow.visible = enabled;
       const highlight = active?.name === entry.name;
       entry.fill.material.color.setHex(highlight ? (light ? 0xc9eeff : 0x00516e) : 0xf4faff);
@@ -90,6 +91,10 @@ export async function createBuildingSelection(scene, host, camera, project, z, o
   return {
     homeCorners:data.buildings.filter(b=>b.name==='Popp Martin Student Union'||b.name==='Friday Hall')
       .flatMap(b=>b.ring.map(ll=>{const {x,y}=project(...ll);return [x,y];})),
+    open(name){
+      if(openBuilding===name)return;
+      openBuilding=name;paint();
+    },
     setRoute(points){
       route=points;hovered=null;
       if(route.length)selected=null;
