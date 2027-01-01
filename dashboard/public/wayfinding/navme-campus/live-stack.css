@@ -5,18 +5,18 @@
 #dh.preview-inset{border-radius:17px;overflow:hidden;box-shadow:0 3px 20px #00162e52,0 0 0 2px #fff;pointer-events:none!important}
 #dh.preview-inset>small{font-size:8px!important;top:auto!important;bottom:3px!important;left:4px!important;max-width:96%;overflow:hidden}
 #dh .live-indoor[hidden]{display:none!important}
-#dh .live-indoor{position:absolute;inset:0;pointer-events:auto;touch-action:none;z-index:130;font:14px/1.25 system-ui;color:#20284d}
+#dh .live-indoor{position:absolute;inset:0;pointer-events:auto;touch-action:none;z-index:130;font:14px/1.25 system-ui;color:#102f25}
 #dh .live-indoor canvas{position:absolute;inset:0;width:100%;height:100%;pointer-events:none}
 #dh .indoor-bar{position:absolute;display:flex;align-items:center;justify-content:space-between;gap:6px;pointer-events:none}
 #dh .indoor-bar>div{padding:6px 8px;min-width:0;margin-right:auto}
 #dh .live-indoor button[hidden]{display:none!important}
 #dh .indoor-bar strong,#dh .indoor-bar small{display:block;white-space:nowrap;text-overflow:ellipsis;overflow:hidden}
 #dh .indoor-bar strong{font-size:16px;font-weight:650;letter-spacing:-.4px}
-#dh .indoor-bar small{color:#5e6b86;margin-top:2px;font-size:12px}
-#dh .live-indoor button{color:#273160;pointer-events:auto;white-space:nowrap;cursor:pointer;background:white;border:1px solid #dce1f3;border-radius:12px;box-shadow:0 3px 9px #1a255918;padding:10px 13px;font:600 13px/1.25 system-ui;touch-action:manipulation}
-#dh .live-indoor button:hover{background:#e5e8ff;color:#3934c4}
+#dh .indoor-bar small{color:#455f54;margin-top:2px;font-size:12px}
+#dh .live-indoor button{color:#003c28;pointer-events:auto;white-space:nowrap;cursor:pointer;background:white;border:1px solid #d1dfd7;border-radius:12px;box-shadow:0 3px 9px #1a255918;padding:10px 13px;font:600 13px/1.25 system-ui;touch-action:manipulation}
+#dh .live-indoor button:hover{background:#e1f1e8;color:#005035}
 #dh .indoor-levels button{position:absolute;transform:translateY(-50%);min-width:34px}
-#dh .indoor-levels button.active{background:#4844ed;color:white;border-color:#514af5}
+#dh .indoor-levels button.active{background:#005035;color:white;border-color:#00734e}
 #dh .indoor-zoom{position:absolute;display:grid;gap:4px}
 #dh .indoor-zoom button{width:36px;height:36px;padding:0;font-size:20px}
 @media(max-width:700px),(max-height:530px){

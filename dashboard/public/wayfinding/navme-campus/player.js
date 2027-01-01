@@ -250,7 +250,7 @@ const breadcrumbIcons=[0,1].map(()=>{
   const icon=new Image();
   icon.alt='';icon.src=breadcrumbLogo.src;icon.hidden=true;
   icon.className='walkthrough-arrow';
-  icon.style.cssText='position:absolute;left:0;top:0;z-index:6;pointer-events:none;object-fit:contain;filter:drop-shadow(0 1px 1px white) drop-shadow(0 -1px 1px white) drop-shadow(0 3px 4px #001b4599)';
+  icon.style.cssText='position:absolute;left:0;top:0;z-index:6;pointer-events:none;object-fit:contain;filter:hue-rotate(-75deg) drop-shadow(0 1px 1px white) drop-shadow(0 -1px 1px white) drop-shadow(0 3px 4px #002c1899)';
   $('#inside').append(icon);
   return icon;
 });
@@ -906,7 +906,7 @@ function initScanDirections(){
   for(const [direction,label,cell] of [['up','↑','1 / 2'],['left','←','2 / 1'],['down','↓','2 / 2'],['right','→','2 / 3']]){
     const button=document.createElement('button');button.type='button';button.textContent=label;
     button.title=button.ariaLabel='Move '+({up:'forward',down:'backward',left:'left',right:'right'}[direction])+' to adjacent scan';
-    button.style.cssText='grid-area:'+cell+';width:44px;height:44px;border:1px solid #ccd3dd;border-radius:12px;background:white;color:#1769df;font-size:24px;touch-action:manipulation;cursor:pointer';
+    button.style.cssText='grid-area:'+cell+';width:44px;height:44px;border:1px solid #ccd3dd;border-radius:12px;background:white;color:#005035;font-size:24px;touch-action:manipulation;cursor:pointer';
     button.addEventListener('click',()=>moveEditDirection(direction));panel.append(button);
   }
   const status=document.createElement('div');status.id='scan-direction-status';status.setAttribute('role','status');
@@ -1275,7 +1275,7 @@ function ensureSurfaceTravel(){
 }
 function ensureDollhouse(){if(dh)return Promise.resolve(dh);if(dhLoading)return dhLoading;
   const dhFile=/^dh[2345]$/.test(Q.get('dh')||'')?Q.get('dh'):undefined;
-  dhLoading=import('./dollhouse.js?v=heading1').then(mod=>mod.createDollhouse($('#dh'),{assetUrl:A,M,S,ROOMS,PLAN,dhFile,mobile:IS_MOBILE,touch:IS_TOUCH,onSweep:(id,info)=>enterWalkthroughFromDollhouse(id,Object.assign({source:'click'},info||{})),
+  dhLoading=import('./dollhouse.js?v=charlotte1').then(mod=>mod.createDollhouse($('#dh'),{assetUrl:A,M,S,ROOMS,PLAN,dhFile,mobile:IS_MOBILE,touch:IS_TOUCH,onSweep:(id,info)=>enterWalkthroughFromDollhouse(id,Object.assign({source:'click'},info||{})),
     onTag:(id,options)=>String(id).startsWith('category:overviewpoi:')?window.parent.dispatchEvent(new CustomEvent(options?.walkthrough?'navme-overview-walkthrough':'navme-overview-poi',{detail:String(id).slice(21)})):String(id).startsWith('category:')?emit('category.select',{id:String(id).slice(9)}):navigateTag(id),onTrimDrawn:b=>{trimAdd([Object.assign(b,{label:'Trim '+(OB['trim.data'].get().length+1)})]);}})).then(d=>{dh=d;d.setCurrent(cur);d.setTags(overviewMarkers||OB['tag.data'].get());d.setLabelsVisible(labelsVisible);
     d.setTrims(OB['trim.data'].get(),trimUI);$('#loading').style.display='none';return d;});
   return dhLoading;}

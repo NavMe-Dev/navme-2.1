@@ -2,13 +2,13 @@
 // ceiling cut, scan floor texture + architectural plan lines underneath, progressive chunk loading,
 // decluttered room labels, clickable sweep markers and tags. Falls back to legacy dollhouse.bin if dh2.json is missing.
 import * as THREE from './vendor/three.module.min.js';
-import {createOverheadRoute} from './overhead-route.js?v=heading1';
-import {addEsriOverview} from './esri-overview.js?v=cutaway1';
-import {frameCampusOverview,frameMarkersInViewport,frameCampusMap,frameCampusHome} from './campus-geometry.js?v=campus-fit3';
+import {createOverheadRoute} from './overhead-route.js?v=charlotte1';
+import {addEsriOverview} from './esri-overview.js?v=charlotte1';
+import {frameCampusOverview,frameMarkersInViewport,frameCampusMap,frameCampusHome} from './campus-geometry.js?v=picker2';
 import {groupMapPoints} from './marker-groups.js';
 import {createPinCluster} from './pin-cluster.js';
 import {loadCampusOverview} from './campus-overview.js';
-import {createLiveStack} from './live-stack.js?v=heading1';
+import {createLiveStack} from './live-stack.js?v=charlotte1';
 import {OrbitControls} from './vendor/OrbitControls.js';
 async function inflate(buf){const ds=new DecompressionStream('deflate');return new Uint8Array(await new Response(new Blob([buf]).stream().pipeThrough(ds)).arrayBuffer());}
 const VS=`uniform float uSize,uScale,uCut,uFloor,uMin,uMax;uniform int uTrimN;uniform vec3 uTMin[32];uniform vec3 uTMax[32];attribute vec3 nrm;varying vec3 vC;
@@ -63,12 +63,12 @@ export async function createDollhouse(host,{assetUrl,M,S,ROOMS,PLAN,onSweep,onTa
     const root=document.documentElement, css=getComputedStyle(root);
     const theme=root.dataset.theme||'';
     if (new URLSearchParams(location.search).get('basemap') === 'esri') {
-      return theme === 'dark' ? '#243d47' : '#d6e2db';
+      return theme === 'dark' ? '#18352a' : '#d6e2db';
     }
     const custom=css.getPropertyValue('--dollhouse-bg').trim();
     const token=custom||css.getPropertyValue('--bg-app-gradient').trim();
     const dark=theme==='dark'||document.body.classList.contains('dark')||(!theme&&!document.body.classList.contains('light'));
-    const color=/^(#|rgb|hsl|oklch|color\()/i.test(token)?token:(dark?'#000000':'#eef4fb');
+    const color=/^(#|rgb|hsl|oklch|color\()/i.test(token)?token:(dark?'#000000':'#eff5f1');
     return color;
   };
   const syncTheme=()=>{if(host.dataset.globe==="ready"){scene.background=null;return;}try{scene.background=new THREE.Color(themeBackground());}catch(_){scene.background=new THREE.Color(0x000000);}};
@@ -303,14 +303,18 @@ export async function createDollhouse(host,{assetUrl,M,S,ROOMS,PLAN,onSweep,onTa
       const z=overview.bounds.min.z-.25;
       const campus=!poiLabels.length || poiLabels.some(l=>l.campusLandmark);
       if(campus){
-        // Initial Union-to-Friday extent in tour coordinates, including roof heights.
-        // Use the aligned footprints once they arrive. Keep the rest of campus pannable.
+        // Approximate the four main buildings while the aligned footprints load.
         const corners=overview.homeCorners || [
-          [130,-27],[130,55],[241,-27],[241,55],
-          [497,-273],[497,-205],[552,-273],[552,-205]
+          [-10,-43],[-10,0],[130,55],[241,55],
+          [128,-138],[198,-181],[255,-181],[255,-62]
         ];
         if(frameCampusHome(cam,ctl,corners,markerViewport,host.clientWidth,host.clientHeight,z))return;
-      }else if(frameCampusMap(cam,ctl,poiLabels.map(l=>l.p),markerViewport,host.clientWidth,host.clientHeight,z))return;
+      }else{
+        // Fit every wing of the selected building, including entrances with no pins.
+        const outline=buildingTags.length>1 && buildingTags[0].selectedBuilding && updateSatellite?.selectedCorners?.();
+        if(outline && frameCampusHome(cam,ctl,outline,markerViewport,host.clientWidth,host.clientHeight,z))return;
+        if(frameCampusMap(cam,ctl,poiLabels.map(l=>l.p),markerViewport,host.clientWidth,host.clientHeight,z))return;
+      }
     }
     if(poiLabels.length){
       if(markerViewport && frameMarkersInViewport(cam,ctl,poiLabels,markerViewport,host.clientWidth,host.clientHeight))return;
@@ -514,7 +518,8 @@ export async function createDollhouse(host,{assetUrl,M,S,ROOMS,PLAN,onSweep,onTa
         el.style.display='none';
         continue;
       }
-      tmp.copy(label.p).project(cam);
+      const roof=label.campusLandmark && updateSatellite?.roofCenter?.(label.id);
+      tmp.copy(roof||label.p).project(cam);
       if(!(tmp.z<1&&tmp.x>-1.05&&tmp.x<1.05&&tmp.y>-1.05&&tmp.y<1.05)){
         el.style.display='none';
         continue;
@@ -638,9 +643,9 @@ export async function createDollhouse(host,{assetUrl,M,S,ROOMS,PLAN,onSweep,onTa
         continue;
       }
       if(label.category){
-        el.style.color=dark?'#effaff':'#12374a';
-        el.style.background=dark?'linear-gradient(145deg,#294e60,#183541)':'linear-gradient(145deg,#fff,#edf5f9)';
-        el.style.border=dark?'1px solid #598298':'1px solid #d4e6ec';
+        el.style.color=dark?'#effff5':'#003c28';
+        el.style.background=dark?'linear-gradient(145deg,#22503d,#102a21)':'linear-gradient(145deg,#fff,#f0f8f3)';
+        el.style.border=dark?'1px solid #59826b':'1px solid #ccdfd5';
         el.style.textShadow='none';
         el.style.transform='translate(-50%, -50%)';
         label.name.hidden=!full;
@@ -956,7 +961,11 @@ export async function createDollhouse(host,{assetUrl,M,S,ROOMS,PLAN,onSweep,onTa
         icon.style.cssText+=';width:16px;height:16px;flex:0 0 16px';
         el.style.width='max-content';
         name.style.cssText='max-width:155px;white-space:normal;overflow-wrap:break-word';
-        if(t.campusLandmark){el.title='Double-click or double-tap to open '+t.label;el.style.touchAction='manipulation';}
+        if(t.campusLandmark){
+          el.classList.add('campus-link');
+          el.title='View places in '+t.label;
+          el.style.touchAction='manipulation';
+        }
         el.onclick=e=>{e.stopPropagation();activeTooltip=null;tooltip.hidden=true;if(updateSatellite?.tapBuildingTag?.(t.id,e))return;updateSatellite?.selectBuildingTag?.(t.id);onTag(t.id);};el.style.display='none';lh.appendChild(el);
         labels.unshift({el,r:{scanned:true},category:true,id:t.id,number:t.number,endpointChoice:t.endpointChoice,name,directoryPlace:!!t.directoryPlace,campusLandmark:!!t.campusLandmark,preferName:!!t.preferName,p:new THREE.Vector3(a.x,a.y,a.z),w:0,h:0});
       }

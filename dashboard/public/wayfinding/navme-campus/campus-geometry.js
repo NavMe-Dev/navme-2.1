@@ -1,5 +1,17 @@
 import * as THREE from './vendor/three.module.min.js';
 
+// The saved UNCC registration places the Union and UREC sidewalk scans
+// about 16 pixels north of the paths on Esri level 19. Apply the correction
+// only to that registration. A subsequent editor alignment takes precedence.
+export function campusImageryTransform(rows){
+  const [[a,b,tx],[c,d,ty]]=rows;
+  const surveyed=[1.22539713,-.00323616,-8987467.80125,.00323616,1.22539713,4205878.40061];
+  if(![a,b,tx,c,d,ty].every((n,i)=>Math.abs(n-surveyed[i])<1e-5))return rows;
+  // This affine maps scans to Web Mercator, so moving imagery north
+  // means decreasing the northing sampled at each fixed scan.
+  return [[a,b,tx],[c,d,ty-4*Math.hypot(c,d)]];
+}
+
 // Fit a tilted map to the part of the viewport not occupied by the search
 // panel and route sheet. Solve the four perspective frustum limits per point.
 export function frameCampusMap(camera,orbit,points,rect,width,height,ground,route=false,options={}){
@@ -38,12 +50,21 @@ export function frameCampusMap(camera,orbit,points,rect,width,height,ground,rout
   return true;
 }
 
+export function campusHomeCorners(buildings,project){
+  const focus=new Set(['Popp Martin Student Union','University Recreation Center',
+    'College of Health and Human Services','Mebane Hall']);
+  return buildings.filter(b=>focus.has(b.name)).flatMap(b=>b.ring.map(ll=>{
+    const {x,y}=project(...ll);
+    return [x,y];
+  }));
+}
+
 export function frameCampusHome(camera,orbit,corners,rect,w,h,ground){
   const {width,height}=rect||{width:w,height:h};
-  // Orient the Union-to-Friday diagonal along the available screen area.
-  const tilt=.78,heading=Math.atan2(height,width*Math.cos(tilt))-.60;
+  // Keep neighboring roofs distinct in a narrow opening between the panels.
+  const tilt=width>height*1.25 ? .77 : .55,heading=-.15;
   const points=corners.flatMap(([x,y])=>[
-    new THREE.Vector3(x,y,ground),new THREE.Vector3(x,y,ground+24)
+    new THREE.Vector3(x,y,ground),new THREE.Vector3(x,y,ground+27)
   ]);
   return frameCampusMap(camera,orbit,points,rect,w,h,ground,false,
     {tilt,heading,tight:true,padding:width<600?19:30});

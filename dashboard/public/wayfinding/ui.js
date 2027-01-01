@@ -197,6 +197,18 @@ function wfDbg(level, source, message, meta) {
     }
     return top;
   }
+  // One gesture moves one stop. Bound the drag itself, so release never
+  // bounces back across a stop after a long swipe.
+  const middleSheetFraction = .46;
+  function sheetStep(levels, index, delta) {
+    const next = Math.min(levels.length-1, Math.max(0, index+Math.sign(delta)));
+    const distance = Math.abs(levels[next]-levels[index]);
+    const threshold = Math.max(6, Math.min(32, distance*.35));
+    return {
+      height: levels[index]+Math.sign(delta)*Math.min(distance, Math.abs(delta)),
+      index: Math.abs(delta)>=threshold ? next : index
+    };
+  }
   function drawerMaxHeight(element) {
     const bottom = parseFloat(getComputedStyle(element).bottom) || 0;
     return Math.max(32,innerHeight-drawerTopLimit()-bottom);
@@ -286,7 +298,7 @@ function wfDbg(level, source, message, meta) {
       if(action==='access' || action==='directions') return $('btnDirQuick').click();
       if(action==='saved') return showSavedPlaces();
       collapsed=false;
-      drawerFraction=.66;
+      drawerFraction=.32;
       if(action==='buildings'){
         buildingsOpen=true;
         render();
@@ -298,6 +310,17 @@ function wfDbg(level, source, message, meta) {
     }
     let collapsed = false;
     let previewObserver;
+    // Keep the full search prompt for assistive technology. Beside two
+    // filters, a small screen may only have room for the building name.
+    const fieldMeasure=document.createElement("canvas").getContext("2d");
+    const fieldObserver=new ResizeObserver(entries=>{
+      for(const {target} of entries){
+        const prompt=target.getAttribute('aria-label');
+        fieldMeasure.font=getComputedStyle(target).font;
+        target.placeholder=target.clientWidth >= fieldMeasure.measureText(prompt).width+10
+          ? prompt : target.dataset.scope;
+      }
+    });
     let drawerFraction = .36;
     let query = "", floor = "", type = "", range = "";
     let clusterIds = null;
@@ -338,50 +361,58 @@ function wfDbg(level, source, message, meta) {
     function bindDrawerHandle() {
       const handle = panel.querySelector('.overview-handle');
       let drag = null, moved = false;
+      // The shortcut tray fits its contents and has just two positions.
+      const stops = panel.classList.contains("visitor-home") ? [0,.36] : [0,.32,middleSheetFraction,.62,.82];
+      const current = () => collapsed ? 0 : Math.max(1,stops.indexOf(drawerFraction));
       const snap = fraction => {
-        // The shortcut tray fits its contents and has just two positions.
-        if (panel.classList.contains("visitor-home") && fraction) fraction = .36;
+        const wasCollapsed = collapsed;
         collapsed = fraction === 0;
         if (!collapsed) drawerFraction = fraction;
-        render();
+        // Preserve list scroll, focus and thumbnail observers when resizing.
+        if (wasCollapsed === collapsed) {
+          panel.classList.toggle('collapsed',collapsed);
+          layoutDrawer();
+        } else render();
       };
       handle.onclick = () => {
-        if (!moved) snap(collapsed ? .36 : panel.classList.contains("visitor-home") ? 0 :
-          drawerFraction < .5 ? .62 : drawerFraction < .7 ? .82 : 0);
+        if (!moved) snap(stops[current()+1] ?? stops[stops.length-2]);
         moved = false;
       };
       handle.onkeydown = event => {
         if (event.key !== 'ArrowUp' && event.key !== 'ArrowDown') return;
         event.preventDefault();
-        snap(event.key === 'ArrowUp' ? (collapsed ? .36 : drawerFraction < .5 ? .62 : .82) : (drawerFraction > .7 ? .62 : drawerFraction > .5 ? .36 : 0));
+        const step = event.key === 'ArrowUp' ? 1 : -1;
+        snap(stops[current()+step] ?? stops[current()]);
       };
       handle.onpointerdown = event => {
-        if (isDesk() || event.button !== 0) return;
-        drag = {y:event.clientY,height:panel.getBoundingClientRect().height}; moved = false; drawerDragging = true;
+        if (isDesk() || event.button !== 0 || !event.isPrimary) return;
+        const max = overviewMaxHeight();
+        const levels = stops.map(f => f ? Math.min(max,Math.round(innerHeight*f)) : 68);
+        levels[current()] = panel.getBoundingClientRect().height;
+        drag = {id:event.pointerId,y:event.clientY,levels,index:current()}; moved = false; drawerDragging = true;
         handle.setPointerCapture(event.pointerId);
         document.body.classList.add('overview-dragging');
       };
       handle.onpointermove = event => {
-        if (!drag) return;
+        if (drag?.id !== event.pointerId) return;
         const delta = drag.y-event.clientY;
         if (Math.abs(delta) > 5) moved = true;
         if (!moved) return;
         panel.classList.remove('collapsed');
-        panel.style.height = Math.max(68,Math.min(overviewMaxHeight(),drag.height+delta))+'px';
+        panel.style.height = sheetStep(drag.levels,drag.index,delta).height+'px';
         syncDrawerControls();
       };
       const finish = event => {
-        if (!drag) return;
-        const height = panel.getBoundingClientRect().height;
+        if (drag?.id !== event.pointerId) return;
+        const target = sheetStep(drag.levels,drag.index,drag.y-event.clientY).index;
         drag = null; drawerDragging = false; document.body.classList.remove('overview-dragging');
         if (handle.hasPointerCapture(event.pointerId)) handle.releasePointerCapture(event.pointerId);
-        if (moved) {
-          const fraction = height/innerHeight;
-          snap([0,.36,.62,.82].reduce((best,value)=>Math.abs(value-fraction)<Math.abs(best-fraction)?value:best,0));
-        } else layoutDrawer();
+        if (moved) snap(stops[event.type==='pointerup' ? target : current()]);
+        else layoutDrawer();
       };
       handle.onpointerup = finish;
       handle.onpointercancel = finish;
+      handle.onlostpointercapture = finish;
     }
     window.addEventListener('resize', layoutDrawer);
     window.addEventListener('wf-drawer-limit', layoutDrawer);
@@ -436,8 +467,8 @@ function wfDbg(level, source, message, meta) {
       const filters = directoryFilters(items);
       if (activeKey !== 'student union' || !filters.floor.choices.length) delete filters.floor;
       if (activeKey === ALL_CAT || inBuildingDirectory()) delete filters.range;
-      return `<label class="directory-search"><span class="ms" aria-hidden="true">search</span>
-          <span class="input-frame"><input type="search" maxlength="100" aria-label="${esc(t('viewer.searchInside', {name:title}))}" placeholder="${esc(t('viewer.searchInside', {name:title}))}" value="${esc(query)}"></span></label>
+      return `<div class="directory-tools"><label class="directory-search"><span class="ms" aria-hidden="true">search</span>
+          <span class="input-frame"><input type="search" maxlength="100" data-scope="${esc(title)}" aria-label="${esc(t('viewer.searchInside', {name:title}))}" placeholder="${esc(t('viewer.searchInside', {name:title}))}" value="${esc(query)}"></span></label>
         <div class="directory-filters" role="group" aria-label="Place filters">
           ${Object.entries(filters).map(([key,filter])=>`
             <button type="button" class="directory-filter-chip" data-filter="${key}" aria-controls="directoryFilterOptions" aria-expanded="false">
@@ -446,7 +477,7 @@ function wfDbg(level, source, message, meta) {
               <span class="ms directory-filter-arrow" aria-hidden="true">expand_more</span>
             </button>`).join('')}
         </div>
-        <div id="directoryFilterOptions" class="directory-filter-popover" popover="auto"></div>`;
+        </div><div id="directoryFilterOptions" class="directory-filter-popover" popover="auto"></div>`;
     }
     function bindDirectoryFilters(items,input) {
       const popup = panel.querySelector('.directory-filter-popover');
@@ -574,7 +605,7 @@ function wfDbg(level, source, message, meta) {
             clusterIds = null;
             frameWindow?.navmeResetCluster?.();
             if (!isDesk() && numberedDirectory) {
-              drawerFraction = .39;
+              drawerFraction = .32;
               layoutDrawer();
             }
             updateResults(items, false);
@@ -618,6 +649,7 @@ function wfDbg(level, source, message, meta) {
       const title=activeKey===ALL_CAT ? t('viewer.allPlacesShort') : activeKey ?
         CHIPS().find(([key])=>key===activeKey)?.[1] : buildingsOpen ? t('viewer.buildings') : t('viewer.exploreCampus');
       panel.classList.toggle("visitor-home",landing);
+      panel.classList.toggle("search-directory",Boolean(campus && activeKey && !collapsed));
       panel.classList.toggle("campus-directory", campus);
       panel.classList.toggle("campus-directory-home", campus && !activeKey);
       panel.innerHTML = `
@@ -650,7 +682,19 @@ function wfDbg(level, source, message, meta) {
         }
       }, {root:panel.querySelector(activeKey ? '.overview-places' : '.overview-categories'), rootMargin:'40px'});
       panel.querySelectorAll('[data-preview-poi]').forEach(card => previewObserver.observe(card));
-      panel.querySelector(".overview-collapse").onclick = () => { collapsed = !collapsed; render(); };
+      const collapse=panel.querySelector(".overview-collapse");
+      if(panel.classList.contains("search-directory")){
+        collapse.querySelector(".ms").textContent="close";
+        collapse.setAttribute("aria-label",t("common.close"));
+      }
+      collapse.onclick = () => {
+        if(panel.classList.contains("search-directory")){
+          window.dispatchEvent(new Event("wf-explore-campus"));
+          return;
+        }
+        collapsed = !collapsed;
+        render();
+      };
       const choose = key => toggleChip(key || null);
       const back = panel.querySelector(".overview-back");
       if (back) back.onclick = () => {
@@ -661,7 +705,11 @@ function wfDbg(level, source, message, meta) {
       panel.querySelectorAll('[data-browse]').forEach(b=>b.onclick=()=>browse(b.dataset.browse));
       panel.querySelectorAll("[data-category]").forEach(button => button.onclick = () => choose(button.dataset.category));
       const input = panel.querySelector('.directory-search input');
-      if (input) bindDirectoryFilters(items,input);
+      fieldObserver.disconnect();
+      if (input) {
+        fieldObserver.observe(input);
+        bindDirectoryFilters(items,input);
+      }
       updateResults(items);
     }
     window.addEventListener("wf-explore-campus", () => {
@@ -678,7 +726,7 @@ function wfDbg(level, source, message, meta) {
       if (activeKey !== key) {
         clusterIds = null;
         query = floor = type = range = "";
-        drawerFraction = directoryKeys[key] ? .39 : key || buildingsOpen ? .66 : .36;
+        drawerFraction = key || buildingsOpen ? .32 : .36;
         collapsed = false;
         activeKey = key;
       }
@@ -715,7 +763,7 @@ function wfDbg(level, source, message, meta) {
       }
       clusterIds = new Set(event.detail.filter(id=>byId[id]));
       if (!isDesk() && inBuildingDirectory()) {
-        drawerFraction = .56;
+        drawerFraction = .32;
         layoutDrawer();
       }
       if (collapsed) {
@@ -762,8 +810,7 @@ function wfDbg(level, source, message, meta) {
       }
       if (!isDesk() && !matchMedia("(max-height:540px) and (orientation:landscape)").matches) {
         top=Math.max(top,8-bounds.top);
-        if (panelBounds.height && obstruction===$("acList"))top=Math.max(top,panelBounds.bottom-bounds.top+6);
-        else if (panelBounds.height) bottom=Math.min(bottom,panelBounds.top-bounds.top-8,innerHeight-bounds.top-8);
+        if (panelBounds.height) bottom=Math.min(bottom,panelBounds.top-bounds.top-8,innerHeight-bounds.top-8);
       }else{
         left=Math.max(left,$("top").getBoundingClientRect().right-bounds.left+12);
         if (panelBounds.height && panelBounds.left > bounds.left + bounds.width / 2) {
@@ -890,7 +937,7 @@ function wfDbg(level, source, message, meta) {
           selectionKey = key;
           selectionViewer = target;
         }
-        fitOverview(frame,target, picking ? (isDesk()?null:$("acList")) :
+        fitOverview(frame,target, picking ? $("acSheet") :
           S.mode==="nav" || document.body.classList.contains("preview-session-active") ? null : $("sheet"));
       } else if (selectionViewer && (overview || !["dir","nav","place"].includes(S.mode))) {
         selectionViewer.navmeOverviewMarkers?.([]);
@@ -921,7 +968,7 @@ function wfDbg(level, source, message, meta) {
         render();
       }
       syncDrawerControls();
-      if (overview) fitOverview(frame,target);
+      if (overview) fitOverview(frame,target,isCampus()&&!$("acList").hidden ? $("acSheet") : panel);
     }
     window.addEventListener('navme-view-change',syncOverview);
     setInterval(syncOverview,250);
@@ -1573,19 +1620,93 @@ function wfDbg(level, source, message, meta) {
     }
     return res;
   }
+  let searchSnap=0, searchDrag=null;
+  function searchHeights(){
+    const height=window.visualViewport?.height||innerHeight;
+    const sheet=$("acSheet");
+    const bottom=innerHeight-parseFloat(getComputedStyle(sheet).bottom);
+    const available=Math.max(90,bottom-$("top").getBoundingClientRect().bottom-8);
+    const compact=Math.min(available,Math.max(132,Math.min(265,height*.32)));
+    // In portrait the map and its panorama button share the space above
+    // the results. In the side column the map remains visible to the right.
+    const reserve=sheet.offsetWidth>=innerWidth-1 ? Math.min(130,height*.18) : 0;
+    const full=Math.max(compact,Math.min(available-reserve,height*.82));
+    // Keep a usable middle position when a software keyboard limits height.
+    const margin=(full-compact)*.25;
+    const middle=Math.max(compact+margin,Math.min(full-margin,height*middleSheetFraction));
+    return [compact,middle,full].map(Math.round);
+  }
+  function bindSearchSheet(){
+    const handle=$("acHandle"),sheet=$("acSheet");
+    let moved=false;
+    function snap(index){
+      searchSnap=Math.max(0,Math.min(2,index));
+      positionSuggestions();
+    }
+    handle.onmousedown=event=>event.preventDefault();
+    handle.onpointerdown=event=>{
+      if(event.button!==0||!event.isPrimary)return;
+      moved=false;
+      searchDrag={id:event.pointerId,y:event.clientY,levels:searchHeights()};
+      sheet.setAttribute('data-dragging','');
+      handle.setPointerCapture(event.pointerId);
+    };
+    handle.onpointermove=event=>{
+      if(searchDrag?.id!==event.pointerId)return;
+      const {y,levels}=searchDrag;
+      const delta=y-event.clientY;
+      if(!moved&&Math.abs(delta)<5)return;
+      moved=true;
+      const size=searchSnap===0 && delta<0 ? Math.max(60,levels[0]+delta)
+        : sheetStep(levels,searchSnap,delta).height;
+      sheet.style.setProperty('--ac-size',size+'px');
+    };
+    handle.onpointerup=event=>{
+      if(searchDrag?.id!==event.pointerId)return;
+      const {y,levels}=searchDrag;
+      searchDrag=null;
+      sheet.removeAttribute('data-dragging');
+      if(!moved)return;
+      const delta=y-event.clientY;
+      if(delta < -55 && searchSnap===0)return cancelSearch(acTarget);
+      snap(sheetStep(levels,searchSnap,delta).index);
+    };
+    handle.onlostpointercapture=()=>{
+      if(searchDrag){searchDrag=null;sheet.removeAttribute('data-dragging');positionSuggestions();}
+    };
+    handle.onclick=event=>{
+      if(!moved||event.detail===0)snap(searchSnap===2 ? 1 : searchSnap+1);
+    };
+    handle.onkeydown=event=>{
+      if(event.key==="Escape")return cancelSearch(acTarget);
+      if(event.key!=="ArrowDown"&&event.key!=="ArrowUp")return;
+      event.preventDefault();
+      snap(searchSnap+(event.key==="ArrowUp"?1:-1));
+    };
+  }
   function positionSuggestions() {
     if ($("acList").hidden) return;
     const directions = $("acList").classList.contains("direction-results");
     const anchor = directions ? ($("chipsWrap").offsetHeight ? $("chipsWrap") : $("dirBox")) : $("searchBox");
     const top = $("top").getBoundingClientRect().top;
     $("top").style.setProperty("--acTop", Math.round(anchor.getBoundingClientRect().bottom - top + 6) + "px");
+    if(isCampus()){
+      const sheet=$("acSheet");
+      if(!searchDrag){
+        const levels=searchHeights();
+        sheet.style.setProperty('--ac-size',levels[searchSnap]+'px');
+        $("acHandle").setAttribute('aria-expanded',String(searchSnap>0));
+      }
+      const box=sheet.getBoundingClientRect();
+      document.body.style.setProperty("--list-clearance",Math.ceil(innerHeight-box.top+8)+"px");
+    }
   }
   function renderAc(input, extra, ids) {
     if (window.WFViewerLifecycle) window.WFViewerLifecycle.record("navigation", {action:input.value ? "search-input" : "search-open"});
     acTarget = input;
     if(endpointField(input)&&choosingEndpoint())return renderCampusEndpoints(input,ids);
     directionPicker=null;
-    $("acClose").hidden = true;
+    $("acClose").hidden = !isCampus();
     $("acList").classList.remove("direction-results");
     if (input === $("q") && S.uxMode === "buildings") {
       const txt = input.value; const list = $("acList"); acItems = [];
@@ -1681,8 +1802,11 @@ function wfDbg(level, source, message, meta) {
       return;
     }
     list.classList.toggle("direction-results", directionSearch);
-    $("acClose").hidden = !directionSearch;
-    list.innerHTML = html; list.hidden = false; document.body.classList.add("ac-open"); acSel = -1; input.setAttribute("aria-expanded", "true");
+    $("acClose").hidden = !directionSearch && !isCampus();
+    if(isCampus() && !directionSearch && html.startsWith('<li role="option"')){
+      html='<li class="hdr" role="presentation">'+esc(t('viewer.suggestions'))+'</li>'+html;
+    }
+    list.innerHTML = html; list.scrollTop=0; list.hidden = false; document.body.classList.add("ac-open"); acSel = -1; input.setAttribute("aria-expanded", "true");
     list.querySelectorAll("li[role=option]").forEach((li, i) => { li.onmousedown = (e) => { e.preventDefault(); pickAc(+li.id.slice(2)); }; });
     positionSuggestions();
   }
@@ -1747,6 +1871,9 @@ function wfDbg(level, source, message, meta) {
   }
   function closeAc() {
     directionPicker=null;
+    searchSnap=0;
+    searchDrag=null;
+    $("acSheet").removeAttribute('data-dragging');
     if (window.WFViewerLifecycle) window.WFViewerLifecycle.record("navigation", {action:"search-close"});
     $("acList").hidden = true; $("acClose").hidden = true;
     document.body.classList.remove("ac-open");
@@ -1795,7 +1922,7 @@ function wfDbg(level, source, message, meta) {
       // field's results.
       if(directionPicker && acTarget===input && (active===$("mpFrame") || !isDesk() || $("acList").contains(active)))return;
       const directionChip = S.mode === "dir" && active && active.closest("#chipsWrap");
-      if (active !== $("q") && active !== $("fromQ") && active !== $("toQ") && active !== $("acClose") &&
+      if (active !== $("q") && active !== $("fromQ") && active !== $("toQ") && !$("acSheet").contains(active) &&
           !active?.onJourneyPick && !directionChip && acTarget === input && !$("acList").hidden) {
         cancelSearch(input);
       }
@@ -1803,6 +1930,7 @@ function wfDbg(level, source, message, meta) {
   }
   function bindSearch() {
     const q = $("q");
+    if(isCampus())bindSearchSheet();
     $("acClose").onmousedown = event => event.preventDefault();
     $("acClose").onclick = () => cancelSearch(acTarget);
     acKeys(q);
@@ -1952,8 +2080,9 @@ function wfDbg(level, source, message, meta) {
     // must reliably reopen its POI list instead of unexpectedly returning home.
     if (isCampus()) {
       closeAc();
-      $("q").value = CHIPS().find(([key])=>key===c)?.[1] || "";
-      $("btnClearQ").hidden = !$("q").value;
+      // The lower field owns the building scope. Keep campus search global.
+      $("q").value = "";
+      $("btnClearQ").hidden = true;
     }
     S.filter = c;
     document.querySelectorAll("#chips .chip[data-cat]").forEach(b => { const on = b.dataset.cat === S.filter; b.classList.toggle("on", on); b.setAttribute("aria-pressed", on); });
@@ -2715,9 +2844,9 @@ function wfDbg(level, source, message, meta) {
           );
           const tiles = entries.map(([gName, items]) => {
             const iconName = esc(LUCIDE_TO_MS[items[0].icon_key] || "info");
-            return `<button type="button" class="fac-tile" data-fac-cat="${esc(gName)}" style="display:flex;flex-direction:column;align-items:center;justify-content:center;gap:6px;padding:12px 6px;border:1px solid #e2e8f0;border-radius:12px;background:#f8fafc;cursor:pointer;text-align:center">
-              <span style="width:36px;height:36px;border-radius:10px;background:#e0edff;color:#2563eb;display:flex;align-items:center;justify-content:center"><span class="ms" style="font-size:20px">${iconName}</span></span>
-              <span style="font-size:12px;font-weight:600;color:#0f172a;line-height:1.2">${esc(gName)}</span>
+            return `<button type="button" class="fac-tile" data-fac-cat="${esc(gName)}" style="display:flex;flex-direction:column;align-items:center;justify-content:center;gap:6px;padding:12px 6px;border:1px solid var(--line);border-radius:12px;background:var(--bg2);cursor:pointer;text-align:center">
+              <span style="width:36px;height:36px;border-radius:10px;background:var(--wash);color:var(--blue);display:flex;align-items:center;justify-content:center"><span class="ms" style="font-size:20px">${iconName}</span></span>
+              <span style="font-size:12px;font-weight:600;color:var(--txt);line-height:1.2">${esc(gName)}</span>
               <span class="muted" style="font-size:11px">${items.length}</span>
             </button>`;
           }).join("");
@@ -2740,10 +2869,10 @@ function wfDbg(level, source, message, meta) {
             const m = distMeters(f);
             const facilityFloor = isCampus() ? visitorFloor(byId[f.id] || f) : f.floor;
             const iconName = esc(LUCIDE_TO_MS[f.icon_key] || "info");
-            return `<li><button type="button" class="fac-res-btn" data-fac-id="${esc(f.id)}" style="width:100%;display:flex;align-items:center;gap:10px;padding:10px 6px;border:0;border-bottom:1px solid #e2e8f0;background:none;text-align:left;cursor:pointer">
-              <span style="width:36px;height:36px;border-radius:10px;background:#e0edff;color:#2563eb;display:flex;align-items:center;justify-content:center;flex-shrink:0"><span class="ms" style="font-size:20px">${iconName}</span></span>
+            return `<li><button type="button" class="fac-res-btn" data-fac-id="${esc(f.id)}" style="width:100%;display:flex;align-items:center;gap:10px;padding:10px 6px;border:0;border-bottom:1px solid var(--line);background:none;text-align:left;cursor:pointer">
+              <span style="width:36px;height:36px;border-radius:10px;background:var(--wash);color:var(--blue);display:flex;align-items:center;justify-content:center;flex-shrink:0"><span class="ms" style="font-size:20px">${iconName}</span></span>
               <div style="flex:1;min-width:0">
-                <div style="font-weight:600;font-size:14px;color:#0f172a">${esc(f.facility_name)}</div>
+                <div style="font-weight:600;font-size:14px;color:var(--txt)">${esc(f.facility_name)}</div>
                 <div class="muted" style="font-size:12px"><span class="ms" style="font-size:14px;vertical-align:middle">directions_walk</span> ${fmtWalk(m)}${facilityFloor ? ` · ${esc(facilityFloor)}` : ""}</div>
               </div>
               <span class="ms muted" style="font-size:18px">chevron_right</span>
@@ -2987,7 +3116,24 @@ function wfDbg(level, source, message, meta) {
     foldRoute(false);
     $("searchBox").hidden = true; $("dirBox").hidden = false; closeAc();
     syncDirFields(); applyPadding();
-    if (!S.to) { setSheet(`<div class="muted" style="padding:8px 0">${esc(t("viewer.chooseDestination"))}</div>`, "peek"); S.dirFocus = "to"; try { $("toQ").classList.add("dir-focus-input"); $("fromQ").classList.remove("dir-focus-input"); } catch (e) {} $("toQ").focus(); closeSheet(); if ($("acList").hidden) $("toQ").click(); return; }
+    // Let phone users choose a building before opening the software keyboard.
+    const openPicker=input=>{
+      if(isCampus()&&!isDesk()){
+        if(input!==acTarget)directionCategories[input.id]=ALL_CAT;
+        renderAc(input);
+      }else{
+        input.focus();
+        if($("acList").hidden)input.click();
+      }
+    };
+    if (!S.to) {
+      S.dirFocus="to";
+      $("toQ").classList.add("dir-focus-input");
+      $("fromQ").classList.remove("dir-focus-input");
+      closeSheet();
+      openPicker($("toQ"));
+      return;
+    }
     if (!S.from) {
       // MP mode: no 2D map to tap, but "Pick on map" still exists there as a dollhouse
       // pick-and-walk (see pickOnMapMp()) — and GPS has real meaning (on-site visitor).
@@ -3000,8 +3146,7 @@ function wfDbg(level, source, message, meta) {
       try { $("fromQ").classList.add("dir-focus-input"); $("toQ").classList.remove("dir-focus-input"); } catch (e) {}
       closeSheet();
       if (!showDestination) {
-        $("fromQ").focus();
-        if ($("acList").hidden) $("fromQ").click();
+        openPicker($("fromQ"));
       }
       return;
     }
@@ -4357,9 +4502,12 @@ function wfDbg(level, source, message, meta) {
     if (viewport) {
       const sizeSearch = () => {
         document.body.style.setProperty('--visitor-height',viewport.height+'px');
+        document.body.style.setProperty('--keyboard-inset',Math.max(0,innerHeight-viewport.height-viewport.offsetTop)+'px');
         document.body.classList.toggle('compact-results', viewport.height < 410 && viewport.height < innerHeight - 60 && viewport.scale === 1);
+        if(!$("acList").hidden)positionSuggestions();
       };
       viewport.addEventListener('resize', sizeSearch);
+      viewport.addEventListener('scroll', sizeSearch);
       sizeSearch();
     }
     let limitFrame=0;
@@ -4373,6 +4521,7 @@ function wfDbg(level, source, message, meta) {
       });
     });
     for(const id of ['top','weatherBadge'])if($(id))limitObserver.observe($(id));
+    new ResizeObserver(positionSuggestions).observe(isCampus() ? $("acSheet") : $("acList"));
 
   }
   function closeSheet() {

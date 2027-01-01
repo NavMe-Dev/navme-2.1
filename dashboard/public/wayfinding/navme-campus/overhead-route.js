@@ -1,6 +1,6 @@
 import * as THREE from './vendor/three.module.min.js';
 import {frameCampusOverview} from './campus-geometry.js';
-import {drawPosition,followInset} from './navigation-heading.js';
+import {drawPosition,followInset} from './navigation-heading.js?v=charlotte1';
 
 export function createOverheadRoute(host,camera,controls,planeZ){
   const layer=document.createElement('canvas');
@@ -80,18 +80,18 @@ export function createOverheadRoute(host,camera,controls,planeZ){
     const path=points.map(screen);
     const narrow = w < 500;
     const routeWidth = mini?3:narrow ? 8 : 9;
-    // The darker casing separates the blue line from light roofs and dark imagery.
+    // The darker casing separates the green line from light roofs and dark imagery.
     ctx.beginPath();
     for(const [x,y] of path)ctx.lineTo(x,y);
     ctx.save();
     ctx.shadowColor='rgba(6,26,52,.38)';
     ctx.shadowBlur=4;
     ctx.shadowOffsetY=1;
-    ctx.strokeStyle='#12488f';
+    ctx.strokeStyle='#fff';
     ctx.lineWidth=routeWidth+4;
     ctx.stroke();
     ctx.restore();
-    ctx.strokeStyle='#5ba9ff';
+    ctx.strokeStyle='#00734e';
     ctx.lineWidth=routeWidth;
     ctx.stroke();
     function dot(p,r,color,label){
@@ -141,18 +141,18 @@ export function createOverheadRoute(host,camera,controls,planeZ){
         const here=false;
         if(here){
           const [x,y]=screen(s);ctx.beginPath();ctx.arc(x,y,17,0,Math.PI*2);
-          ctx.fillStyle='rgba(26,115,232,.24)';ctx.fill();
+          ctx.fillStyle='rgba(0,80,53,.24)';ctx.fill();
         }
-        dot(s,here?11:9,visited?'#087f5b':here?'#1967da':'#ffffff',visited?'✓':here?'●':null);
-        if(!visited&&!here){const [x,y]=screen(s);ctx.strokeStyle='#1556ac';ctx.lineWidth=2;ctx.stroke();ctx.fillStyle='#1556ac';ctx.font='bold 11px system-ui';ctx.textAlign='center';ctx.textBaseline='middle';ctx.fillText(String(i+1),x,y);}
+        dot(s,here?11:9,visited?'#087f5b':here?'#005035':'#ffffff',visited?'✓':here?'●':null);
+        if(!visited&&!here){const [x,y]=screen(s);ctx.strokeStyle='#005035';ctx.lineWidth=2;ctx.stroke();ctx.fillStyle='#005035';ctx.font='bold 11px system-ui';ctx.textAlign='center';ctx.textBaseline='middle';ctx.fillText(String(i+1),x,y);}
       });
-      if(!cursor&&!progress.finished && progress.stops[progress.index])dot(progress.stops[progress.index],7,'#1967da','●');
+      if(!cursor&&!progress.finished && progress.stops[progress.index])dot(progress.stops[progress.index],7,'#005035','●');
       // Compact, non-interactive key: symbols communicate status without color alone.
       // Leave the lower right corner free for the panorama button.
       const mobile=w<500,width=Math.min(w-(mobile?80:24),310),x=mobile?10:(w-width)/2,y=h-54;
       ctx.fillStyle='rgba(255,255,255,.96)';ctx.fillRect(x,y,width,36);
       ctx.font='600 '+Math.min(11,width/25)+'px system-ui';ctx.textAlign='center';ctx.textBaseline='middle';
-      [['✓ Visited','#087f5b'],['● You are here','#1967da'],['○ Upcoming','#374151']].forEach(([label,color],i)=>{ctx.fillStyle=color;ctx.fillText(label,x+width*(i+.5)/3,y+18);});
+      [['✓ Visited','#087f5b'],['● You are here','#005035'],['○ Upcoming','#374151']].forEach(([label,color],i)=>{ctx.fillStyle=color;ctx.fillText(label,x+width*(i+.5)/3,y+18);});
       layer.setAttribute('aria-label',`${progress.finished?positions.length:instructionScans.filter(n=>n<=progress.index+1e-6).length} instruction points passed. Current section ${currentInstruction+1} of ${positions.length}.`);
     }
     if(cursor)drawPosition(ctx,cursor,screen,mini);

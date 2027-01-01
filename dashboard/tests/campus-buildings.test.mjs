@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import {gunzipSync} from 'node:zlib';
 import * as T from '../public/wayfinding/navme-campus/vendor/three.module.min.js';
 import {modelMatrix,buildingLayer} from '../public/wayfinding/navme-campus/campus-buildings.js';
-import {frameCampusMap,frameCampusHome} from '../public/wayfinding/navme-campus/campus-geometry.js';
+import {frameCampusMap,frameCampusHome,campusHomeCorners,campusImageryTransform} from '../public/wayfinding/navme-campus/campus-geometry.js';
 import {groupMapPoints} from '../public/wayfinding/navme-campus/marker-groups.js';
 
 const base=new URL('../public/wayfinding/navme-campus/',import.meta.url);
@@ -12,6 +12,22 @@ const read=file=>fs.readFileSync(new URL(file,base));
 const meta=JSON.parse(read('campus-buildings.json'));
 const footprints=JSON.parse(read('building-footprints.json')).buildings;
 const project=(lon,lat)=>({x:188+(lon+80.733705)*90800,y:13+(lat-35.30861)*111200});
+
+test('UNCC imagery shifts north for the measured registration only, without changing stored coordinates',()=>{
+  const rows=[[1.225397130134081,-.003236158354599339,-8987467.801248943],
+    [.003236158354599339,1.225397130134081,4205878.400606372]];
+  const original=structuredClone(rows);
+  const corrected=campusImageryTransform(rows);
+  assert.deepEqual(rows,original);
+  assert.deepEqual(corrected[0],rows[0]);
+  const [c,d,north]=corrected[1];
+  assert.deepEqual([c,d],rows[1].slice(0,2));
+  assert.ok(Math.abs((rows[1][2]-north)/Math.hypot(c,d)-4)<1e-7);
+  assert.equal(campusImageryTransform(corrected),corrected);
+  const adjusted=structuredClone(rows);
+  adjusted[0][2]+=1;
+  assert.equal(campusImageryTransform(adjusted),adjusted);
+});
 
 test('V1 anchors map into tour coordinates and height points up',()=>{
   const m=modelMatrix(meta.anchors,project,-20);
@@ -36,7 +52,7 @@ test('route opens scanned floors without moving endpoints and clearing restores 
   assert.ok(layer.layers.every(m=>m===union || m.userData.hoverTint.value===0));
   layer.highlight(union.name,false);
   assert.equal(union.userData.hoverTint.value,0);
-  assert.equal(union.material.color.getHex(),0x075571);
+  assert.equal(union.material.color.getHex(),0x005035);
   layer.highlight();
   assert.equal(union.material.color.getHex(),0xffffff);
   const route=[{x:214.27,y:-7.25,z:7.32},{x:179.84,y:2.75,z:.4}];
@@ -51,23 +67,27 @@ test('route opens scanned floors without moving endpoints and clearing restores 
   assert.ok(layer.group.children.filter(m=>m.isInstancedMesh).every(m=>!m.visible));
 });
 
-test('campus opens tightly around Student Union through Friday Hall on phones and desktop',()=>{
-  const corners=footprints.filter(b=>/Student Union|Friday Hall/.test(b.name))
-    .flatMap(b=>b.ring.map(ll=>{const {x,y}=project(...ll);return [x,y];}));
+test('campus centers Student Union, UREC, CHHS and Mebane between the controls',()=>{
+  const corners=campusHomeCorners(footprints,project);
+  const expected=footprints.filter(b=>/Student Union|Recreation Center|Health and Human Services|Mebane/.test(b.name));
+  assert.deepEqual(corners,expected.flatMap(b=>b.ring.map(ll=>{const {x,y}=project(...ll);return [x,y];})));
   for(const [w,h,left,top,width,height] of [
     [320,568,8,160,304,174],[390,844,8,181,374,341],
-    [1366,850,410,8,948,834],[1920,1080,410,8,1502,1064]
+    [375,667,8,176,359,276],[667,375,362,8,297,359],
+    [1366,850,372,8,986,834],[1920,1080,372,8,1540,1064]
   ]){
-    const camera=new T.PerspectiveCamera(64,w/h,.1,5000);camera.up.set(0,0,1);
+    const camera=new T.PerspectiveCamera(34,w/h,.1,5000);camera.up.set(0,0,1);
     const orbit={target:new T.Vector3(),update(){camera.lookAt(this.target);camera.updateMatrixWorld()}};
     assert.ok(frameCampusHome(camera,orbit,corners,{left,top,width,height},w,h,-20));
     const screen=new T.Box2();
-    for(const [x,y] of corners)for(const z of [-20,4]){
+    for(const [x,y] of corners)for(const z of [-20,7]){
       const p=new T.Vector3(x,y,z).project(camera);
       screen.expandByPoint(new T.Vector2((1+p.x)*w/2-left,(1-p.y)*h/2-top));
     }
     assert.ok(screen.min.x>=8 && screen.min.y>=8 && screen.max.x<=width-8 && screen.max.y<=height-8);
     const size=screen.getSize(new T.Vector2());
+    const center=screen.getCenter(new T.Vector2());
+    assert.ok(Math.abs(center.x-width/2)<width*.06 && Math.abs(center.y-height/2)<height*.06);
     assert.ok(Math.max(size.x/width,size.y/height)>.79);
   }
 });

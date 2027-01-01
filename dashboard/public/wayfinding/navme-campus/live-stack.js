@@ -1,5 +1,5 @@
 import * as T from './vendor/three.module.min.js';
-import {drawPosition,followInset} from './navigation-heading.js';
+import {drawPosition,followInset} from './navigation-heading.js?v=charlotte1';
 import {loadFloor,insetVisibility,warmRegistration} from './floor-cloud.js?v=tiles1';
 import {containsPoint} from './stack-layout.js';
 import {campusFloor,floorIndex,projectTravel,splitRoute,stackHeight,visitAt} from './indoor-route.js?v=cutaway1';
@@ -354,7 +354,7 @@ export function createLiveStack(host,renderer,campus=null){
     const compact=host.classList.contains('preview-inset');
     const line=compact?2.8:w<540?4:5;
     ctx.strokeStyle='white';ctx.lineWidth=line+3;ctx.stroke();
-    ctx.strokeStyle='#4645ff';ctx.lineWidth=line;ctx.stroke();
+    ctx.strokeStyle='#00734e';ctx.lineWidth=line;ctx.stroke();
     function dot(p,r,fill){
       if(!visible(p))return;
       if(compact)r*=.7;
@@ -365,13 +365,13 @@ export function createLiveStack(host,renderer,campus=null){
     }
     function doorway(p,label){
       if(!visible(p))return;
-      dot(p,6,'#007e87');
+      dot(p,6,'#005035');
       if(compact)return;
       const [x,y]=layout.project(p);
       ctx.font='600 12px system-ui';ctx.textAlign='center';
       ctx.strokeStyle='white';ctx.lineWidth=4;
       ctx.strokeText(label,x,y-13);
-      ctx.fillStyle='#005963';ctx.fillText(label,x,y-13);
+      ctx.fillStyle='#003c28';ctx.fillText(label,x,y-13);
     }
     if(campus&&route.scanPath){
       ctx.fillStyle='#fff';ctx.beginPath();
@@ -382,10 +382,10 @@ export function createLiveStack(host,renderer,campus=null){
       }
       ctx.fill();
       for(let i=1;i<path.length;i++){
-        if(visible(path[i-1])!==visible(path[i]))dot(visible(path[i])?path[i]:path[i-1],5,'#007e87');
+        if(visible(path[i-1])!==visible(path[i]))dot(visible(path[i])?path[i]:path[i-1],5,'#005035');
       }
     }
-    if(current.start===0)dot(path[0],6,'#4841ff');
+    if(current.start===0)dot(path[0],6,'#005035');
     else doorway(path[0],'Enter');
     if(current.end===routeEnd)dot(path.at(-1),7,'#fb4566');
     else doorway(path.at(-1),'Exit');

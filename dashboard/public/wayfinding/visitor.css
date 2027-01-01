@@ -10,6 +10,40 @@
 }
 body.large {--fs:20px;--caption:18px;--title:28px;--target:52px}
 body.dark {--txt:#f5fbff;--bg:#18323e;--line:#436676;--txt2:#c3d9e1;--wash:#254e60;--blue:#a7e1f4;--bg2:#24414f;--blue-d:#004660;--accent:#075974}
+
+/* UNC Charlotte visitor palette. Set it before the campus data arrives so
+   the launch screen, regular and large type, and the sheets share a theme. */
+html.charlotte,html.charlotte body,body.visitor-campus {
+  --charlotte-green:#005035;--niner-gold:#a49665;
+  --blue:var(--charlotte-green);--blue-d:#003c28;--accent:var(--charlotte-green);
+  --txt:#102f25;--txt2:#455f54;--line:#d1dfd7;
+  --bg:#fff;--bg2:#eff5f1;--wash:#e1f1e8;
+  --soft-accent:#a6d8bf;--accent-rgb:0,80,53;--selection-bg:#e1f1e8;
+  --sh2:0 5px 20px #071f1626,0 1px 4px #071f1622;
+  accent-color:var(--blue);
+}
+html.charlotte body.dark,body.visitor-campus.dark {
+  --blue:#adedd0;--accent:#006747;--txt:#f5fbf7;--txt2:#c1d9cd;
+  --bg:#102a21;--bg2:#19392e;--wash:#204b3a;--line:#416655;
+  --soft-accent:#69b092;
+}
+html.charlotte.navme-starting,html.charlotte.navme-starting #campusLoadingLabel {background:#002b1d}
+html.charlotte .arrival-brand small {color:#e1f1e8}
+html.charlotte .arrival-progress {background:#245440;box-shadow:none}
+html.charlotte #campusLoadingLabel .arrival-progress::before {background:linear-gradient(90deg,var(--niner-gold),#f8edc6)}
+html.charlotte .arrival-credit {background:#002b1dcc}
+body.visitor-campus #visitorVenue {border-color:var(--niner-gold)}
+body.visitor-campus #btnBrand strong {color:var(--blue)}
+body.visitor-campus #ui #acHandle span,
+body.visitor-campus #ui #sheet .handle span,
+body.visitor-campus #overviewDirectory .overview-handle span {background:var(--niner-gold)}
+body.visitor-campus #ui #acHandle:is(:focus-visible,:active) span {background:var(--blue)}
+body.visitor-campus .curve-fill {stroke:var(--niner-gold)}
+body.visitor-campus .curve-arrow {fill:var(--charlotte-green)}
+body.visitor-campus #mpRouteGuidance .guidance-then {background:var(--blue-d)}
+body.visitor-campus #cancelPreview {color:var(--charlotte-green)}
+body.visitor-campus #overviewDirectory .directory-result.pin-focus,
+body.visitor-campus #ui #acList li.pin-focus {background:var(--wash)}
 body :is(#ui,#overviewDirectory,#mpOverlay,.wf-arrived) {font-size:var(--fs);line-height:1.35}
 body :is(#ui,#overviewDirectory,.wf-arrived,#mpDock) :is(button,input,select,[tabindex]):focus-visible {
   outline:3px solid var(--blue);outline-offset:2px;box-shadow:0 0 0 2px var(--bg);
@@ -97,7 +131,7 @@ body #overviewDirectory .directory-search input {font-size:max(16px,var(--fs))!i
 body #overviewDirectory .directory-filters {display:flex;gap:6px;flex:none}
 body #overviewDirectory .directory-filter-chip {flex:1;min-width:0;border-radius:13px;min-height:44px;padding:6px;color:var(--blue);background:var(--wash);font-size:var(--caption);justify-content:center}
 body #overviewDirectory .directory-filter-chip.filtered {box-shadow:inset 0 0 0 2px var(--blue)}
-body #overviewDirectory .directory-filter-value {white-space:normal;overflow-wrap:anywhere;line-height:1.2}
+body #overviewDirectory .directory-filter-value {white-space:nowrap;line-height:1.2}
 body #overviewDirectory .directory-filter-chip>.ms:first-child {display:none}
 body #overviewDirectory .directory-filter-popover button {min-height:46px;font-size:var(--fs)}
 body #overviewDirectory .directory-reset {color:var(--blue);background:var(--wash);border-radius:12px;min-height:48px}
@@ -422,17 +456,9 @@ body #overviewDirectory .directory-search input:focus-visible{outline:none;box-s
 body.compact-results.ac-open.dir #ui :is(#chipsWrap,#btnAddDestination){display:none}
 body.compact-results.ac-open.dir #dirBox:has(input:focus) :is(.dir-extra-row:not(:focus-within),#fromMeta){display:none}
 body.compact-results.ac-open.dir #dirBox:has(.dir-extra-row input:focus) :is(.dirfields>.dfield,#btnSwap){display:none}
-body.compact-results.ac-open #ui #acList{
+body.compact-results.ac-open:not(.visitor-campus) #ui #acList{
   max-height:calc(var(--visitor-height) - var(--acTop) - max(var(--edge),env(safe-area-inset-top)) - 6px);
   box-sizing:border-box;padding-block:4px
-}
-@media(max-width:767px) and (orientation:portrait){
-  body.compact-results #overviewDirectory.campus-directory:has(.directory-search input:focus){
-    bottom:auto;top:max(var(--edge),env(safe-area-inset-top));z-index:50;
-    height:calc(var(--visitor-height) - max(var(--edge),env(safe-area-inset-top)) - 6px)!important;
-    max-height:none;border-radius:var(--radius)
-  }
-  body.compact-results #overviewDirectory:has(.directory-search input:focus) :is(.overview-handle,.directory-filters){display:none}
 }
 
 /* Desktop place details follow the photo-first layout in panel 23. */
@@ -591,10 +617,10 @@ body #ui #btnDollhouse .ms:has(svg){display:grid;place-items:center;width:28px;h
 body #ui #ctrls.cbot {align-items:center;right:var(--edge)}
 @media(max-height:540px) and (orientation:landscape){body #ui #ctrls.cbot{right:calc(45vw + 16px)}}
 .preview-curve {display:none}
-@media(max-width:767px) and (orientation:portrait) {
   body {
     --wave-mask:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 360 32' preserveAspectRatio='none'%3E%3Cpath d='M0 31 C0 1 14 0 42 5 C91 14 125 25 180 25 C235 25 269 14 318 5 C346 0 360 1 360 31 V32 H0Z'/%3E%3C/svg%3E");
   }
+@media(max-width:767px) and (orientation:portrait) {
   body #ui #sheet:not([data-state=collapsed]), body #overviewDirectory:not(.collapsed),
   body #mpDock:not([hidden]),body #navBar,body .wf-arrived[open] .wf-arrived-card {
     --cap:32px;
@@ -631,7 +657,7 @@ body #ui #ctrls.cbot {align-items:center;right:var(--edge)}
   .curve-arrow {fill:#006e85;stroke:white;stroke-width:2.5;stroke-linejoin:round;filter:drop-shadow(0 1px 2px #00243488)}
   body.preview-session-active #ui #ctrls.cbot {bottom:calc(var(--preview-dock-height,154px) + 8px)!important}
   body.overview-directory-visible #ui #ctrls.cbot {bottom:var(--overview-controls-bottom)!important}
-  body:not(.preview-session-active) #ui:has(#sheet:not([hidden])) #ctrls.cbot {bottom:calc(var(--sheetH) + 8px)!important}
+  body:not(.preview-session-active,.overview-directory-visible) #ui:has(#sheet:not([hidden])) #ctrls.cbot {bottom:calc(var(--sheetH) + 8px)!important}
 }
 @media(min-width:768px){
   body #ui #ctrls.cbot {bottom:var(--edge)!important}
@@ -798,7 +824,7 @@ body :is(#accountSheet,#savePlaceSheet,#shareSheet,#locateChooser).loc-modal .di
 }
 .dialog-emblem,.saved-heading-icon {
   display:grid;place-items:center;box-sizing:border-box;width:46px;height:46px;border-radius:50%;
-  color:white;background:linear-gradient(145deg,#147992,var(--accent) 65%);
+  color:white;background:linear-gradient(145deg,var(--charlotte-green,#147992),var(--accent) 65%);
   border:3px solid var(--bg);box-shadow:0 2px 8px #123e5036;font-size:22px;
 }
 .dialog-emblem {position:absolute;z-index:1;top:-22px;left:50%;transform:translateX(-50%);pointer-events:none}
@@ -830,7 +856,7 @@ body #overviewDirectory.campus-directory [data-number] .directory-photo {
 #overviewDirectory .overview-places {scroll-padding-top:42px}
 @media(min-width:768px) and (min-height:541px) {
   body #overviewDirectory.campus-directory:has(.directory-search):not(.collapsed) {
-    top:var(--overview-desktop-top);bottom:var(--edge);height:auto;max-height:none;
+    top:auto;bottom:var(--edge);max-height:calc(100dvh - var(--overview-desktop-top) - var(--edge));
   }
 }
 body #overviewDirectory .directory-result.pin-focus{background:#d9f2fb}
@@ -840,9 +866,6 @@ body.visitor-campus.dir.ac-open #ui #ctrls.cbot{bottom:calc(14px + env(safe-area
 #ui #acList.direction-results [data-building] .s{display:block}
 #ui #acList.direction-results [data-building]>.ms{margin-inline-start:auto;font-size:18px;color:var(--blue)}
 @media(max-width:767px){
-  body.visitor-campus.dir #ui #acList.direction-results{
-    box-sizing:border-box;max-height:min(48dvh,calc(var(--visitor-height,100dvh) - var(--acTop) - max(var(--edge),env(safe-area-inset-top)) - 8px));padding:6px 10px
-  }
   #ui #acList.direction-results .hdr {text-transform:none;letter-spacing:normal;font-weight:600;min-height:24px}
   #ui #acList.direction-results li[role=option] {min-height:54px;gap:10px;padding:7px 5px}
   #ui #acList.direction-results .ic {height:36px;width:36px;border-radius:11px}
@@ -864,7 +887,7 @@ body.dark #ui #sheet.campus-place-details #sheetBody .actions-row1 .pill {
 }
 body.dark #ui #sheet.campus-place-details #sheetBody .actions-row1 .primary {
   background:var(--blue)!important;
-  color:#102e3b!important;
+  color:var(--blue-d)!important;
 }
 #ui .viewer-credit {
   padding:4px 8px;
@@ -882,7 +905,7 @@ body:not(.visitor-campus) #sidebarWeather {display:none!important}
 #drawer .viewer-credit-copy,#drawer .viewer-credit-copy strong,#sidebarWeather {color:var(--txt2);font-size:13px}
 #sidebarWeather {padding:8px 16px}
 #moreBuildings {display:none}
-body.visitor-campus.dir #acList.direction-results:not([hidden]) ~ #chipsWrap {
+body.visitor-campus.dir #acSheet:has(.direction-results:not([hidden])) ~ #chipsWrap {
   gap:6px;
   --pill-height:44px;
 }
@@ -905,7 +928,7 @@ body.visitor-campus.dir #ui #chipsWrap #chips .chip {
   border:1px solid var(--line);
 }
 body.visitor-campus.dir #ui #chipsWrap #chips .chip:not(.on) .ms {color:var(--blue)!important}
-body.visitor-campus.dir #acList.direction-results:not([hidden]) ~ #chipsWrap #moreBuildings {
+body.visitor-campus.dir #acSheet:has(.direction-results:not([hidden])) ~ #chipsWrap #moreBuildings {
   display:grid;place-items:center;flex:none;width:44px;height:44px;
   border-radius:50%;background:var(--bg);color:var(--blue);box-shadow:var(--sh1);
 }
@@ -939,4 +962,143 @@ body.visitor-campus.dir #acList.direction-results:not([hidden]) ~ #chipsWrap #mo
   }
   #ui #sheet.route-summary #sheetBody {display:block;overflow-y:auto}
   #ui #sheet.route-summary .route-summary-details {overflow:visible}
+}
+
+/* Campus browsing keeps the middle of the map free for building selection. */
+body.visitor-campus:not(.large) :is(#overviewDirectory,#searchBox,#dirBox,#acList,#chipsWrap,#sheet.route-summary,#sheet.campus-place-details) {
+  --fs:12px;--caption:11px;--title:14px;--field-scale:.75;
+}
+body.visitor-campus:not(.large) #ui #searchBox {grid-template-rows:31px 36px;row-gap:4px;padding:5px}
+body.visitor-campus:not(.large) #ui #searchBox :is(#btnBrand,.ib) {height:31px;min-height:31px}
+body.visitor-campus:not(.large) #ui #btnBrand strong {font-size:14px}
+body.visitor-campus:not(.large) #ui #searchBox .visitor-search {height:36px;min-height:36px}
+body.visitor-campus:not(.large) #ui #searchBox #q {--field-scale:.75}
+body.visitor-campus:not(.large) #overviewDirectory .overview-header {padding:1px 12px;gap:5px}
+body.visitor-campus:not(.large) #overviewDirectory.campus-directory .overview-content {
+  padding:6px 12px max(9px,env(safe-area-inset-bottom));gap:5px;
+}
+body.visitor-campus:not(.large) #overviewDirectory :is(.overview-collapse,.overview-back,.directory-search,.directory-filter-chip) {
+  min-height:32px;height:32px;min-width:32px;
+}
+body.visitor-campus:not(.large) #overviewDirectory .start-actions button {gap:3px;font-size:11px}
+body.visitor-campus:not(.large) #overviewDirectory .start-grid .ms {height:32px;font-size:18px;border-radius:10px}
+body.visitor-campus:not(.large) #overviewDirectory .start-pair {margin-top:8px}
+body.visitor-campus:not(.large) #overviewDirectory .start-pair button {min-height:36px;padding:4px;font-size:12px;border-radius:10px}
+body.visitor-campus:not(.large) #overviewDirectory .campus-building-row {grid-template-columns:38px minmax(0,1fr) auto 16px;min-height:42px;padding:3px;gap:8px}
+body.visitor-campus:not(.large) #overviewDirectory .campus-building-icon {width:38px;height:32px;border-radius:9px}
+body.visitor-campus:not(.large) #overviewDirectory .directory-result {min-height:44px;padding:4px;gap:8px;grid-template-columns:32px minmax(0,1fr)}
+body.visitor-campus:not(.large) #overviewDirectory .directory-result[data-number] {grid-template-columns:32px minmax(0,1fr) 14px}
+#overviewDirectory .directory-result[data-number]::after {grid-area:1/3;place-self:center}
+body.visitor-campus:not(.large) #overviewDirectory .directory-photo {height:32px;width:32px}
+body.visitor-campus:not(.large) #ui #sheet.route-summary .route-mode-tabs .route-profile {min-height:40px;padding:4px}
+body.visitor-campus:not(.large) #ui #sheet.route-summary .route-actions-primary .route-action {min-height:37px}
+body.visitor-campus:not(.large) #ui #sheet.route-summary .route-actions-primary {margin:5px 0 2px}
+body.visitor-campus.dir:not(.large) #ui #dirBox:not(.folded) {padding:5px 6px}
+body.visitor-campus.dir:not(.large) #ui #dirBox .dirfields>.dfield {grid-template-rows:minmax(35px,auto);min-height:35px}
+body.visitor-campus.dir:not(.large) #ui #dirBox .input-frame[data-endpoint-text]::before {font-size:12px;line-height:1.2}
+body.visitor-campus.dir:not(.large) #ui #dirBox .input-frame input {background:transparent}
+body.visitor-campus.dir.ac-open #ui #dirBox .input-frame:has(.dir-focus-input) {
+  box-shadow:inset 0 0 0 2px var(--blue);background:var(--wash);
+}
+body.visitor-campus.dir:not(.large) #ui #dirBox .dir-side-btns .ib {min-height:34px;height:34px}
+body.visitor-campus.dir:not(.large) #ui #dirBox .dirfields {gap:4px}
+body.visitor-campus.dir:not(.large) #ui #dirBox #btnAddDestination {min-height:26px;margin:0;font-size:11px}
+body.visitor-campus.dir:not(.large) #ui #chipsWrap {gap:4px;padding-block:0}
+body.visitor-campus.dir:not(.large) #ui #chipsWrap #chips {--pill-height:32px;gap:5px;padding:5px 2px}
+body.visitor-campus.dir:not(.large) #ui #chipsWrap #chips .chip {padding-inline:10px!important;font-size:11px}
+body.visitor-campus.dir:not(.large) #ui #acSheet ~ #chipsWrap #moreBuildings {width:32px;height:32px}
+
+/* Keep results in the bottom corner on desktop, and above the keyboard on phones. */
+body.visitor-campus #overviewDirectory.search-directory :is(.overview-title,.overview-count) {display:none}
+body.visitor-campus #overviewDirectory.search-directory .overview-header {justify-content:space-between}
+body.visitor-campus #overviewDirectory.search-directory .directory-tools {
+  display:flex;align-items:center;gap:5px;flex:none;min-width:0;
+}
+body.visitor-campus #overviewDirectory .directory-tools .directory-search {
+  flex:1 1 0;min-width:0;padding:0 7px;gap:4px;
+}
+body.visitor-campus #overviewDirectory .directory-tools .directory-search>.ms {font-size:16px}
+body.visitor-campus:not(.large) #overviewDirectory .directory-tools .directory-search input {--field-scale:.7}
+body.visitor-campus #overviewDirectory .directory-tools .directory-filters {
+  flex:0 1 auto;min-width:0;max-width:52%;gap:4px;padding:0;
+}
+body.visitor-campus #overviewDirectory .directory-tools .directory-filter-chip {
+  flex:0 1 auto;gap:1px;padding-inline:3px;font-size:var(--caption);white-space:nowrap;
+}
+body.visitor-campus #overviewDirectory .directory-tools .directory-filter-arrow {font-size:14px}
+body.visitor-campus #overviewDirectory.search-directory .overview-places {padding-top:0}
+@media(max-width:767px) and (orientation:portrait), (max-width:767px) and (min-height:541px) {
+  body.visitor-campus #overviewDirectory.search-directory {
+    bottom:var(--keyboard-inset,0px);
+    max-height:max(136px,calc(var(--visitor-height,100dvh) - var(--visitor-top,100px) - 6px));
+  }
+  body.visitor-campus #overviewDirectory.search-directory .overview-header {
+    position:absolute;inset:6px 8px auto;padding:0;pointer-events:none;z-index:2;
+  }
+  body.visitor-campus #overviewDirectory.search-directory .overview-header button {
+    width:34px;height:34px;min-width:34px;min-height:34px;
+    pointer-events:auto;color:var(--blue);background:transparent;
+  }
+  body.visitor-campus #overviewDirectory.search-directory .overview-header button .ms {font-size:18px}
+  body.visitor-campus #overviewDirectory.search-directory .overview-content {padding-top:9px}
+  body.visitor-campus.compact-results:has(#overviewDirectory.search-directory:not([hidden]) input:focus) #ui #ctrls.cbot {visibility:hidden}
+}
+#acSheet {display:contents}
+@media (prefers-reduced-motion:no-preference) {
+  body.visitor-campus #ui #acSheet:not([data-dragging]) {transition:max-height .18s ease-out}
+  body.visitor-campus:not(.overview-dragging) #overviewDirectory.search-directory {transition:height .18s ease-out}
+}
+body.visitor-campus #ui #acSheet:has(#acList:not([hidden])) {
+  --ac-bottom:max(var(--edge),var(--keyboard-inset,0px));
+  position:fixed;inset:auto auto var(--ac-bottom) var(--edge);z-index:5;
+  display:flex;flex-direction:column;width:var(--panelW);border-radius:0 0 15px 15px;
+  max-height:var(--ac-size,265px);
+  background:linear-gradient(180deg,var(--wash),var(--bg) 46px);
+  -webkit-mask:var(--wave-mask) top / 100% 32px no-repeat,linear-gradient(black,black) bottom / 100% calc(100% - 31px) no-repeat;
+  mask:var(--wave-mask) top / 100% 32px no-repeat,linear-gradient(black,black) bottom / 100% calc(100% - 31px) no-repeat;
+}
+body.visitor-campus #acSheet:has(#acList:not([hidden])) #acHandle {
+  display:grid;place-items:center;flex:none;box-sizing:border-box;width:100%;height:41px;
+  padding:24px 0 5px;background:transparent;border:0;touch-action:none;cursor:ns-resize;
+  user-select:none;-webkit-user-select:none;
+}
+#acHandle span {width:40px;height:5px;border-radius:4px;background:#bfccda}
+#acHandle:is(:focus-visible,:active) span {background:var(--blue)}
+body.visitor-campus #ui #acSheet #acList {
+  position:static;min-height:0;max-height:none;box-sizing:border-box;
+  padding:0 10px max(6px,env(safe-area-inset-bottom));border-radius:0;box-shadow:none;
+  scrollbar-width:thin;scroll-padding-top:34px;background:transparent;
+}
+body.visitor-campus #ui #acSheet #acClose {
+  position:absolute;top:6px;right:8px;width:34px;height:34px;min-width:34px;min-height:34px;
+  background:transparent!important;color:var(--blue);
+}
+body.visitor-campus #ui #acList li:first-child:is(.hdr,.direction-back),
+body.visitor-campus #ui #acList:not(.direction-results) .hdr {
+  position:sticky;top:0;z-index:1;background:var(--bg);border-radius:0;
+  min-height:35px;box-sizing:border-box;display:flex;align-items:center;padding-inline-end:38px;
+  border-bottom:1px solid var(--line);color:var(--blue);
+}
+body.visitor-campus:not(.large) #ui #acList .hdr {
+  padding:6px;font-size:11px;letter-spacing:normal;text-transform:none;
+}
+body.visitor-campus:not(.large) #ui #acList li[role=option] {
+  min-height:42px;padding:4px 6px;gap:8px;font-size:12px;
+}
+body.visitor-campus:not(.large) #ui #acList .ic {height:30px;width:30px;border-radius:9px}
+body.visitor-campus:not(.large) #ui #acList .ic .ms {font-size:17px}
+body.visitor-campus:not(.large) #ui #acList .s {margin:0;font-size:11px}
+@media(min-width:768px) and (min-height:541px){
+  body.visitor-campus:not(.large):not(.nav):not(.route-arrived){--panelW:344px}
+  body.visitor-campus:not(.large) #overviewDirectory:not(.visitor-home):not(.collapsed){
+    height:min(43dvh,390px,calc(100dvh - var(--visitor-top) - var(--edge)));
+  }
+}
+@media(max-width:767px) and (orientation:portrait), (max-width:767px) and (min-height:541px) {
+  body.visitor-campus:not(.large) #overviewDirectory:not(.collapsed) .overview-handle,
+  body.visitor-campus:not(.large) #ui #sheet.route-summary:not([data-state=collapsed]) .handle {height:32px;padding:24px 0 3px}
+  body.visitor-campus #ui #acSheet:has(#acList:not([hidden])) {
+    --ac-bottom:var(--keyboard-inset,0px);left:0;right:0;width:auto;border-radius:0;
+  }
+  body.visitor-campus.dir.ac-open #ui #ctrls.cbot {bottom:var(--list-clearance,34dvh)!important}
 }

@@ -2423,7 +2423,7 @@ function wfDbg(level, source, message, meta) {
       svg.setAttribute("focusable", "false");
       svg.setAttribute("aria-hidden", "true");
       const path = document.createElementNS(NS, "path");
-      path.setAttribute("fill", "#1a73e8");
+      path.setAttribute("fill", "var(--accent,#1a73e8)");
       path.setAttribute("stroke", "#ffffff");
       path.setAttribute("stroke-width", "3.5");
       path.setAttribute("stroke-linejoin", "round");
@@ -4989,7 +4989,7 @@ function wfDbg(level, source, message, meta) {
       embed.searchParams.set("mode", "dollhouse");
       if(campus){
         embed.searchParams.set("basemap","esri");
-        embed.searchParams.set("v","framing1");
+        embed.searchParams.set("v","charlotte1");
       }
       return embed.toString();
     })() : showcaseUrl(applicationKey, null, { nativeStartup });

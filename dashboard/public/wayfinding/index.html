@@ -93,6 +93,10 @@ html.navme-starting #campusLoadingLabel{display:grid;place-items:center;position
 @media(prefers-reduced-motion:reduce){#campusLoadingLabel *{animation:none!important;transition:none!important}.arrival-map.ready{opacity:.86}}
 </style>
 <script>
+if(WFQuery().get("b")==="uncc-main-campus"){
+  document.documentElement.classList.add("charlotte");
+  document.querySelector('meta[name="theme-color"]').content="#005035";
+}
 if(WFQuery().get("mp")==="1"){
   document.documentElement.classList.add("navme-starting");
   window.NavmeExperienceBoot={finish(){document.documentElement.classList.remove("navme-starting");}};
@@ -107,8 +111,8 @@ if(WFQuery().get("mp")==="1"){
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Material+Symbols+Rounded:opsz,wght,FILL,GRAD@20..48,400,0..1,0&display=block">
 <script>if(WFQuery().get("mp")!=="1")document.write('<link rel="stylesheet" href="https://js.arcgis.com/4.34/esri/themes/light/main.css">');</script>
 <link rel="stylesheet" href="dev.css">
-<link rel="stylesheet" href="ui.css?v=campus-floors1">
-<link rel="stylesheet" href="visitor.css?v=campus-floors1">
+<link rel="stylesheet" href="ui.css?v=charlotte1">
+<link rel="stylesheet" href="visitor.css?v=charlotte1">
 <!-- open-source libs loaded BEFORE the ArcGIS AMD loader so their UMD wrappers attach to window -->
 <script>if(WFQuery().get("mp")!=="1")document.write('<script src="vendor/ngraph.graph.min.js"><\/script><script src="vendor/ngraph.path.min.js"><\/script><script src="vendor/turf.min.js"><\/script>');</script>
 <script src="vendor/fuse.min.js"></script>
@@ -205,8 +209,11 @@ if(WFQuery().get("mp")==="1"){
         <button class="mode on" data-mode="walk" role="radio" aria-checked="true"><span class="ms">directions_walk</span><span data-i18n="viewer.walking">Walking</span></button>
       </div>
     </div>
-    <ul id="acList" class="ac" role="listbox" aria-label="Suggestions" data-i18n-aria-label="viewer.suggestions" hidden></ul>
-    <button type="button" id="acClose" class="ac-close ib" aria-label="Close suggestions" data-i18n-aria-label="common.close" hidden><span class="ms">close</span></button>
+    <div id="acSheet">
+      <button type="button" id="acHandle" class="overview-handle" aria-label="Resize search results" aria-controls="acList" aria-expanded="false"><span></span></button>
+      <ul id="acList" class="ac" role="listbox" aria-label="Suggestions" data-i18n-aria-label="viewer.suggestions" hidden></ul>
+      <button type="button" id="acClose" class="ac-close ib" aria-label="Close suggestions" data-i18n-aria-label="common.close" hidden><span class="ms">close</span></button>
+    </div>
     <div id="chipsWrap" class="chips-wrap">
       <div id="chips" class="chips" role="toolbar" aria-label="Filter places by category" data-i18n-aria-label="viewer.filterByCategory"></div>
       <button type="button" id="moreBuildings" aria-controls="chips" aria-label="More categories" data-i18n-aria-label="viewer.moreCategories"><span class="ms" aria-hidden="true">chevron_right</span></button>
@@ -506,7 +513,7 @@ if(WFQuery().get("mp")==="1"){
 <script src="journey-preview.js?v=1"></script>
 <script src="preview_timing.js?v=rendered1"></script>
 <script src="scan-route-planner.js?v=onroute1"></script>
-<script src="mp_preview.js?v=heading1"></script>
+<script src="mp_preview.js?v=charlotte1"></script>
 <script src="mp_background.js?v=campus-floors1"></script>
 <script src="threed_nav.js?v=arrival-replay1"></script>
 <script src="wf_chat.js?v=20261116nofloors1"></script>
@@ -514,7 +521,7 @@ if(WFQuery().get("mp")==="1"){
 <script src="floor-labels.js"></script>
 <script src="us-units.js"></script>
 <script src="campus-directory.js?v=place-numbers2"></script>
-<script src="ui.js?v=campus-floors1"></script>
+<script src="ui.js?v=charlotte1"></script>
 <script src="weather.js?v=20261116nochipmenu1"></script>
 </body>
 </html>

@@ -1,5 +1,6 @@
 import * as THREE from './vendor/three.module.min.js';
-import {createBuildingSelection} from './building-selection.js?v=plates2';
+import {createBuildingSelection} from './building-selection.js?v=charlotte1';
+import {campusImageryTransform} from './campus-geometry.js?v=picker2';
 
 const worldImagery = 'https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer';
 
@@ -24,7 +25,7 @@ export async function addEsriOverview(scene,overview,host,cam,onBuildingSelect){
     if(!response.ok)return false;
     georef=await response.json();
   }
-  const [[a,b,tx],[c,d,ty]]=alignment||georef.model_to_epsg3857_affine;
+  const [[a,b,tx],[c,d,ty]]=campusImageryTransform(alignment||georef.model_to_epsg3857_affine);
   const det=a*d-b*c;
   if(!Number.isFinite(det)||Math.abs(det)<1e-9)return false;
   const zPlane=overview.bounds.min.z-.25;
@@ -226,6 +227,8 @@ export async function addEsriOverview(scene,overview,host,cam,onBuildingSelect){
   tick.setRoute=points=>{route=points;buildings?.setRoute(points);};
   tick.open=name=>{openBuilding=name;buildings?.open(name);};
   tick.pickBuilding=ray=>buildings?.pick(ray);
+  tick.roofCenter=id=>buildings?.roofCenter(id);
+  tick.selectedCorners=()=>buildings?.selectedCorners();
   tick.hoverBuilding=entry=>buildings?.hover(entry);
   tick.selectBuilding=(entry,point)=>buildings?.select(entry,point);
   tick.tapBuildingTag=(id,event)=>buildings?.tapTag(id,event);

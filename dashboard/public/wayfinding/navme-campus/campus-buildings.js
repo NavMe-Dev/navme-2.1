@@ -45,7 +45,7 @@ export function buildingLayer({vertices,indices,anchors,parts},data,project,grou
       shader.uniforms.hoverTint=mesh.userData.hoverTint;
       shader.fragmentShader='uniform float hoverTint;\n'+shader.fragmentShader.replace(
         '#include <color_fragment>',
-        '#include <color_fragment>\n diffuseColor.rgb=mix(diffuseColor.rgb,vec3(.56,.84,1.),hoverTint);');
+        '#include <color_fragment>\n diffuseColor.rgb=mix(diffuseColor.rgb,vec3(.44,1.,.67),hoverTint);');
     };
     mesh.name=name;group.add(mesh);layers.push(mesh);
     const footprint=footprints[index];
@@ -141,7 +141,7 @@ export function buildingLayer({vertices,indices,anchors,parts},data,project,grou
   function highlight(name,light=true){
     for(const mesh of layers){
       mesh.userData.hoverTint.value=light && name===mesh.name ? .62 : 0;
-      mesh.material.color.setHex(!light && name===mesh.name?0x075571:0xffffff);
+      mesh.material.color.setHex(!light && name===mesh.name?0x005035:0xffffff);
     }
   }
   return {group,focus,highlight,layers};

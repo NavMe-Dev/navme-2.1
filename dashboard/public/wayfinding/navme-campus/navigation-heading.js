@@ -29,9 +29,9 @@ export function drawPosition(ctx,point,project,mini,fallback){
   const angle=mini&&Number.isFinite(point.yaw)?0:next?Math.atan2(next[0]-x,y-next[1]):0;
   const r=mini?11:15;
   ctx.save();ctx.translate(x,y);ctx.rotate(angle);
-  ctx.shadowColor='rgba(4,32,79,.45)';ctx.shadowBlur=5;ctx.shadowOffsetY=2;
+  ctx.shadowColor='rgba(0,36,23,.45)';ctx.shadowBlur=5;ctx.shadowOffsetY=2;
   ctx.beginPath();ctx.arc(0,0,r,0,Math.PI*2);
-  ctx.fillStyle='#1452d4';ctx.fill();
+  ctx.fillStyle='#005035';ctx.fill();
   ctx.shadowColor='transparent';ctx.strokeStyle='#fff';ctx.lineWidth=2;ctx.stroke();
   ctx.beginPath();ctx.moveTo(0,-r*.75);ctx.lineTo(r*.58,r*.52);
   ctx.lineTo(0,r*.28);ctx.lineTo(-r*.58,r*.52);ctx.closePath();
