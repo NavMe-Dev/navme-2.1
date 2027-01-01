@@ -1573,7 +1573,6 @@ body.preview-session-active #sheet.route-summary{display:none!important}
 #overviewDirectory .ms {max-width:1em;overflow:hidden;flex:none}
 .overview-places h3 {margin:8px;padding-top:14px;border-top:1px solid var(--line);font:650 16px system-ui}
 #overviewDirectory .directory-reset {width:auto;background:var(--bg2);padding:10px 16px}
-#overviewDirectory .directory-cluster-back {width:auto;min-height:40px;margin:4px 0 6px;background:var(--bg2);padding:6px 12px}
 @media(max-width:767px){
  #overviewDirectory:has(.directory-search) {left:0;right:0;bottom:0;border-radius:24px 24px 0 0;padding-bottom:env(safe-area-inset-bottom)}
  #overviewDirectory .overview-header {padding-block:0}

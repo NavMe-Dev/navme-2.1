@@ -1,5 +1,5 @@
 import * as THREE from './vendor/three.module.min.js';
-import {loadBuildings} from './campus-buildings.js?v=charlotte1';
+import {loadBuildings} from './campus-buildings.js?v=walkmap1';
 import {campusHomeCorners} from './campus-geometry.js?v=picker2';
 
 const aliases = {
@@ -109,7 +109,7 @@ export async function createBuildingSelection(scene, host, camera, project, z, o
     }
     rim.setAttribute('d',d);line.setAttribute('d',d);
   }
-  let models=null,route=[],openBuilding=null;
+  let models=null,route=[],openBuilding=null,glass=false;
   loadBuildings(project,z,data.buildings).then(layer=>{
     models=layer;
     layer.layers.forEach((mesh,i)=>{
@@ -128,7 +128,8 @@ export async function createBuildingSelection(scene, host, camera, project, z, o
   }).catch(error=>console.warn('Using flat building outlines:',error.message));
   function paint() {
     const active = route.length?null:hovered || selected;
-    const light=!dark || !!hovered;
+    models?.setGlass(glass);
+    const light=glass || !dark || !!hovered;
     models?.highlight(active?.name,light);
     for(const mesh of models?.layers||[])mesh.visible=mesh.name!==openBuilding;
     for (const entry of entries) {
@@ -152,6 +153,10 @@ export async function createBuildingSelection(scene, host, camera, project, z, o
   }
   return {
     homeCorners:campusHomeCorners(data.buildings,project),
+    setGlass(value){
+      if(glass===value)return;
+      glass=value;paint();
+    },
     selectedCorners(){return footprints.get(selected?.name)},
     roofCenter(id){
       for(const name of linked)if(tags.get(name)?.id===id)return centers.get(name)?.center;

@@ -200,6 +200,14 @@ function wfDbg(level, source, message, meta) {
   // One gesture moves one stop. Bound the drag itself, so release never
   // bounces back across a stop after a long swipe.
   const middleSheetFraction = .46;
+  function keyboardLayout(viewport,layoutHeight) {
+    const lostHeight=layoutHeight-viewport.height;
+    return {
+      // Browser toolbars and pinch zoom also change the visual viewport.
+      open:lostHeight>90 && Math.abs(viewport.scale-1)<.05,
+      bottom:Math.max(0,lostHeight-viewport.offsetTop)
+    };
+  }
   function sheetStep(levels, index, delta) {
     const next = Math.min(levels.length-1, Math.max(0, index+Math.sign(delta)));
     const distance = Math.abs(levels[next]-levels[index]);
@@ -298,7 +306,7 @@ function wfDbg(level, source, message, meta) {
       if(action==='access' || action==='directions') return $('btnDirQuick').click();
       if(action==='saved') return showSavedPlaces();
       collapsed=false;
-      drawerFraction=.32;
+      drawerFraction=middleSheetFraction;
       if(action==='buildings'){
         buildingsOpen=true;
         render();
@@ -375,6 +383,10 @@ function wfDbg(level, source, message, meta) {
         } else render();
       };
       handle.onclick = () => {
+        if (document.body.classList.contains("typing-search")) {
+          panel.querySelector('.directory-search input')?.blur();
+          return;
+        }
         if (!moved) snap(stops[current()+1] ?? stops[stops.length-2]);
         moved = false;
       };
@@ -385,7 +397,7 @@ function wfDbg(level, source, message, meta) {
         snap(stops[current()+step] ?? stops[current()]);
       };
       handle.onpointerdown = event => {
-        if (isDesk() || event.button !== 0 || !event.isPrimary) return;
+        if (isDesk() || event.button !== 0 || !event.isPrimary || document.body.classList.contains("typing-search")) return;
         const max = overviewMaxHeight();
         const levels = stops.map(f => f ? Math.min(max,Math.round(innerHeight*f)) : 68);
         levels[current()] = panel.getBoundingClientRect().height;
@@ -468,7 +480,7 @@ function wfDbg(level, source, message, meta) {
       if (activeKey !== 'student union' || !filters.floor.choices.length) delete filters.floor;
       if (activeKey === ALL_CAT || inBuildingDirectory()) delete filters.range;
       return `<div class="directory-tools"><label class="directory-search"><span class="ms" aria-hidden="true">search</span>
-          <span class="input-frame"><input type="search" maxlength="100" data-scope="${esc(title)}" aria-label="${esc(t('viewer.searchInside', {name:title}))}" placeholder="${esc(t('viewer.searchInside', {name:title}))}" value="${esc(query)}"></span></label>
+          <span class="input-frame"><input type="search" maxlength="100" enterkeyhint="done" autocorrect="off" autocomplete="off" data-scope="${esc(title)}" aria-label="${esc(t('viewer.searchInside', {name:title}))}" placeholder="${esc(t('viewer.searchInside', {name:title}))}" value="${esc(query)}"></span></label>
         <div class="directory-filters" role="group" aria-label="Place filters">
           ${Object.entries(filters).map(([key,filter])=>`
             <button type="button" class="directory-filter-chip" data-filter="${key}" aria-controls="directoryFilterOptions" aria-expanded="false">
@@ -547,6 +559,9 @@ function wfDbg(level, source, message, meta) {
           (current+offset+choices.length)%choices.length;
         choices[next]?.focus();
       };
+      input.onkeydown = event => {
+        if(event.key==="Enter" && !event.isComposing)input.blur();
+      };
       input.oninput = () => {
         clusterIds = null;
         query = input.value;
@@ -589,8 +604,8 @@ function wfDbg(level, source, message, meta) {
             `<h3 class="place-group">${name}<span>${n}</span></h3>`) :
           shown.map(row).join('') +
           (shownNearby.length ? '<h3>Nearby</h3><small>Within '+radius+' of the building marker, in a straight line</small>'+shownNearby.map(({p,d})=>directoryResult(p,d)).join('') : '');
-        list.innerHTML = (clusterIds ? '<button type="button" class="directory-cluster-back">← Back to all results</button>' : '') +
-          (results || '<p>No places match these filters.</p><button type="button" class="directory-reset">Clear filters</button>');
+        panel.querySelector('.overview-back')?.setAttribute('aria-label',clusterIds ? 'Back to all results' : 'Back to campus');
+        list.innerHTML = results || '<p>No places match these filters.</p><button type="button" class="directory-reset">Clear filters</button>';
         list.scrollTop = 0;
         previewObserver.disconnect();
         list.querySelectorAll('[data-preview-poi]').forEach(card => previewObserver.observe(card));
@@ -600,17 +615,11 @@ function wfDbg(level, source, message, meta) {
         list.onpointerleave = list.onfocusout = () => frameWindow?.navmeHighlightPin?.();
         list.onclick = event => {
           const button = event.target.closest('button');
-          if (button?.dataset.poi) openPlace(button.dataset.poi);
-          else if (button?.classList.contains('directory-cluster-back')) {
-            clusterIds = null;
-            frameWindow?.navmeResetCluster?.();
-            if (!isDesk() && numberedDirectory) {
-              drawerFraction = .32;
-              layoutDrawer();
-            }
-            updateResults(items, false);
-            panel.querySelector('.directory-search input')?.focus();
-          } else if (button?.classList.contains('directory-reset')) {
+          if (button?.dataset.poi) {
+            panel.querySelector('.directory-search input')?.blur();
+            openPlace(button.dataset.poi);
+          }
+          else if (button?.classList.contains('directory-reset')) {
             clusterIds = null;
             query = floor = type = range = "";
             render();
@@ -626,7 +635,7 @@ function wfDbg(level, source, message, meta) {
         const landmark = !activeKey && directory.landmarks.find(([,pattern])=>findPlace(pattern)===p);
         return {id:'category:overviewpoi:'+p.id,label:building ? campusLabel(building[0],building[1]) : placeLabel(p),name:placeLabel(p),sourceLabel:building?.[1] || landmark?.[0] || p.base_name || p.name,
           ...buildingInfo,
-          detail: numberedDirectory ? visitorFloor(p) : '',
+          placeType:directory.kind(p)[0],detail: numberedDirectory ? visitorFloor(p) : '',
           number:numbers.get(p.id),buildingKey:directoryKeys[building?.[0]] && building[0],directoryPlace:!!activeKey, campusLandmark:!!(building || landmark),
           preferName:building?.[0] === 'lynch hall',
           icon:activeKey ? directory.kind(p)[2] : ({'student union':'landmark','university recreation center':'fitness'}[building?.[0]] || landmark?.[2] || 'building2'),
@@ -698,6 +707,12 @@ function wfDbg(level, source, message, meta) {
       const choose = key => toggleChip(key || null);
       const back = panel.querySelector(".overview-back");
       if (back) back.onclick = () => {
+        if (activeKey && clusterIds) {
+          clusterIds = null;
+          frameWindow?.navmeResetCluster?.();
+          updateResults(items, false);
+          return;
+        }
         if (activeKey) choose("");
         else { buildingsOpen=false; drawerFraction=.36; render(); }
         panel.querySelector('[data-browse],.overview-back')?.focus({preventScroll:true});
@@ -726,12 +741,15 @@ function wfDbg(level, source, message, meta) {
       if (activeKey !== key) {
         clusterIds = null;
         query = floor = type = range = "";
-        drawerFraction = key || buildingsOpen ? .32 : .36;
+        drawerFraction = key || buildingsOpen ? middleSheetFraction : .36;
         collapsed = false;
         activeKey = key;
       }
       if (activeKey === ALL_CAT && event.detail?.placeType != null) type = event.detail.placeType;
-      if (activeKey) collapsed = false;
+      if (activeKey) {
+        collapsed = false;
+        if(event.detail)drawerFraction=middleSheetFraction;
+      }
       if (frameWindow && !["place","dir","nav"].includes(S.mode)) render();
     });
     window.addEventListener('navme-building-category', ({detail:key}) => {
@@ -763,7 +781,7 @@ function wfDbg(level, source, message, meta) {
       }
       clusterIds = new Set(event.detail.filter(id=>byId[id]));
       if (!isDesk() && inBuildingDirectory()) {
-        drawerFraction = .32;
+        drawerFraction = middleSheetFraction;
         layoutDrawer();
       }
       if (collapsed) {
@@ -772,7 +790,7 @@ function wfDbg(level, source, message, meta) {
       } else {
         updateResults(POIS.filter(p=>matchesCategory(p,activeKey)), false);
       }
-      panel.querySelector('.directory-cluster-back')?.focus({preventScroll:true});
+      panel.querySelector('.overview-back')?.focus({preventScroll:true});
     });
     window.addEventListener("navme-overview-poi", event => {
       if(choosingEndpoint()){
@@ -797,8 +815,47 @@ function wfDbg(level, source, message, meta) {
       return {id:'category:endpoint:'+role, endpoint:role, directoryPlace:true,
         label:nameOf(place), anchorPosition:{x:point.x, y:point.y, z:point.z ?? 0}};
     }
+    // The directions, panorama and playback controls can occupy different
+    // corners on a tablet or a rotated phone. Fit the largest useful clear
+    // area, measured in the same coordinates as the map frame.
+    function liveMapViewport(bounds,panels) {
+      const full={left:8,top:8,right:bounds.width-8,bottom:bounds.height-8};
+      let areas=[full];
+      for(const box of panels){
+        const left=box.left-bounds.left-8,right=box.right-bounds.left+8;
+        const top=box.top-bounds.top-8,bottom=box.bottom-bounds.top+8;
+        areas=areas.flatMap(r=>{
+          if(right<=r.left||bottom<=r.top||left>=r.right||top>=r.bottom)return [r];
+          return [{...r,right:left},{...r,left:right},{...r,bottom:top},{...r,top:bottom}]
+            .filter(a=>a.right-a.left>60&&a.bottom-a.top>60);
+        });
+      }
+      const score=r=>{
+        const w=r.right-r.left,h=r.bottom-r.top;
+        return Math.min(w,h)*Math.sqrt(w*h);
+      };
+      const best=areas.sort((a,b)=>score(b)-score(a))[0]||full;
+      return {left:best.left,top:best.top,width:best.right-best.left,height:best.bottom-best.top};
+    }
     function fitOverview(frame, target, obstruction = panel) {
+      // Keep the last map framing while the keyboard covers the map.
+      if(document.body.classList.contains("typing-search"))return;
       const bounds=frame.getBoundingClientRect();
+      if(document.body.classList.contains('campus-live-map')){
+        const panels=[];
+        for(const id of ['mpDock','navBar','mpRouteGuidance','navBanner','previewEditRoute','expandPreviewMap']){
+          const el=$(id);
+          if(!el||el.hidden)continue;
+          const box=el.getBoundingClientRect();
+          if(!box.height||!box.width)continue;
+          panels.push(box);
+          if(id==='mpDock'||id==='navBar'){
+            document.body.style.setProperty('--live-map-bottom',Math.ceil(innerHeight-box.top)+'px');
+          }
+        }
+        target.navmeOverviewViewport?.({...liveMapViewport(bounds,panels),mobile:!isDesk()});
+        return;
+      }
       const panelBounds=obstruction?.getBoundingClientRect() || {right:bounds.left, height:0};
       let left=8,top=8,right=bounds.width-8,bottom=bounds.height-8;
       for(const id of (isDesk()?["top","chipsWrap"]:["top","chipsWrap","weatherBadge","mpRouteGuidance","navBanner"])){
@@ -822,38 +879,16 @@ function wfDbg(level, source, message, meta) {
       }
       const rect={left:Math.max(0,left),top:Math.max(0,top),
         width:Math.max(1,right-left),height:Math.max(1,bottom-top)};
-      if(document.body.classList.contains('campus-live-map')){
-        for(const id of ['mpDock','navBar','mpRouteGuidance','navBanner']){
-          const el=$(id);
-          if(!el?.getClientRects().length)continue;
-          const box=el.getBoundingClientRect();
-          if(!box.height)continue;
-          if(isDesk()&&box.width<bounds.width*.55){
-            const edge=box.right-bounds.left+12;
-            if(edge>rect.left){rect.width-=edge-rect.left;rect.left=edge}
-            continue;
-          }
-          if(id==='mpDock'||id==='navBar'){
-            bottom=Math.min(bottom,box.top-bounds.top-6);
-            document.body.style.setProperty('--live-map-bottom',Math.ceil(innerHeight-box.top)+'px');
-          }
-          else top=Math.max(top,box.bottom-bounds.top+6);
-        }
-        if(insetBox&&!insetBox.hidden){
-          const box=insetBox.getBoundingClientRect();
-          const freeWidth=box.left-bounds.left-rect.left-10;
-          if(isDesk()&&freeWidth>260)rect.width=Math.min(rect.width,freeWidth);
-          else if(bottom-box.bottom+bounds.top>120)top=Math.max(top,box.bottom-bounds.top+8);
-        }
-        if(bottom-top>110){rect.top=top;rect.height=bottom-top}
-      }
       target.navmeOverviewViewport?.({...rect,mobile:!isDesk()});
     }
     let insetBox,previewRow;
     function syncPreviewInset(target,frame,overview){
+      const walking=S.mode==="nav" && window.MpPreview?.mapVisitProgress?.()?.walkthrough;
       const active=!!(target?.navmePreviewInset&&isCampus()&&S.route&&
-        document.body.matches('.preview-session-active.nav:not(.route-arrived)'));
+        document.body.matches('.nav:not(.route-arrived)') &&
+        (walking || document.body.classList.contains('preview-session-active')));
       document.body.classList.toggle('preview-with-inset',active);
+      document.body.classList.toggle('walk-with-inset',active && !!walking);
       if(!active){
         if(previewRow)previewRow.hidden=insetBox.hidden=true;
         target?.navmePreviewInset?.(null);
@@ -871,7 +906,8 @@ function wfDbg(level, source, message, meta) {
         insetBox.onclick=()=>$('btnDollhouse').click();
         document.body.append(previewRow,insetBox);
       }
-      previewRow.hidden=insetBox.hidden=false;
+      previewRow.hidden=!!walking;
+      insetBox.hidden=false;
       const action=overview?'Expand 360° preview':'Expand route map';
       if(insetBox.title!==action){
         insetBox.title=action;
@@ -893,6 +929,11 @@ function wfDbg(level, source, message, meta) {
       if (!panel) {
         panel = document.createElement("aside");
         panel.id = "overviewDirectory";
+        // Keep the tapped row under the finger until click. A blur on
+        // mousedown would move the whole panel back below the keyboard.
+        panel.onmousedown = event => {
+          if (document.body.classList.contains("typing-search") && event.target.closest("button")) event.preventDefault();
+        };
         panel.setAttribute("aria-label", "Dollhouse places");
         panel.hidden = true;
         document.body.append(panel);
@@ -1436,6 +1477,7 @@ function wfDbg(level, source, message, meta) {
     directionCategories[input.id]=key;
     input.value=key===ALL_CAT && !ids && directionPicker?.role===S.dirFocus ? directionPicker.query : "";
     closeSheet();
+    searchSnap=key===ALL_CAT && !ids ? 0 : isDesk() ? 2 : 1;
     renderAc(input,undefined,ids);
     // Dismiss the phone keyboard so the list and the map can be used together.
     if(!isDesk())input.blur();
@@ -1482,7 +1524,7 @@ function wfDbg(level, source, message, meta) {
     function mark(p,b,number){
       if(!p || ![p.x,p.y,p.z].every(Number.isFinite))return;
       tags.push({id:"category:overviewpoi:"+p.id,label:b?.label||placeLabel(p),sourceLabel:b?.name||p.base_name||p.name,
-        detail: number ? visitorFloor(p) : '',
+        placeType:directory.kind(p)[0],detail: number ? visitorFloor(p) : '',
         ...buildingInfo,buildingKey:b?.k,campusLandmark:!!b,directoryPlace:!b,number,endpointChoice:true,icon:b?"building2":directory.kind(p)[2],
         anchorPosition:{x:p.x,y:p.y,z:p.z}});
     }
@@ -1647,6 +1689,7 @@ function wfDbg(level, source, message, meta) {
     handle.onpointerdown=event=>{
       if(event.button!==0||!event.isPrimary)return;
       moved=false;
+      if(document.body.classList.contains("typing-search"))return;
       searchDrag={id:event.pointerId,y:event.clientY,levels:searchHeights()};
       sheet.setAttribute('data-dragging','');
       handle.setPointerCapture(event.pointerId);
@@ -1675,6 +1718,10 @@ function wfDbg(level, source, message, meta) {
       if(searchDrag){searchDrag=null;sheet.removeAttribute('data-dragging');positionSuggestions();}
     };
     handle.onclick=event=>{
+      if(document.body.classList.contains("typing-search")){
+        handle.focus({preventScroll:true});
+        return;
+      }
       if(!moved||event.detail===0)snap(searchSnap===2 ? 1 : searchSnap+1);
     };
     handle.onkeydown=event=>{
@@ -1891,6 +1938,8 @@ function wfDbg(level, source, message, meta) {
     }
   }
   function acKeys(input, extraFn) {
+    input.enterKeyHint="search";
+    input.setAttribute("autocorrect","off");
     const prepareSearchSurface = () => {
       // The campus/Explore sheet and the autocomplete are alternative surfaces.
       // Keeping both open makes the search results overlap the campus cards on mobile.
@@ -1908,7 +1957,7 @@ function wfDbg(level, source, message, meta) {
     input.addEventListener("keydown", (e) => {
       if (e.key === "ArrowDown") { e.preventDefault(); if ($("acList").hidden) { prepareSearchSurface(); renderAc(input, extraFn && extraFn()); } moveAc(1); }
       else if (e.key === "ArrowUp") { e.preventDefault(); moveAc(-1); }
-      else if (e.key === "Enter") { e.preventDefault(); if (acSel < 0) acSel = acItems.findIndex(x => (x.browse && !directionPicker?.ids && x.browse!==ALL_CAT) || x.poi || x.me); pickAc(acSel); }
+      else if (e.key === "Enter" && !e.isComposing) { e.preventDefault(); if (acSel < 0) acSel = acItems.findIndex(x => (x.browse && !directionPicker?.ids && x.browse!==ALL_CAT) || x.poi || x.me); pickAc(acSel); }
       else if (e.key === "Escape") cancelSearch(input);
     });
     input.addEventListener("input", () => { prepareSearchSurface(); renderAc(input, extraFn && extraFn()); });
@@ -1931,6 +1980,7 @@ function wfDbg(level, source, message, meta) {
   function bindSearch() {
     const q = $("q");
     if(isCampus())bindSearchSheet();
+    $("btnClearQ").onmousedown = event => event.preventDefault();
     $("acClose").onmousedown = event => event.preventDefault();
     $("acClose").onclick = () => cancelSearch(acTarget);
     acKeys(q);
@@ -3039,7 +3089,8 @@ function wfDbg(level, source, message, meta) {
       const label = directionFieldLabel(S[which]);
       $(which + "Q").value = label;
       syncEndpointText($(which + "Q"));
-      $(which === "from" ? "compactFrom" : "compactTo").textContent = label;
+      const compact = $(which === "from" ? "compactFrom" : "compactTo");
+      compact.textContent = compact.title = label;
     }
     $("dirBox").classList.toggle("has-endpoints", !!(S.from && S.to));
     if (!S.from || !S.to) foldRoute(false);
@@ -3625,7 +3676,12 @@ function wfDbg(level, source, message, meta) {
     loader.hidden = !isMpMode();
     if (isMpMode()) $("navPrev").disabled = $("navNext").disabled = true;
     try { await startWalkthrough(); }
-    finally { if (walkLoadGeneration === run) loader.hidden = true; }
+    finally {
+      if (walkLoadGeneration === run) {
+        window.dispatchEvent(new Event('navme-view-change'));
+        loader.hidden = true;
+      }
+    }
   }
   let walkLoadGeneration = 0;
   async function startWalkthrough() {
@@ -3647,7 +3703,8 @@ function wfDbg(level, source, message, meta) {
           destinationPoiId: S.to && S.to !== "me" ? S.to.id : null
         });
       }
-      if (window.MpPreview.ensureSavedPoiView) {
+      // The campus route planner already resolves both endpoints in parallel.
+      if (window.MpPreview.ensureSavedPoiView && !document.body.classList.contains('navme-tour-bg')) {
         try {
           if (S.from && S.from !== "me") await window.MpPreview.ensureSavedPoiView(S.from);
           if (S.to && S.to !== "me") await window.MpPreview.ensureSavedPoiView(S.to);
@@ -4500,14 +4557,32 @@ function wfDbg(level, source, message, meta) {
     window.addEventListener("resize", () => { if (!sh.hidden) setSheetState(sh.dataset.state || "peek"); });
     const viewport = window.visualViewport;
     if (viewport) {
+      const handle=$("acHandle");
+      const resizeLabel=handle.getAttribute('aria-label');
       const sizeSearch = () => {
+        const keyboard=keyboardLayout(viewport,innerHeight);
+        const typing=keyboard.open && isCampus() && (!isDesk() || matchMedia('(pointer:coarse) and (orientation:landscape)').matches)
+          && document.activeElement?.matches('#top input,#overviewDirectory .directory-search input');
+        document.body.classList.toggle('typing-search',!!typing);
+        handle.setAttribute('aria-label',typing ? 'Hide keyboard' : resizeLabel);
+        document.querySelector('#overviewDirectory .overview-handle')?.setAttribute('aria-label',typing ? 'Hide keyboard' : 'Resize Explore campus drawer');
+        document.body.style.setProperty('--keyboard-top',viewport.offsetTop+'px');
         document.body.style.setProperty('--visitor-height',viewport.height+'px');
-        document.body.style.setProperty('--keyboard-inset',Math.max(0,innerHeight-viewport.height-viewport.offsetTop)+'px');
+        document.body.style.setProperty('--keyboard-inset',keyboard.bottom+'px');
         document.body.classList.toggle('compact-results', viewport.height < 410 && viewport.height < innerHeight - 60 && viewport.scale === 1);
         if(!$("acList").hidden)positionSuggestions();
       };
-      viewport.addEventListener('resize', sizeSearch);
-      viewport.addEventListener('scroll', sizeSearch);
+      let pending=false;
+      const scheduleSearch=()=>{
+        if(pending)return;
+        pending=true;
+        requestAnimationFrame(()=>{pending=false;sizeSearch();});
+      };
+      viewport.addEventListener('resize', scheduleSearch);
+      viewport.addEventListener('scroll', scheduleSearch);
+      for(const type of ['focusin','focusout'])document.addEventListener(type,event=>{
+        if(event.target.matches('#top input,#overviewDirectory .directory-search input'))scheduleSearch();
+      });
       sizeSearch();
     }
     let limitFrame=0;
@@ -5075,6 +5150,19 @@ function wfDbg(level, source, message, meta) {
     $("helpDirections").onclick = () => openDirections();
   }
   function bindDrawer() {
+    if (isCampus()) {
+      const styles = $("campusMapStyle");
+      styles.hidden = false;
+      const root = document.documentElement;
+      const selected = root.dataset.campusMap === "street" ? "street" : "satellite";
+      styles.querySelector('input[value="'+selected+'"]').checked = true;
+      styles.onchange = event => {
+        const style = event.target.value;
+        root.dataset.campusMap = style;
+        try { localStorage.setItem("wf_uncc_map", style); } catch {}
+        window.dispatchEvent(new Event("wf-campus-map"));
+      };
+    }
     $("btnMenu").onclick = openDrawer; $("scrim").onclick = closeDrawer;
     $("drawerClose").onclick = closeDrawer;
     setAccountUi();

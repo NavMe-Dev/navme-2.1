@@ -724,8 +724,8 @@ export async function createSurfaceTravel({host,assetUrl,S,mobile,onPose,loadSca
     return startupWarm;
   }
   async function flyRoute(ids,pose,T,stats,onStart){
-    // A timed preview needs its own corridor, which may be far from the startup scan.
-    if(!pose.flightId)await startupWarm;
+    // Both manual and timed walks load their own corridor below. Cancel
+    // speculative work before waiting for the actual departure geometry.
     routeGeometryStarted=true;
     if(lost)throw new Error('Surface renderer context lost');
     const centers=pose.cameraPath||ids.map(id=>capturePose(S[id]));
@@ -875,7 +875,8 @@ export async function createSurfaceTravel({host,assetUrl,S,mobile,onPose,loadSca
   // this exact view, including when the path crosses the +/-180 degree seam.
   const end = {
     yaw: last.yaw + delta(onward.yaw - last.yaw),
-    pitch: onward.pitch
+    pitch: !locked && !level && !cabin && Number.isFinite(pose.walkPitchLimit)
+      ? Math.min(onward.pitch,pose.walkPitchLimit) : onward.pitch
   };
   // Translation sets the turn duration, so distant scans pan more slowly.
   // A small floor keeps very short hops readable without a fixed turn delay.

@@ -2,13 +2,14 @@
 // ceiling cut, scan floor texture + architectural plan lines underneath, progressive chunk loading,
 // decluttered room labels, clickable sweep markers and tags. Falls back to legacy dollhouse.bin if dh2.json is missing.
 import * as THREE from './vendor/three.module.min.js';
-import {createOverheadRoute} from './overhead-route.js?v=charlotte1';
-import {addEsriOverview} from './esri-overview.js?v=charlotte1';
+import {createOverheadRoute} from './overhead-route.js?v=walkfast1';
+import {followCamera} from './navigation-heading.js?v=walkfast1';
+import {addEsriOverview} from './esri-overview.js?v=walkfast1';
 import {frameCampusOverview,frameMarkersInViewport,frameCampusMap,frameCampusHome} from './campus-geometry.js?v=picker2';
 import {groupMapPoints} from './marker-groups.js';
-import {createPinCluster} from './pin-cluster.js';
+import {createPinCluster} from './pin-cluster.js?v=walkfast1';
 import {loadCampusOverview} from './campus-overview.js';
-import {createLiveStack} from './live-stack.js?v=charlotte1';
+import {createLiveStack} from './live-stack.js?v=walkfast1';
 import {OrbitControls} from './vendor/OrbitControls.js';
 async function inflate(buf){const ds=new DecompressionStream('deflate');return new Uint8Array(await new Response(new Blob([buf]).stream().pipeThrough(ds)).arrayBuffer());}
 const VS=`uniform float uSize,uScale,uCut,uFloor,uMin,uMax;uniform int uTrimN;uniform vec3 uTMin[32];uniform vec3 uTMax[32];attribute vec3 nrm;varying vec3 vC;
@@ -27,6 +28,11 @@ const FS=`varying vec3 vC;void main(){vec2 d=gl_PointCoord-0.5;float r=dot(d,d);
 function categoryIcon(key){
   const pin='M20 10c0 6-8 12-8 12S4 16 4 10a8 8 0 1 1 16 0Z M15 10a3 3 0 1 1-6 0 3 3 0 0 1 6 0';
   const paths={
+    collapse:'M6 6l12 12 M18 6L6 18',
+    categories:'M4 4h6v6H4z M14 4h6v6h-6z M4 14h6v6H4z M14 14h6v6h-6z',
+    atm:'M2 5h20v14H2z M2 10h20 M6 15h4',
+    parking:'M3 3h18v18H3z M9 17V7h4a3 3 0 1 1 0 6H9',
+    tools:'M14 6l4 4 4-4a6 6 0 0 1-8 8L6 22l-4-4 8-8a6 6 0 0 1 8-8z',
     landmark:'M2 9l10-6 10 6H2 M5 11v8 M10 11v8 M15 11v8 M19 11v8 M2 22h20',
     fitness:'M2 9v6 M5 6v12 M8 8v8 M8 12h8 M16 8v8 M19 6v12 M22 9v6',
     building2:'M4 22V2h12v20 M16 8h4v14 M8 6h4 M8 10h4 M8 14h4 M9 22v-4h3v4',
@@ -93,6 +99,7 @@ export async function createDollhouse(host,{assetUrl,M,S,ROOMS,PLAN,onSweep,onTa
   const satellite=new URLSearchParams(location.search).get('basemap')==='esri' &&
     window.parent.WF?.building?.slug==='uncc-main-campus';
   let overview,updateSatellite,finishFirstFrame,buildingTags=[],credit;
+  let street=false,markerViewport=null;
   function creditPosition(rect){
     host.style.setProperty('--floor-top',Math.max(14,rect.top+4)+'px');
     const small=rect.width<500;
@@ -101,7 +108,9 @@ export async function createDollhouse(host,{assetUrl,M,S,ROOMS,PLAN,onSweep,onTa
     credit.style.bottom=small?'auto':Math.max(2,host.clientHeight-rect.top-rect.height)+'px';
     credit.style.top=small?rect.top+4+'px':'auto';
     credit.style.fontSize=small?'9px':'10px';
-    credit.textContent=small?'© Esri · © OpenStreetMap':'Imagery © Esri and contributors · Buildings © OpenStreetMap contributors';
+    credit.textContent=small?'© Esri · © OpenStreetMap':
+      (street?'Map':'Imagery')+' © Esri and contributors · Buildings © OpenStreetMap contributors';
+    credit.title=credit.textContent;
   }
   window.navmeOverviewFirstFrame=new Promise(resolve=>{finishFirstFrame=resolve;});
   if(satellite){
@@ -144,6 +153,7 @@ export async function createDollhouse(host,{assetUrl,M,S,ROOMS,PLAN,onSweep,onTa
     }).then(update=>{
       if(!update)throw Error('Missing campus georeference');
       updateSatellite=update;
+      update.setStreet(street);
       update.open(indoor?.buildingName||null);
       update.setTags(buildingTags);
       update.setRoute(routeFramePoints);
@@ -165,6 +175,20 @@ export async function createDollhouse(host,{assetUrl,M,S,ROOMS,PLAN,onSweep,onTa
     },
     restore(){if(visible&&!flying)home()}
   }):null;
+  if(satellite){
+    const syncMap=()=>{
+      street=window.parent.document.documentElement.dataset.campusMap==='street';
+      host.dataset.mapStyle=street?'street':'satellite';
+      updateSatellite?.setStreet(street);
+      indoor.setStreet(street);
+      if(markerViewport)creditPosition(markerViewport);
+    };
+    window.parent.addEventListener('wf-campus-map',syncMap);
+    window.addEventListener('pagehide',event=>{
+      if(!event.persisted)window.parent.removeEventListener('wf-campus-map',syncMap);
+    });
+    syncMap();
+  }
   let info=null;if(!overview)for(const f of (dhFile?[dhFile]:(mobileDH?['dh5','dh4m','dh4','dh3','dh2']:['dh5','dh4','dh3','dh2']))){try{const r=await fetch(A(f+'.json'));if(r.ok){info=await r.json();stats.file=f;break;}}catch(e){}}
   const bb=new THREE.Box3();
   function addChunk(u8,n,origin,scale){const q=new Uint16Array(u8.buffer,u8.byteOffset,n*3),col=new Uint8Array(u8.buffer,u8.byteOffset+n*6,n*3),nr=new Uint8Array(u8.buffer,u8.byteOffset+n*9,n*3);
@@ -238,7 +262,7 @@ export async function createDollhouse(host,{assetUrl,M,S,ROOMS,PLAN,onSweep,onTa
   proxy.visible=false;scene.add(proxy);
   // labels: scanned rooms by size; unscanned only when close; greedy collision avoidance
   const lh=host.querySelector('#dhlabels');
-  const buildingCluster = createPinCluster(lh, categoryIcon, onTag);
+  const buildingCluster = createPinCluster(lh, categoryIcon);
   window.navmeResetCluster = () => buildingCluster.reset();
   const tooltip=document.createElement('div');
   tooltip.className='map-place-tooltip';
@@ -275,7 +299,6 @@ export async function createDollhouse(host,{assetUrl,M,S,ROOMS,PLAN,onSweep,onTa
     return{el,r,pri:(r.scanned?1e6:0)+(r.sf||0),p:new THREE.Vector3(r.label[0],r.label[1],floorZ+0.2),w:0,h:0};}).sort((a,b)=>b.pri-a.pri);
   let labelsOn=true,visible=false,hovered=-1,current=-1,lastKey='',flying=false;
   // default camera: oblique view from the south fitted to the model
-  let markerViewport=null;
   function endpointFrame() {
     const points = labels.filter(label => label.endpoint).map(label => label.p);
     if (!points.length || !markerViewport) return false;
@@ -338,6 +361,17 @@ export async function createDollhouse(host,{assetUrl,M,S,ROOMS,PLAN,onSweep,onTa
     const dist=half/Math.tan(cam.fov*Math.PI/360)*1.2;
     ctl.target.set(cx,cy,midZ);cam.position.set(cx,cy-Math.sin(tilt)*dist,midZ+Math.cos(tilt)*dist);ctl.update();}
   let homeMotion=null,viewportMotion=null;
+  let followPose=null,followZoom=1,zoomStart=0;
+  ctl.addEventListener('start',()=>{
+    if(followPose)zoomStart=cam.position.distanceTo(ctl.target);
+  });
+  ctl.addEventListener('change',()=>{
+    if(!zoomStart)return;
+    const distance=cam.position.distanceTo(ctl.target);
+    followZoom=Math.max(.4,Math.min(4,followZoom*distance/zoomStart));
+    zoomStart=distance;
+  });
+  ctl.addEventListener('end',()=>{zoomStart=0;});
   function home(animate=false,duration=700){
     const start=cam.position.clone(),target=ctl.target.clone(),q=cam.quaternion.clone();
     homeMotion=null;snapHome();
@@ -498,7 +532,7 @@ export async function createDollhouse(host,{assetUrl,M,S,ROOMS,PLAN,onSweep,onTa
         tmp.copy(label.p);
         tmp.project(cam);
         const x = (tmp.x + 1) * w / 2, y = (1 - tmp.y) * h / 2;
-        el.hidden = tmp.z < -1 || tmp.z > 1 || x < 0 || y < 0 || x > w || y > h;
+        el.hidden = walkthrough || tmp.z < -1 || tmp.z > 1 || x < 0 || y < 0 || x > w || y > h;
         el.style.left = x + 'px';
         el.style.top = y + 'px';
         // Give nearby endpoints opposite sides of the route for their names.
@@ -674,11 +708,18 @@ export async function createDollhouse(host,{assetUrl,M,S,ROOMS,PLAN,onSweep,onTa
         if(t===1){homeMotion=null;ctl.update();}
       }else ctl.update();
     }marks.visible=false;curMark.visible=false;hoverDisc.visible=false;
+    if(!flying&&followPose&&overhead?.active){
+      const inside=indoor.follow(followPose);
+      if(!inside)overhead.follow(followPose);
+      const full=!host.classList.contains('preview-inset');
+      const viewport=full?{width:host.clientWidth,height:host.clientHeight,rect:markerViewport}:null;
+      followCamera(cam,ctl,followPose,overview.bounds.min.z-.25+(inside?1.9:0),viewport,followZoom);
+    }
     if(!flying&&indoor?.frame(markerViewport))lastKey='';
-    if(!host.dataset.indoor)overhead?.frame();
+    if(!host.dataset.indoor)overhead?.frame(markerViewport);
     const tilesChanged=updateSatellite?.();
     const key=cam.position.toArray().map(v=>v.toFixed(2)).join()+labelsOn+
-      (host.classList.contains('preview-inset')?cam.quaternion.toArray().map(v=>v.toFixed(5)).join():'');
+      (followPose?cam.quaternion.toArray().map(v=>v.toFixed(5)).join():'');
     const changed=key!==lastKey;
     const now=performance.now();
     if(!satellite || changed || tilesChanged || flying || (!host.dataset.indoor && now-lastSatellitePaint>=1000)){
@@ -827,7 +868,7 @@ export async function createDollhouse(host,{assetUrl,M,S,ROOMS,PLAN,onSweep,onTa
     resize();
   }
   let viewportBounds='';
-  let baseRoute,baseSteps,livePath;
+  let baseRoute,baseSteps,livePath,walkthrough=false;
   function displayRoute(route,steps){
     routeFramePoints=route?.navPath?.length ? route.navPath : (route?.smoothed || []);
     updateSatellite?.setRoute?.(routeFramePoints);
@@ -840,7 +881,7 @@ export async function createDollhouse(host,{assetUrl,M,S,ROOMS,PLAN,onSweep,onTa
     setOverheadRoute(route,steps){
       if(!overhead)return;
       homeMotion=null;
-      baseRoute=route;baseSteps=steps;livePath=null;
+      baseRoute=route;baseSteps=steps;livePath=null;walkthrough=false;
       displayRoute(route,steps);
       if (overhead.active) endpointFrame();
       lastKey='';
@@ -848,9 +889,12 @@ export async function createDollhouse(host,{assetUrl,M,S,ROOMS,PLAN,onSweep,onTa
     setMapProgress(progress){
       if(!overhead)return;
       const scans=progress?.scanPath?.length>1?progress.scanPath:null;
-      if(scans!==livePath){
+      const walking=!!progress?.walkthrough;
+      if(scans!==livePath || walkthrough!==walking){
         livePath=scans;
-        if(scans)displayRoute({navPath:scans,scanPath:scans},[]);
+        walkthrough=walking;
+        if(scans)displayRoute({navPath:scans,scanPath:scans,walkthrough},[]);
+        else if(walking && baseRoute)displayRoute({...baseRoute,walkthrough},baseSteps);
         else displayRoute(baseRoute,baseSteps);
       }
       overhead?.setProgress(progress);
@@ -871,7 +915,13 @@ export async function createDollhouse(host,{assetUrl,M,S,ROOMS,PLAN,onSweep,onTa
       viewportBounds='';lastKey='';homeMotion=null;
     },
     followMap(point){
-      if(!indoor?.follow(point))overhead?.follow(point);
+      followPose=point;
+      if(point)homeMotion=null;
+      else{
+        followZoom=1;zoomStart=0;
+        overhead?.follow(null);
+        indoor?.progress(null);
+      }
     },
     overhead,
     fitViewport(rect){
@@ -881,7 +931,7 @@ export async function createDollhouse(host,{assetUrl,M,S,ROOMS,PLAN,onSweep,onTa
         resize();
         viewportBounds=key;markerViewport=rect;lastKey='';
         creditPosition(rect);
-        if(visible&&!flying) {
+        if(visible&&!flying&&!followPose) {
           if (labels.some(label=>label.endpoint)) home(); else home(true,220);
         }
         return;

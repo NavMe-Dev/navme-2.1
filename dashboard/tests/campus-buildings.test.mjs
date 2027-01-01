@@ -6,6 +6,7 @@ import * as T from '../public/wayfinding/navme-campus/vendor/three.module.min.js
 import {modelMatrix,buildingLayer} from '../public/wayfinding/navme-campus/campus-buildings.js';
 import {frameCampusMap,frameCampusHome,campusHomeCorners,campusImageryTransform} from '../public/wayfinding/navme-campus/campus-geometry.js';
 import {groupMapPoints} from '../public/wayfinding/navme-campus/marker-groups.js';
+import {tileURL} from '../public/wayfinding/navme-campus/esri-overview.js';
 
 const base=new URL('../public/wayfinding/navme-campus/',import.meta.url);
 const read=file=>fs.readFileSync(new URL(file,base));
@@ -29,6 +30,13 @@ test('UNCC imagery shifts north for the measured registration only, without chan
   assert.equal(campusImageryTransform(adjusted),adjusted);
 });
 
+test('street and satellite share the Esri grid but have separate texture keys',()=>{
+  const satellite=tileURL(false,18,103571,72283);
+  const street=tileURL(true,18,103571,72283);
+  assert.ok(satellite.endsWith('World_Imagery/MapServer/tile/18/103571/72283'));
+  assert.equal(street,satellite.replace('World_Imagery','World_Street_Map'));
+});
+
 test('V1 anchors map into tour coordinates and height points up',()=>{
   const m=modelMatrix(meta.anchors,project,-20);
   for(const [x,z,lon,lat] of meta.anchors){
@@ -46,12 +54,20 @@ test('route opens scanned floors without moving endpoints and clearing restores 
   assert.equal(layer.layers.length,10);
   assert.equal(new Set(layer.layers.map(m=>m.name)).size,8);
   const union=layer.layers.find(m=>m.name==='Popp Martin Student Union');
+  const geometry=union.geometry;
+  layer.setGlass(true);
+  assert.ok(layer.layers.every(m=>m.material.transparent));
+  assert.equal(union.geometry,geometry);
   layer.highlight(union.name);
   assert.ok(union.userData.hoverTint.value>0);
   assert.equal(union.material.color.getHex(),0xffffff);
   assert.ok(layer.layers.every(m=>m===union || m.userData.hoverTint.value===0));
   layer.highlight(union.name,false);
   assert.equal(union.userData.hoverTint.value,0);
+  assert.equal(union.material.color.getHex(),0x005035);
+  layer.setGlass(false);
+  assert.ok(layer.layers.every(m=>!m.material.transparent));
+  assert.equal(union.geometry,geometry);
   assert.equal(union.material.color.getHex(),0x005035);
   layer.highlight();
   assert.equal(union.material.color.getHex(),0xffffff);

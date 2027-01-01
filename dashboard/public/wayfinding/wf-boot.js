@@ -52,17 +52,67 @@
     if (target) location.replace(target);
   })();
 
-  let resolveConfig, rejectConfig;
+  async function readAlignment(){
+    const source=window.WF_SUPABASE;
+    if(source?.buildingSlug==='uncc-main-campus'){
+      const query=new URLSearchParams({select:'metadata->esri_alignment',poi_type:'eq.'+source.navmeshProject,'metadata->esri_alignment':'not.is.null',limit:'1'});
+      try{
+        const res=await fetch(source.url+'/navme_media?'+query,{headers:{apikey:source.anonKey,Authorization:'Bearer '+source.anonKey},cache:'no-store'});
+        if(res.ok)return (await res.json())[0]?.esri_alignment;
+      }catch{}
+    }
+  }
+
+  let resolveConfig, rejectConfig, resolveModel;
   const configReady = new Promise((resolve, reject) => { resolveConfig = resolve; rejectConfig = reject; });
+  // A validated campus model can initialize while the directory is being
+  // assembled. Keep the original readiness barrier for search and routing.
+  const modelConfigReady = new Promise((resolve,reject)=>{
+    resolveModel=resolve;
+    configReady.then(resolve,reject);
+  });
+  modelConfigReady.catch(()=>{});
   configReady.catch(() => {}); // WF.ready remains the main boot error surface.
-  window.WF = { ready: null, configReady, base: "", cfg: null, manifest: null, others: [] };
+  window.WF = { ready: null, configReady, modelConfigReady, base: "", cfg: null, manifest: null, others: [] };
   window.WF.ready = (async () => {
     let base, manifest = null;
+    const apiBase = C.apiBase && C.apiBase.replace(/\/?$/, "/");
+    const sbUrl = "https://somapziltsuylyaudxex.supabase.co/rest/v1";
+    const sbKey = "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6InNvbWFwemlsdHN1eWx5YXVkeGV4Iiwicm9sZSI6ImFub24iLCJpYXQiOjE3OTYxODk1NzgsImV4cCI6MjExMTc2NTU3OH0.4Ewy_MQDJ5Ms0IyQQ68H5K9Ik4riazHq5e-XhOLT_rY";
+    window.WF_SUPABASE = { url: sbUrl, anonKey: sbKey, navmeshProject: "Uncc_Navme", buildingSlug: "uncc-main-campus" };
+    const hdrs = { apikey: sbKey, Authorization: "Bearer " + sbKey };
+    function directory(slug) {
+      const scopedBase = apiBase + "dashboard/buildings/" + encodeURIComponent(slug) + "/";
+      return Promise.all([
+        fetch(scopedBase + "navme-categories", { headers: hdrs }),
+        fetch(scopedBase + "navme-pois", { headers: hdrs }),
+        Promise.resolve({ ok: true, json: async () => [] }),
+        fetch(scopedBase + "navme-facilities", { headers: hdrs }),
+      ]);
+    }
+    // Public UNCC requests can share the manifest's network wait. Never
+    // publish their results until the requested campus is in the manifest.
+    const requested = q.get("b") || C.building;
+    const venue = q.get("venue") || C.venue || "all";
+    const publication = !C.dataBase && J(join(C.apiBase, `venues/${venue}/manifest.json`));
+    const early = !C.dataBase && apiBase && requested === "uncc-main-campus" && q.get("mp") === "1"
+      ? {
+          configUrl:join(apiBase,"buildings/uncc-main-campus/data/config.json"),
+          viewer:J(apiBase+"dashboard/buildings/"+requested+"/viewer-data"),
+          directory:directory(requested),
+          floors:J(apiBase+"buildings/"+requested+"/navme-floors").catch(()=>({floors:[]}))
+        } : null;
+    if(early){
+      // Only reuse this speculative request if the manifest confirms its exact URL.
+      early.config=J(early.configUrl).catch(()=>null);
+      window.WF.campusAlignment=readAlignment();
+    }
+    early?.viewer.catch(()=>{});
+    early?.directory.catch(()=>{});
     if (C.dataBase) {
       base = C.dataBase;
     } else {
-      const venue = q.get("venue") || C.venue || "all";
-      manifest = await J(join(C.apiBase, `venues/${venue}/manifest.json`));
+      manifest = await publication;
       if (!manifest.buildings.length) throw new Error("No published buildings yet – publish one in the admin.");
       const slug = q.get("b") || C.building || manifest.buildings[0].slug;
       const b = manifest.buildings.find(x => x.slug === slug);
@@ -77,14 +127,11 @@
       window.WF.others = manifest.buildings.filter(x => x.slug !== b.slug).map(x => ({ ...x, dataUrl: join(C.apiBase, x.data) }));
     }
     const selectedSlug = (window.WF.building && window.WF.building.slug) || q.get("b") || C.building;
-    const apiBase = C.apiBase && C.apiBase.replace(/\/?$/, "/");
-    // Start independent requests together instead of paying a network round trip
-    // for config, floors and then each mirrored viewer resource in sequence.
-    const floorData = selectedSlug && apiBase
+    const floorData = early?.floors || (selectedSlug && apiBase
       ? J(apiBase + "buildings/" + encodeURIComponent(selectedSlug) + "/navme-floors").catch(() => ({ floors: [] }))
-      : Promise.resolve({ floors: [] });
+      : Promise.resolve({ floors: [] }));
     if (selectedSlug && apiBase && q.get("mp") === "1") {
-      window.WF.viewerData = J(apiBase + "dashboard/buildings/" + encodeURIComponent(selectedSlug) + "/viewer-data");
+      window.WF.viewerData = early?.viewer || J(apiBase + "dashboard/buildings/" + encodeURIComponent(selectedSlug) + "/viewer-data");
       window.WF.viewerData.catch(() => {});
       // The endpoint enforces the current publication's access policy. Keep its
       // anonymous response for this first connection only; PIN requests stay fresh.
@@ -93,23 +140,15 @@
         response: fetch(apiBase + "buildings/" + encodeURIComponent(selectedSlug) + "/matterport", { cache: "no-store" }).catch(() => null),
       };
     }
-    const cfg = await J(join(base, "config.json"));
+    if(selectedSlug==="uncc-main-campus")window.WF.campusAlignment??=readAlignment();
+    const configUrl=join(base,"config.json");
+    const cfg = (early?.configUrl===configUrl && await early.config) || await J(configUrl);
+    if(early && selectedSlug==="uncc-main-campus"){
+      Object.assign(window.WF,{base,cfg,manifest,D:f=>join(base,f)});
+      resolveModel(cfg);
+    }
     try {
-      const sbUrl = "https://somapziltsuylyaudxex.supabase.co/rest/v1";
-      const sbKey = "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6InNvbWFwemlsdHN1eWx5YXVkeGV4Iiwicm9sZSI6ImFub24iLCJpYXQiOjE3OTYxODk1NzgsImV4cCI6MjExMTc2NTU3OH0.4Ewy_MQDJ5Ms0IyQQ68H5K9Ik4riazHq5e-XhOLT_rY";
-      window.WF_SUPABASE = { url: sbUrl, anonKey: sbKey, navmeshProject: "Uncc_Navme", buildingSlug: "uncc-main-campus" };
-      const hdrs = { apikey: sbKey, Authorization: "Bearer " + sbKey };
-      // Always prefer the platform's building-scoped projection. Querying the
-      // duplicated project tables directly here returned every campus at once
-      // (GCU and UNCC share the same Dev project), which made GCU parse a large
-      // unrelated dataset and also mixed its categories and coordinates.
-      const scopedBase = apiBase + "dashboard/buildings/" + encodeURIComponent(selectedSlug || cfg.slug) + "/";
-      const [catsRes, poisRes, linksRes, facRes] = await Promise.all([
-        fetch(scopedBase + "navme-categories", { headers: hdrs }),
-        fetch(scopedBase + "navme-pois", { headers: hdrs }),
-        Promise.resolve({ ok: true, json: async () => [] }),
-        fetch(scopedBase + "navme-facilities", { headers: hdrs }),
-      ]);
+      const [catsRes, poisRes, linksRes, facRes] = await (early?.directory || directory(selectedSlug || cfg.slug));
       if (catsRes.ok && poisRes.ok) {
         const cats = await catsRes.json();
         const pois = await poisRes.json();

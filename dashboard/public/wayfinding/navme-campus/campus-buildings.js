@@ -29,6 +29,7 @@ export function buildingLayer({vertices,indices,anchors,parts},data,project,grou
   const faces=new T.BufferAttribute(new Uint32Array(data,0,indices),1);
   const group=new T.Group(),layers=[];
   const cuts=new Map(),shells=[];
+  const glass={value:false};
   for(const [index,{name,first,count}] of parts.entries()){
     const geo=new T.BufferGeometry();
     geo.setAttribute('position',pos);
@@ -39,13 +40,29 @@ export function buildingLayer({vertices,indices,anchors,parts},data,project,grou
     for(let j=first;j<first+count;j++)box.expandByPoint(p.fromBufferAttribute(pos,faces.getX(j)));
     geo.boundingBox=box;geo.boundingSphere=box.getBoundingSphere(new T.Sphere());
     const mesh=new T.Mesh(geo,new T.MeshBasicMaterial({vertexColors:true}));
-    // Mix in light after vertex coloring so even the dark brick walls brighten.
+    // Tint the actual facade shading so dark window panes retain their contrast.
     mesh.userData.hoverTint={value:0};
     mesh.material.onBeforeCompile=shader=>{
       shader.uniforms.hoverTint=mesh.userData.hoverTint;
-      shader.fragmentShader='uniform float hoverTint;\n'+shader.fragmentShader.replace(
+      shader.uniforms.glass=glass;
+      // Use the registered shell itself. Preserve the pattern of windows,
+      // add a pale reflection across the roof and keep roads visible below.
+      shader.vertexShader='varying vec3 campusPosition;\n'+shader.vertexShader.replace(
+        '#include <begin_vertex>','#include <begin_vertex>\n campusPosition=position;');
+      shader.fragmentShader='uniform float hoverTint; uniform bool glass; varying vec3 campusPosition;\n'+shader.fragmentShader.replace(
         '#include <color_fragment>',
-        '#include <color_fragment>\n diffuseColor.rgb=mix(diffuseColor.rgb,vec3(.44,1.,.67),hoverTint);');
+        `#include <color_fragment>
+        if(glass){
+          vec3 normal=normalize(cross(dFdx(campusPosition),dFdy(campusPosition)));
+          float roof=abs(normal.z);
+          float light=dot(vColor.rgb,vec3(.3,.6,.1));
+          float reflection=smoothstep(.42,.52,fract(dot(campusPosition.xy,vec2(.009,-.006))));
+          vec3 pane=mix(vec3(.075,.24,.26),vec3(.47,.78,.8),light);
+          pane=mix(pane,vec3(.45,.76,.79),roof*.68)+reflection*.10;
+          diffuseColor.rgb=pane*diffuse;
+          diffuseColor.a=mix(.80,.66,roof);
+        }
+        diffuseColor.rgb*=mix(vec3(1.),vec3(.50,1.08,.77),hoverTint);`);
     };
     mesh.name=name;group.add(mesh);layers.push(mesh);
     const footprint=footprints[index];
@@ -72,7 +89,7 @@ export function buildingLayer({vertices,indices,anchors,parts},data,project,grou
       perimeter.push(p.x,p.y,q.x-p.x,q.y-p.y);
     });
     shell.add(walls(perimeter,1.65,.42,0x426371,0x94b1bb));
-    shells.push({mesh,shell,ring});
+    shells.push({mesh,shell,ring,shadow});
   }
   function walls(runs,h,thickness,side,top){
     const geometry=new T.BoxGeometry(1,1,1);
@@ -144,7 +161,16 @@ export function buildingLayer({vertices,indices,anchors,parts},data,project,grou
       mesh.material.color.setHex(!light && name===mesh.name?0x005035:0xffffff);
     }
   }
-  return {group,focus,highlight,layers};
+  function setGlass(enabled){
+    if(glass.value===enabled)return;
+    glass.value=enabled;
+    for(const {mesh,shadow} of shells){
+      mesh.material.transparent=enabled;
+      mesh.material.needsUpdate=true;
+      shadow.material.opacity=enabled ? .13 : .33;
+    }
+  }
+  return {group,focus,highlight,layers,setGlass};
 }
 
 export async function loadBuildings(project,ground,footprints){

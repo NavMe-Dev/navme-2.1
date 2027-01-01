@@ -433,6 +433,17 @@ function wfDbg(level, source, message, meta) {
   }
   let walkthroughBreadcrumbsEnabled=false;
   let arrowObserver=null;
+  function walkInsets(frame) {
+    const view=frame.getBoundingClientRect(),bar=$("navBar")?.getBoundingClientRect();
+    const banner=$("navBanner")?.getBoundingClientRect(),viewport=window.visualViewport;
+    const center=view.left+view.width/2;
+    const coversCenter=rect=>rect?.height && rect.left<center && center<rect.right;
+    const bottom=viewport?viewport.offsetTop+viewport.height:window.innerHeight;
+    return {
+      inset:Math.max(0,view.bottom-Math.min(bottom,coversCenter(bar)?bar.top:bottom)),
+      top:Math.max(0,Math.max(viewport?.offsetTop||0,coversCenter(banner)?banner.bottom:0)-view.top)
+    };
+  }
   function updateWalkthroughArrows() {
     try{
       const frame=$("mpFrame"), player=frame?.contentWindow;
@@ -448,15 +459,8 @@ function wfDbg(level, source, message, meta) {
         arrowObserver=new ResizeObserver(updateWalkthroughArrows);
         for(const el of [frame,controls,instructions])if(el)arrowObserver.observe(el);
       }
-      const view=frame.getBoundingClientRect(),bar=controls?.getBoundingClientRect();
-      const banner=instructions?.getBoundingClientRect(),viewport=window.visualViewport;
-      const center=view.left+view.width/2;
-      const coversCenter=rect=>rect?.height && rect.left<center && center<rect.right;
-      const bottom=viewport?viewport.offsetTop+viewport.height:window.innerHeight;
-      const inset=Math.max(0,view.bottom-Math.min(bottom,coversCenter(bar)?bar.top:bottom));
-      const top=Math.max(0,Math.max(viewport?.offsetTop||0,coversCenter(banner)?banner.bottom:0)-view.top);
       player.navmeWalkthroughBreadcrumbs({
-        from:sweepIds[stepI],ahead:sweepIds.slice(stepI+1,stepI+9),inset,top
+        from:sweepIds[stepI],to:sweepIds[stepI+1],after:sweepIds[stepI+2],...walkInsets(frame)
       });
     }catch{}
   }
@@ -817,7 +821,7 @@ function wfDbg(level, source, message, meta) {
       // Use the bridge shipped with this viewer so timing methods stay in sync.
       const viewerScript=document.querySelector('script[src*="mp_preview.js"]');
       const viewerBase=new URL(viewerScript?.src || '/wayfinding/mp_preview.js',location.href);
-      script.src = new URL("navme-campus/navme-tour-sdk.js?v=glide2", viewerBase).toString();
+      script.src = new URL("navme-campus/navme-tour-sdk.js?v=walkfast1", viewerBase).toString();
       script.onload = resolve;
       script.onerror = () => { navmeSdkScriptPromise = null; reject(new Error("NavMe Maps SDK unavailable")); };
       document.head.appendChild(script);
@@ -920,7 +924,7 @@ function wfDbg(level, source, message, meta) {
     // silently resolving against an empty cfg — which is exactly how this loaded the
     // wrong (hardcoded default) Matterport model intermittently. Wait for it explicitly.
     if (window.WF && window.WF.ready && typeof window.WF.ready.then === "function") {
-      await (window.WF.configReady || window.WF.ready);
+      await (window.WF.modelConfigReady || window.WF.configReady || window.WF.ready);
     }
 
     const policy = readAccessPolicy();
@@ -1715,18 +1719,23 @@ function wfDbg(level, source, message, meta) {
     return orderedIdx.map(i => pts[i]);
   }
 
-  async function editPreviewScans(nodes, scans, route, sdk, combinedRequest) {
+  async function latestRouteCopies(route) {
+    const slug=window.WF?.building?.slug || new URLSearchParams(location.search).get('b');
+    const profile=route.routing_profile==='step_free' || route._stepFree ? 'step_free' : 'default';
+    if(window.WFNav?.refreshRouteScanCopies){
+      try { return await window.WFNav.refreshRouteScanCopies(slug,profile); }
+      catch(error){console.warn('[Scanpoints] Using last loaded saved stops:',error.message);}
+    }
+    return window.WFNav?.routeScanCopies || {};
+  }
+
+  async function editPreviewScans(nodes, scans, route, sdk, combinedRequest, copiesRequest) {
     if (!navmeTourUrl) return;
     const slug = window.WF?.building?.slug || new URLSearchParams(location.search).get('b');
     const key = savedScanRouteKey(slug,modelId,route);
     const legacyKey = 'navme-route-scans:' + JSON.stringify([slug,modelId,route.routing_profile,route._stepFree,nodes.map(n=>n.id)]);
     const profile = route.routing_profile === 'step_free' || route._stepFree ? 'step_free' : 'default';
-    let copies = window.WFNav?.routeScanCopies || {};
-    if (window.WFNav?.refreshRouteScanCopies) {
-      try { copies = await window.WFNav.refreshRouteScanCopies(slug,profile); }
-      catch (error) { console.warn('[Scanpoints] Using last loaded saved stops:',error.message); }
-    }
-    const combined=await combinedRequest;
+    const [copies,combined]=await Promise.all([copiesRequest,combinedRequest]);
     let saved = copies[key] || copies[legacyKey];
     // Minor path differences across deployments can change the geometry hash.
     // Reuse only an unambiguous edit for the same directed POIs and profile,
@@ -2099,6 +2108,14 @@ function wfDbg(level, source, message, meta) {
   function copyPlan({nodes,ground}){
     return {nodes:nodes.map(n=>({...n})),ground:ground.map(p=>({...p}))};
   }
+  const endpointRequests=new WeakMap();
+  function prepareEndpoints(sdk,path,from,to){
+    const saved=endpointRequests.get(path);
+    if(saved && saved.sdk===sdk && saved.from===from && saved.to===to)return saved.pending;
+    const pending=Promise.all([ensureSavedPoiView(from),ensureSavedPoiView(to)]);
+    endpointRequests.set(path,{sdk,from,to,pending});
+    return pending;
+  }
   async function mapScanRoute(route,steps,from,to,current){
     if(!mpSdk||!usesNavmeRoutes()||route.source!=='navmesh'||!route.navPath?.length)return;
     const sdk=mpSdk;
@@ -2111,6 +2128,10 @@ function wfDbg(level, source, message, meta) {
     if(nodes.length<2)return;
     addDistanceStops(nodes,ground,sweeps,null,route.routing_profile==='step_free'||route._stepFree===true,window.WFNavmeshRoute);
     removeOpeningBacktrack(nodes,ground,window.WFNavmeshRoute);
+    if(current() && !navigator.connection?.saveData && nodes.length>1){
+      prepareEndpoints(sdk,route.navPath,from,to).catch(()=>endpointRequests.delete(route.navPath));
+      sdk.Camera?.walkView?.(nodes[0].id,nodes[1].id,0,true)?.catch(()=>{});
+    }
     return nodes.map(n=>({x:n.x,y:n.y,z:ground[n.routeIndex]?.z??n.z}));
   }
   async function fillSweepIdsFromNavPath(sdk, route) {
@@ -2118,11 +2139,14 @@ function wfDbg(level, source, message, meta) {
       .filter(p => isFinite(p.x) && isFinite(p.y));
     if (pts.length < 2) return;
 
+    const copiesRequest=navmeTourUrl ? latestRouteCopies(route) : null;
     const combinedRequest=navmeTourUrl?import('/combined-scanpoints.js?v=route-pair3').then(({readCombinedScans})=>{
       const slug=window.WF?.building?.slug||new URLSearchParams(location.search).get('b');
       return readCombinedScans(savedScanRouteKey(slug,modelId,route),{publishLocal:false});
     }).catch(error=>{console.warn('[Scanpoints]',error.message);return null}):null;
-    const [allSweeps]=await Promise.all([rtReadSweeps(sdk),ensureSavedPoiView(route._fromPoi),ensureSavedPoiView(route._toPoi)]);
+    const endpoints=prepareEndpoints(sdk,route.navPath||pts,route._fromPoi,route._toPoi);
+    endpointRequests.delete(route.navPath||pts);
+    const [allSweeps]=await Promise.all([rtReadSweeps(sdk),endpoints]);
     const rtSweeps=routeSweeps(allSweeps,route);
     if (!rtSweeps.length) {
       console.warn("[MpPreview] Sweep data unavailable — cannot compute tour route from navPath");
@@ -2203,7 +2227,7 @@ function wfDbg(level, source, message, meta) {
       if(seen.has(id))return false;
       seen.add(id);return true;
     });
-    const excluded=await editPreviewScans(nodes,plannedOnMesh?rtSweeps:allSweeps,route,sdk,combinedRequest);
+    const excluded=await editPreviewScans(nodes,plannedOnMesh?rtSweeps:allSweeps,route,sdk,combinedRequest,copiesRequest);
     excludedPreviewScans=Array.from(excluded||[]);
     // Automatic endpoint framing and spacing must not rewrite an authored route.
     if (!excluded?.authored) applyEndpointViews();
@@ -2423,7 +2447,7 @@ function wfDbg(level, source, message, meta) {
       svg.setAttribute("focusable", "false");
       svg.setAttribute("aria-hidden", "true");
       const path = document.createElementNS(NS, "path");
-      path.setAttribute("fill", "var(--accent,#1a73e8)");
+      path.setAttribute("fill", "#1a73e8");
       path.setAttribute("stroke", "#ffffff");
       path.setAttribute("stroke-width", "3.5");
       path.setAttribute("stroke-linejoin", "round");
@@ -2525,8 +2549,6 @@ function wfDbg(level, source, message, meta) {
       hideDistHud();
       return;
     }
-    const loader=$("mpPreviewLoader");
-    if(loader && !introductionActive)loader.hidden=true;
     const idx = i != null ? i : stepI;
     const rem = remainingDistM(idx);
     const leg = nextLegDistM(idx);
@@ -4072,8 +4094,13 @@ function wfDbg(level, source, message, meta) {
       if (tailMs && !(await playbackPhase(tailMs, () => playbackDelay(tailMs, run), run))) return;
       if (!navmeTourUrl && !startView && !(await timedFacing(0, run))) return;
       if (!playbackCurrent(run)) return;
+      if (navmeTourUrl && await planningSdk.Camera.waitForInitialView?.() === false) {
+        throw new Error("The starting panorama did not finish loading.");
+      }
+      if (!playbackCurrent(run)) return;
       renderRouteGuidance(0,false);
       stepI = 1;
+      window.dispatchEvent(new Event('navme-view-change'));
       const loader = $("mpPreviewLoader");
       if (loader) loader.hidden = true;
       updateStep();
@@ -4952,7 +4979,7 @@ function wfDbg(level, source, message, meta) {
     const fail = () => { if (backgroundSession === session && startup) startup.fail(gen); return false; };
     setStatus("Loading digital twin…");
     try {
-      if (window.WF) await (window.WF.configReady || window.WF.ready);
+      if (window.WF) await (window.WF.modelConfigReady || window.WF.configReady || window.WF.ready);
       if (!current()) return false;
       const requestedIdentity = viewerIdentity();
       session.identity = requestedIdentity;
@@ -4989,7 +5016,7 @@ function wfDbg(level, source, message, meta) {
       embed.searchParams.set("mode", "dollhouse");
       if(campus){
         embed.searchParams.set("basemap","esri");
-        embed.searchParams.set("v","charlotte1");
+        embed.searchParams.set("v","walkfast1");
       }
       return embed.toString();
     })() : showcaseUrl(applicationKey, null, { nativeStartup });
@@ -5818,12 +5845,21 @@ function wfDbg(level, source, message, meta) {
     if (navmeTourUrl && sweepIds.length) {
       const pose = await mpSdk.Camera.getPose();
       if (generation !== walkGen) return 0;
-      if (!/inside|panorama/i.test(String(pose?.mode)) || String(pose?.sweep) !== String(sweepIds[0])) {
-        await mpSdk.Sweep.moveTo(sweepIds[0], {transition:"instant"});
+      const firstView=sweepIds.length>1 && !sweepNodes[1]?.liftRide && await mpSdk.Camera.walkView?.(
+        sweepIds[0],sweepIds[1],walkInsets($("mpFrame")).inset);
+      if (generation !== walkGen) return 0;
+      if (firstView || !/inside|panorama/i.test(String(pose?.mode)) || String(pose?.sweep) !== String(sweepIds[0])) {
+        await mpSdk.Sweep.moveTo(sweepIds[0], {transition:"instant",...(firstView?{worldRotation:firstView}:{})});
       }
       if (generation !== walkGen) return 0;
-      if (sweepIds.length > 1) await faceNavmeNextStop(1);
+      if (!firstView && sweepIds.length > 1) await faceNavmeNextStop(1);
       if (generation !== walkGen) return 0;
+      const ready = await mpSdk.Camera.waitForInitialView?.();
+      if (generation !== walkGen) return 0;
+      if (ready === false) {
+        setStatus("The starting panorama couldn't load. Please try again.",true);
+        return 0;
+      }
       lastConfirmedSweep = sweepIds[0];
       renderRouteGuidance(0,false);
     }
@@ -5971,7 +6007,7 @@ function wfDbg(level, source, message, meta) {
     let index=Math.max(0,Math.min(stepI,sweepNodes.length-1));
     // A paused hop can have arrived before the playback loop advances stepI.
     if(lastConfirmedSweep!=null && String(sweepIds[index+1])===String(lastConfirmedSweep))index++;
-    return {from:routeStartPoiId,to:routeDestinationPoiId,index,
+    return {from:routeStartPoiId,to:routeDestinationPoiId,index,walkthrough:walkthroughBreadcrumbsEnabled,
       stops:guide.mapStops,scanPath:guide.scanPath,scanIndex:guide.stops[index],finished:previewFinished};
   }
   window.MpPreview = {

@@ -155,111 +155,132 @@ function unproject(sx,sy,B){B=B||basis();return norm(add(B.F,add(mul(B.R,(sx-B.W
 let hover=null,mouse=null,dragging=false,dirty=true,measureStart=null;
 let scanHits=[];
 let breadcrumbLeg=null;
+let upcomingLeg=null;
+let walkEntry=null;
 const breadcrumbLogo=new Image();
 breadcrumbLogo.src=new URL('../img/navme-blue-arrow.png',document.currentScript.src).href;
 breadcrumbLogo.onload=()=>{dirty=true;};
-// Cache nearby route segments per stop. Never extend a straight line through
-// a corner, across an elevator ride, or beyond the last stop.
+// Both floor marks belong to the current scan. Only the immediate next
+// scan supplies a direction and a hard limit on how far they can extend.
 function breadcrumbPath(scans,leg){
   if(!leg)return null;
-  const from=Number(leg.from),origin=scans[from],segments=[];
-  let start=origin,total=0;
-  for(const id of leg.ahead || [leg.to]){
-    const end=scans[Number(id)];
-    if(!start || !end || Math.abs(end.z-origin.z)>=1.5)break;
-    const dx=end.x-start.x,dy=end.y-start.y,length=Math.hypot(dx,dy);
-    if(length>.01){
-      const forward=[dx/length,dy/length,0];
-      segments.push({start,offset:total,length,forward,right:[forward[1],-forward[0],0]});
-      total+=length;
-    }
-    start=end;
-  }
-  return total>.05 ? {from,segments,total,inset:leg.inset||0,top:leg.top||0} : null;
+  const from=Number(leg.from),to=Number(leg.to),start=scans[from],end=scans[to];
+  if(!start||!end)return null;
+  const dx=end.x-start.x,dy=end.y-start.y,length=Math.hypot(dx,dy);
+  if(!(length>.35)||Math.abs(end.z-start.z)>=Math.max(1.5,length))return null;
+  const forward=[dx/length,dy/length,0];
+  return {from,to,start,length,forward,right:[forward[1],-forward[0],0],inset:leg.inset||0};
 }
 window.navmeWalkthroughBreadcrumbs=leg=>{
-  breadcrumbLeg=breadcrumbPath(S,leg);
-  if(!breadcrumbLeg)renderBreadcrumbs();
+  walkEntry=null;
+  const previous=breadcrumbLeg?.from;
+  const prepared=upcomingLeg?.from===Number(leg?.from) && upcomingLeg.to===Number(leg.to) && upcomingLeg.inset===leg.inset;
+  breadcrumbLeg=prepared?upcomingLeg:breadcrumbPath(S,leg);
+  upcomingLeg=leg?.after!=null?breadcrumbPath(S,{from:leg.to,to:leg.after,inset:leg.inset}):null;
+  if(breadcrumbLeg && previous!==breadcrumbLeg.from && !navigator.connection?.saveData){
+    loadDepth(breadcrumbLeg.to,false).catch(()=>{});
+    prefetchNeighbors(breadcrumbLeg.from,breadcrumbLeg.to);
+  }
+  renderBreadcrumbs();
   dirty=true;
 };
 
-function breadcrumbFootprints(path,floor,B){
-  const {segments,total,inset}=path;
-  const span=Math.min(segments[0].length,5);
-  // Skip the old first and second positions (.38 and .72 of a hop).
-  // Draw only slots three and four, with the same spacing on long hops.
-  const spacing=Math.max(.8,.34*span);
-  const pitch=B.F[2],horizontal=Math.hypot(B.F[0],B.F[1]);
-  const bottom=(B.H/2-inset-12)/B.f;
-  const down=bottom*horizontal-pitch;
-  if(down<=0)return [];
-  const eye=segments[0].start.z-floor;
-  const near=Math.max(0,eye*(horizontal+bottom*pitch)/down);
-  const available=total-near;
-  if(available<.36)return [];
-  const half=Math.min(.42,Math.max(.26,span*.13),available/4.6);
-  const gap=Math.min(spacing,available-2*half);
-  const first=Math.min(total-half-gap,Math.max(near+half,span*1.06));
-  return [first,first+gap].map(distance=>{
-    const seg=segments.find(s=>distance<s.offset+s.length);
-    const {start,offset,forward,right}=seg;
-    const d=distance-offset;
-    return {point:[start.x+forward[0]*d,start.y+forward[1]*d,floor],forward,right,half};
-  });
+// Maximum pitch at which a mark still fits on this scan's floor above
+// the controls. Use only for automatic walkthrough framing, never on pan.
+function walkPitchLimit(path,height,B){
+  const room=Math.max(1,B.H/2-path.inset-18);
+  return Math.max(-Math.PI/4,Math.atan2(room,B.f)-Math.atan2(height,path.length*.70));
 }
 
-// Keep two readable direction cues in the uncovered part of the panorama.
-// Use the measured floor projections for placement, but give the icons a
-// screen-space size so long, shallow camera angles cannot flatten the logo.
-function breadcrumbLayout(path,B,projected){
-  const {W,H}=B;
-  const top=Math.max(0,path.top||0)+12,bottom=H-path.inset-18;
-  const room=bottom-top;
-  if(room<24||W<36)return [];
-  const size=Math.min(Math.max(50,Math.min(W*.145,H*.105)),88,room*.49,W*.34);
-  const pad=size*.54;
-  const minY=top+pad,maxY=bottom-pad;
-  const clamp=(n,a,b)=>Math.max(a,Math.min(b,n));
-  const sep=size*.86;
-  const pair=[];
-  for(let i=0;i<2;i++){
-    const slot=projected[i],forward=slot?.forward||path.segments[0].forward;
-    const right=forward[0]*B.R[0]+forward[1]*B.R[1];
-    const ahead=forward[0]*B.F[0]+forward[1]*B.F[1];
-    const angle=Math.atan2(right,ahead);
-    // Looking away from the next leg, keep a single turn cue above the
-    // controls instead of projecting a floor marker behind the viewer.
-    const visible=slot?.q&&slot.q[0]>=0&&slot.q[0]<=W;
-    if(!visible&&i)break;
-    const x=clamp(visible?slot.q[0]:W*(.5+.28*Math.sin(angle)),pad,W-pad);
-    const y=clamp(visible?slot.q[1]:maxY,minY,maxY);
-    pair.push({x,y,angle,size:i?size*.81:size});
-  }
-  if(pair.length===2){
-    const [a,b]=pair;
-    const dy=Math.sqrt(Math.max(0,sep*sep-(b.x-a.x)**2));
-    if(a.y-b.y<dy){
-      a.y=clamp((a.y+b.y+dy)/2,minY+dy,maxY);
-      b.y=a.y-dy;
+function breadcrumbFootprints(path,floor,B){
+  const {start,length,forward,right,inset}=path;
+  const span=Math.min(length,5);
+  // Clear the bottom bar in the level view where possible. If the whole
+  // step is below it, keep the marks on this floor for a downward look.
+  const pitch=Math.asin(Math.max(-1,Math.min(1,B.F[2])));
+  const down=Math.atan2(Math.max(1,B.H/2-inset-12),B.f)-pitch;
+  const near=(start.z-floor)/Math.tan(Math.min(Math.PI/2,Math.max(.01,down)));
+  const lower=near+.1<length ? near : 0;
+  const available=length-lower;
+  const half=Math.min(B.W<B.H ? .43 : .36,span*.15,available/(available<.85?2.4:4.6));
+  const gap=Math.min(available-2*half,Math.max(half*2.25,span*.34));
+  const first=Math.min(length-half-gap,Math.max(lower+half,span*.38));
+  const distances=available<.85 ? [lower+available/2] : [first,first+gap];
+  return distances.map(d=>({
+    point:[start.x+forward[0]*d,start.y+forward[1]*d,floor],forward,right,half
+  }));
+}
+
+// Position the logo plane once per scan. The measured floor remains fixed
+// while the visitor pans, zooms, or moves to the next scan.
+function floorAnchors(path,B){
+  const depth=depthLo.get(path.from)||depthHi.get(path.from);
+  if(path.anchors&&path.depth===depth&&path.width===B.W&&path.height===B.H)return path.anchors;
+  if(cur!==path.from)return [];
+  const floor=walkFloor(path.start);
+  const anchors=[];
+  for(const marker of breadcrumbFootprints(path,floor,B)){
+    const hit=raycast(norm(sub(marker.point,cam())),false);
+    if(hit && Math.abs(hit.position[2]-floor)<.22){
+      // Noisy normals and depth holes shouldn't erase a known floor mark.
+      marker.point[2]=hit.position[2]+.035;
+    }else if(hit && !hit.floor && hit.position[2]>floor+.35){
+      // An obstacle really is closer than the floor. Try a point on this
+      // same segment before it instead of projecting through a wall.
+      const d=Math.hypot(hit.position[0]-path.start.x,hit.position[1]-path.start.y);
+      if(d<.5 || anchors.length)continue;
+      const shorter=breadcrumbFootprints({...path,length:d-.08},floor,B).at(-1);
+      const check=raycast(norm(sub(shorter.point,cam())),false);
+      if(check && !check.floor && check.position[2]>floor+.35)continue;
+      anchors.push(shorter);
+      continue;
     }
+    anchors.push(marker);
   }
-  return pair;
+  path.depth=depth;path.width=B.W;path.height=B.H;
+  path.anchors=anchors;
+  return anchors;
+}
+function walkFloor(scan){
+  const floor=scanRingHeight(scan);
+  // Floor IDs can refer to the base of a whole staircase, several meters
+  // below the tread. Use the local capture height in that case.
+  return scan.z-floor>.6 && scan.z-floor<2.1 ? floor : scan.z-1.35;
+}
+
+// Project the entire square onto the floor. CSS divides each corner by its
+// own camera depth, so its far edge narrows and the tip follows the route.
+const logoSize=192;
+function floorProjection({point,forward,right,half},B,eye){
+  const center=sub(point,eye),depth=dot(center,B.F);
+  if(depth<=.05)return null;
+  const x=B.W/2+B.f*dot(center,B.R)/depth;
+  const y=B.H/2-B.f*dot(center,B.U)/depth;
+  if(x<0||x>B.W||y<0||y>B.H)return null;
+  const side=mul(right,half),ahead=mul(forward,half);
+  if(depth-Math.abs(dot(side,B.F))-Math.abs(dot(ahead,B.F))<=.05)return null;
+  function column(v){
+    const z=dot(v,B.F)/depth;
+    return [B.W/2*z+B.f*dot(v,B.R)/depth,B.H/2*z-B.f*dot(v,B.U)/depth,0,z];
+  }
+  return [...column(mul(side,2/logoSize)),...column(mul(ahead,-2/logoSize)),
+    0,0,1,0,...column(add(sub(center,side),ahead))];
 }
 
 const breadcrumbIcons=[0,1].map(()=>{
   const icon=new Image();
   icon.alt='';icon.src=breadcrumbLogo.src;icon.hidden=true;
   icon.className='walkthrough-arrow';
-  icon.style.cssText='position:absolute;left:0;top:0;z-index:6;pointer-events:none;object-fit:contain;filter:hue-rotate(-75deg) drop-shadow(0 1px 1px white) drop-shadow(0 -1px 1px white) drop-shadow(0 3px 4px #002c1899)';
+  icon.width=icon.height=logoSize;
+  icon.style.cssText='position:absolute;left:0;top:0;transform-origin:0 0;z-index:6;pointer-events:none;object-fit:contain';
   $('#inside').append(icon);
   return icon;
 });
 function renderBreadcrumbs(){
-  let icons=[];
-  if(breadcrumbLeg&&mode===MODES.INSIDE&&viewer&&cur>=0&&!panoramaInset){
+  let planes=[];
+  const leg=!surfacePose && cur===upcomingLeg?.from ? upcomingLeg : breadcrumbLeg;
+  if(leg&&mode===MODES.INSIDE&&viewer&&cur>=0&&!panoramaInset){
     const B=basis();
-    const projected=[];
-    const floor=scanRingHeight(S[breadcrumbLeg.from]);
     const eye=surfacePose?.position;
     if(eye){
       const yaw=surfacePose.worldRotation.y*D2R,pitch=surfacePose.worldRotation.x*D2R;
@@ -268,24 +289,15 @@ function renderBreadcrumbs(){
       B.U=cross(B.R,B.F);
       B.f=B.W/2/Math.tan(surfacePose.hfov*D2R/2);
     }
-    for(const {point,forward} of breadcrumbFootprints(breadcrumbLeg,floor,B)){
-      const v=sub(point,eye?[eye.x,eye.y,eye.z]:cam()),depth=dot(v,B.F);
-      let q=depth>.05?[B.W/2+B.f*dot(v,B.R)/depth,B.H/2-B.f*dot(v,B.U)/depth]:null;
-      if(q&&!eye){
-        const hit=raycast(norm(v),false);
-        if(hit&&(!hit.floor||Math.hypot(hit.position[0]-point[0],hit.position[1]-point[1])>.65))q=null;
-      }
-      projected.push({q,forward});
+    if(B.W&&B.H&&(eye||cur===leg.from)){
+      const camera=eye?[eye.x,eye.y,eye.z]:cam();
+      planes=floorAnchors(leg,B).map(anchor=>floorProjection(anchor,B,camera));
     }
-    icons=breadcrumbLayout(breadcrumbLeg,B,projected);
   }
   breadcrumbIcons.forEach((el,i)=>{
-    const icon=icons[i];
-    el.hidden=!icon;
-    if(!icon)return;
-    const {x,y,size,angle}=icon;
-    el.style.width=el.style.height=size+'px';
-    el.style.transform='translate3d('+(x-size/2)+'px,'+(y-size/2)+'px,0) scaleY(.79) rotate('+angle+'rad)';
+    const matrix=planes[i];
+    el.hidden=!matrix;
+    if(matrix)el.style.transform='matrix3d('+matrix.join(',')+')';
   });
 }
 
@@ -528,11 +540,11 @@ function waitDrawn(fullMs,capMs){return new Promise(res=>{const t0=performance.n
       else if(!r.isLoading())return res({how:'full',ms:el});}
     if(el>=capMs)return res({how:'cap',ms:el,s});setTimeout(chk,30);};chk();});}
 /* tiles Pannellum will request for a view: same level rule as the renderer, view frustum sampled onto the cube */
-function viewTiles(id,yaw,pitch,hfov){const pc=$('#pano canvas');const dpr=window.__navmeDpr||window.devicePixelRatio||1;
+function viewTiles(id,yaw,pitch,hfov,detail=null){const pc=$('#pano canvas');const dpr=window.__navmeDpr||window.devicePixelRatio||1;
   const W=(pc&&pc.width)||Math.round(innerWidth*dpr),H=(pc&&pc.height)||Math.round(innerHeight*dpr);
-  const hf=hfov*D2R;let L=1;while(L<TILE.maxLevel&&W>TILE.tileResolution*Math.pow(2,L-1)*Math.tan(hf/2)*0.707)L++;
+  const hf=hfov*D2R;let L=1;while(L<(detail?3:TILE.maxLevel)&&W>TILE.tileResolution*Math.pow(2,L-1)*Math.tan(hf/2)*0.707)L++;
   const ps=yaw*D2R,th=pitch*D2R,F=[Math.sin(ps)*Math.cos(th),Math.sin(th),Math.cos(ps)*Math.cos(th)],R=[Math.cos(ps),0,-Math.sin(ps)],U=[-Math.sin(ps)*Math.sin(th),Math.cos(th),-Math.cos(ps)*Math.sin(th)];
-  const tx=Math.tan(hf/2)*1.3,ty=tx*H/W;const set=new Set();const base=A('tiles/'+pad(id));
+  const tx=Math.tan(hf/2)*1.3,ty=tx*H/W;const set=new Set();const base=detail||A('tiles/'+pad(id));
   for(let i=0;i<=20;i++)for(let j=0;j<=14;j++){const a=(i/20*2-1)*tx,b=(j/14*2-1)*ty;
     const d=[F[0]+a*R[0]+b*U[0],F[1]+a*R[1]+b*U[1],F[2]+a*R[2]+b*U[2]];const X=d[0],Y=d[1],Z=d[2],ax=Math.abs(X),ay=Math.abs(Y),az=Math.abs(Z);let f,u,v;
     if(az>=ax&&az>=ay){if(Z>0){f='f';u=X/az;v=-Y/az;}else{f='b';u=-X/az;v=-Y/az;}}
@@ -542,9 +554,14 @@ function viewTiles(id,yaw,pitch,hfov){const pc=$('#pano canvas');const dpr=windo
   const lv=u=>+u.slice(base.length+1).split('/')[0];
   return{level:L,urls:[...set].sort((a,b)=>lv(a)-lv(b))};} // coarse levels first: they are what the reveal waits for
 const tileWarm=new Map();
-function prefetchView(id,yaw,pitch,hfov){const {urls}=viewTiles(id,yaw,pitch,hfov);let n=0;
-  for(const u of urls){if(tileWarm.has(u)){const im=tileWarm.get(u);tileWarm.delete(u);tileWarm.set(u,im);continue;}
-    const im=new Image();im.crossOrigin='anonymous';im.decoding='async';im.src=u;tileWarm.set(u,im);n++;}
+function prefetchView(id,yaw,pitch,hfov,detail=null){
+  const {urls}=viewTiles(id,yaw,pitch,hfov,detail);let n=0;
+  // Warm the first visible HD tiles without competing with the active map.
+  const targets=detail?urls.slice(0,LOW_MEM?6:12):urls;
+  for(const u of targets){if(tileWarm.has(u)){const im=tileWarm.get(u);tileWarm.delete(u);tileWarm.set(u,im);continue;}
+    const im=new Image();im.crossOrigin='anonymous';im.decoding='async';
+    if(detail)im.fetchPriority='low';
+    im.src=u;tileWarm.set(u,im);n++;}
   // Each decoded 512px tile can pin 1 MiB. Keep the next views hot,
   // and let the browser's HTTP cache handle older scans.
   while(tileWarm.size>(LOW_MEM?12:36)){const k=tileWarm.keys().next().value;tileWarm.delete(k);}
@@ -688,7 +705,9 @@ async function goTo1(id,opts={}){
       let destinationReady;
       const departureView=()=>({yaw:worldYaw(viewer.getYaw(),prev),
         pitch:viewer.getPitch(),hfov:viewer.getHfov()});
-      releaseSurface=await surface.flyRoute(path,{yaw:flightYaw,pitch:flightPitch,hfov:h0,cameraPath,turn,departureView,flightId:opts.flightId,control:opts.control,scanTiming:opts.scanTiming,scanHoldMs:opts.scanHoldMs,cabin:opts.cabin,nextPhoto:opts.nextPhoto,playbackRate:opts.playbackRate,glideMs:opts.scanPick?Math.max(950,opts.glideMs||0):opts.glideMs,levelLift:opts.levelLift,lockHeading:!!(opts.scanPick||opts.elevatorRide||opts.lockHeading)},T,st,shown=>{
+      const nextLeg=upcomingLeg?.from===id && upcomingLeg.to===opts.nextPhoto ? upcomingLeg : null;
+      const pitchLimit=nextLeg ? walkPitchLimit(nextLeg,S[id].z-walkFloor(S[id]),basis()) : undefined;
+      releaseSurface=await surface.flyRoute(path,{walkPitchLimit:pitchLimit,yaw:flightYaw,pitch:flightPitch,hfov:h0,cameraPath,turn,departureView,flightId:opts.flightId,control:opts.control,scanTiming:opts.scanTiming,scanHoldMs:opts.scanHoldMs,cabin:opts.cabin,nextPhoto:opts.nextPhoto,playbackRate:opts.playbackRate,glideMs:opts.scanPick?Math.max(950,opts.glideMs||0):opts.glideMs,levelLift:opts.levelLift,lockHeading:!!(opts.scanPick||opts.elevatorRide||opts.lockHeading)},T,st,shown=>{
         const localYaw=panoYaw(shown.yaw,id);
         const localPitch=shown.pitch;
         // Prepare the destination behind the opaque mesh while the flight is moving.
@@ -745,7 +764,12 @@ function onSceneLoaded(){
   loadDepth(id,false).then(()=>{dirty=true;layoutTags();}).catch(()=>{});
   if(measureMode)loadDepth(id,true).catch(()=>{});
   if(moving&&moving.id===id){moving.res(id);moving=null;}
-  idle(()=>{if(cur===id&&!transitioning&&!document.hidden)prefetchNeighbors(id);});mapUpdate();fpUpdateCur();dh&&dh.setCurrent(id);dirty=true;}
+  idle(()=>{
+    if(cur!==id || transitioning || document.hidden || mode!==MODES.INSIDE)return;
+    const entry=walkEntry?.from===id ? walkEntry : null;
+    prefetchNeighbors(id,entry?.to);
+  });
+  mapUpdate();fpUpdateCur();dh&&dh.setCurrent(id);dirty=true;}
 const idle=window.requestIdleCallback?f=>requestIdleCallback(f,{timeout:800}):f=>setTimeout(f,200);
 function moveDirectional(sign){const B=basis();const F=[B.F[0],B.F[1],0];const c=S[cur];let best=null,ba=50;
   for(const n of NB[cur]){const s=S[n],v=norm([s.x-c.x,s.y-c.y,0]);const ang=Math.acos(Math.max(-1,Math.min(1,dot(v,norm(F))*sign)))*R2D;if(ang<ba){ba=ang;best=n;}}
@@ -756,9 +780,11 @@ const pcache=new Map(),pq=[];let inflight=0;const PREFETCH_LEVELS=Array.from({le
 function pump(){while(inflight<((IS_MOBILE||LOW_MEM)?2:4)&&pq.length){const job=pq.shift();if(job.dead)continue;inflight++;
   const done=()=>{inflight--;setTimeout(pump,25)};
   if(job.depth!=null){loadDepth(job.depth,false).then(done,done);}else{const im=job.img;im.onload=im.onerror=done;im.src=job.u;}}}
-function prefetchNeighbors(id){
+function prefetchNeighbors(id,next){
+  if(!S[id] && next==null)return;
   const c=S[id];
-  const neighbors=[...NB[id]].sort((a,b)=>Math.hypot(S[a].x-c.x,S[a].y-c.y)-Math.hypot(S[b].x-c.x,S[b].y-c.y)).slice(0,(IS_MOBILE||LOW_MEM)?2:4);
+  const target=next??(breadcrumbLeg?.from===id?breadcrumbLeg.to:null);
+  const neighbors=target!=null?[target]:[...NB[id]].sort((a,b)=>Math.hypot(S[a].x-c.x,S[a].y-c.y)-Math.hypot(S[b].x-c.x,S[b].y-c.y)).slice(0,(IS_MOBILE||LOW_MEM)?2:4);
   const keep=new Set([id,...neighbors]);
   for(const [k,jobs] of pcache)if(!keep.has(k)){jobs.forEach(j=>{j.dead=1;});pcache.delete(k);}
   for(let i=pq.length-1;i>=0;i--)if(pq[i].dead)pq.splice(i,1);
@@ -1202,6 +1228,7 @@ window.navmeEndLiveMap=()=>{
   if(!followingRouteOnMap)return;
   if(previewInset){previewInset='';dh.inset(null)}
   followingRouteOnMap=false;
+  dh?.followMap(null);
   $('#dh').style.removeProperty('z-index');
   $('#dh').style.removeProperty('pointer-events');
   if(mode===MODES.INSIDE){$('#dh').classList.add('off');dh.hide()}
@@ -1236,6 +1263,7 @@ window.navmeRouteBackground=(enabled,route,steps)=>{
     setMode(MODES.INSIDE,{transition:'instant'});
   }else if(followingRouteOnMap){
     followingRouteOnMap=false;
+    dh?.followMap(null);
     $('#dh').style.removeProperty('z-index');$('#dh').style.removeProperty('pointer-events');
     setMode(MODES.DOLLHOUSE,{transition:'instant'});
   }
@@ -1268,14 +1296,14 @@ async function enterWalkthroughFromDollhouse(id,info={}){id=+id;if(!Number.isInt
   finally{dh?.finishEntry?.();dhEntering=false;}}
 let surfaceTravelLoading=null,surfacePose=null;
 function ensureSurfaceTravel(){
-  if(!surfaceTravelLoading)surfaceTravelLoading=import('./surface-travel.js?v=campus-floors1')
+  if(!surfaceTravelLoading)surfaceTravelLoading=import('./surface-travel.js?v=walkfast1')
     .then(mod=>mod.createSurfaceTravel({host:$('#inside'),assetUrl:A,S,mobile:IS_MOBILE,loadScanDepth:loadDepth,detailFaces:id=>detailedFaces.get(id)?.blobs,preferPanoramaTiles:!!PB||!!hdBase,alignedTiles:!!hdBase,onPose:(point,view)=>{surfacePose=point?{flightId:view.flightId,flightProgress:view.flightProgress,segment:point.segment,sweep:view.flightId?point.scanId:cur,mode,position:point,rotation:{x:view.pitch,y:panoYaw(view.yaw,cur)},worldRotation:{x:view.pitch,y:view.yaw},hfov:view.hfov}:null;lastPose='';if(!point){const s=S[cur],pose={sweep:cur,mode,position:{x:s.x,y:s.y,z:s.z},rotation:{x:viewer.getPitch(),y:viewer.getYaw()},worldRotation:{x:viewer.getPitch(),y:worldYaw(viewer.getYaw(),cur)},hfov:viewer.getHfov()};OB['camera.pose'].set(pose);emit('camera.move',pose);}}}))
     .catch(error=>{surfaceTravelLoading=null;throw error;});
   return surfaceTravelLoading;
 }
 function ensureDollhouse(){if(dh)return Promise.resolve(dh);if(dhLoading)return dhLoading;
   const dhFile=/^dh[2345]$/.test(Q.get('dh')||'')?Q.get('dh'):undefined;
-  dhLoading=import('./dollhouse.js?v=charlotte1').then(mod=>mod.createDollhouse($('#dh'),{assetUrl:A,M,S,ROOMS,PLAN,dhFile,mobile:IS_MOBILE,touch:IS_TOUCH,onSweep:(id,info)=>enterWalkthroughFromDollhouse(id,Object.assign({source:'click'},info||{})),
+  dhLoading=import('./dollhouse.js?v=walkfast1').then(mod=>mod.createDollhouse($('#dh'),{assetUrl:A,M,S,ROOMS,PLAN,dhFile,mobile:IS_MOBILE,touch:IS_TOUCH,onSweep:(id,info)=>enterWalkthroughFromDollhouse(id,Object.assign({source:'click'},info||{})),
     onTag:(id,options)=>String(id).startsWith('category:overviewpoi:')?window.parent.dispatchEvent(new CustomEvent(options?.walkthrough?'navme-overview-walkthrough':'navme-overview-poi',{detail:String(id).slice(21)})):String(id).startsWith('category:')?emit('category.select',{id:String(id).slice(9)}):navigateTag(id),onTrimDrawn:b=>{trimAdd([Object.assign(b,{label:'Trim '+(OB['trim.data'].get().length+1)})]);}})).then(d=>{dh=d;d.setCurrent(cur);d.setTags(overviewMarkers||OB['tag.data'].get());d.setLabelsVisible(labelsVisible);
     d.setTrims(OB['trim.data'].get(),trimUI);$('#loading').style.display='none';return d;});
   return dhLoading;}
@@ -1381,7 +1409,33 @@ const API={
         return {...surface.measureRoute(points,legIndex===0),visits};
       });
     }},
-  Camera:{getPose:async(options={})=>{
+  Camera:{
+    walkView(from,to,inset,warm=false){
+      const path=breadcrumbPath(S,{from,to,inset});
+      if(!path || !viewer)return null;
+      const a=path.start,b=S[path.to];
+      const yaw=Math.atan2(a.y-b.y,b.x-a.x)*R2D;
+      const pitch=Math.min(.32,Math.max(-.32,Math.atan2(b.z-a.z,path.length)),
+        walkPitchLimit(path,a.z-walkFloor(a),basis()))*R2D;
+      if(!warm)walkEntry=path;
+      if(warm){
+        loadDepth(path.from,false).catch(()=>{});
+        prefetchNeighbors(cur,path.from);
+        const detail=detailPath(a);
+        if(detail)prefetchView(path.from,panoYaw(yaw,path.from),pitch,viewer.getHfov(),detail);
+        ensureSurfaceTravel().then(surface=>surface.warmStart(path.from)).catch(()=>{});
+      }
+      return {x:pitch,y:yaw};
+    },
+    // The initial turn can reveal faces outside the original load's frustum.
+    // Let Pannellum update its visible tile list before checking readiness.
+    waitForInitialView:async()=>{
+      await raf2();
+      const drawn=await waitDrawn(3500,10000);
+      await raf2();
+      return drawn.how!=='cap';
+    },
+    getPose:async(options={})=>{
     if(options.thumbnail)return {image:await renderCardPhoto(options.thumbnail)};
     const pose=OB['camera.pose'].get();
     if(!options.capture || mode!==MODES.INSIDE || transitioning || surfacePose || !viewer.isLoaded())return pose;
@@ -1528,6 +1582,12 @@ function registerVrPoses(meta, registry) {
   }
 }
 const sources = ['meta.json','rooms.json','plan.json','tour.json'].map(A);
+if(EMBED && Q.get('mode')==='dollhouse' && Q.get('basemap')==='esri'){
+  import('./dollhouse.js?v=walkfast1').catch(()=>{});
+}
+let storedTags;
+try{storedTags=JSON.parse(localStorage.getItem(TAG_KEY)||'null');}catch{}
+const initialTags=Array.isArray(storedTags) ? storedTags : readJson(A('tags.json')).catch(()=>[]);
 if (useVrPoses) sources.push('./vr-scan-poses.json');
 Promise.all([...sources.map(readJson),readJson('/triple/catalog.json')]).then(async(results)=>{const extra=results.pop(); const [meta,rooms,plan,tour,registry]=results;
   if (useVrPoses) registerVrPoses(meta, registry);
@@ -1554,8 +1614,7 @@ Promise.all([...sources.map(readJson),readJson('/triple/catalog.json')]).then(as
   OB['floor.data'].set(FLOORS);OB['floor.current'].set(FLOORS.find(f=>f.id===S[0].floorId)||FLOORS[0]);
   OB['label.data'].set(ROOMS.map(r=>({id:r.id,text:`${r.name} ${r.number}`,position:{x:r.label[0],y:r.label[1],z:S[0].floor},scanned:r.scanned})));
   OB['tour.data'].set(TOUR);
-  let tags=null;try{tags=JSON.parse(localStorage.getItem(TAG_KEY)||'null');}catch(e){}
-  if(!Array.isArray(tags))tags=await fetch(A('tags.json')).then(r=>r.json()).catch(()=>[]);
+  const tags=await initialTags;
   const scenes={};
   activeScans.forEach(a=>{const n0=NB[a.id].length?S[NB[a.id][0]]:null;
     scenes['s'+a.id]={type:'multires',multiRes:Object.assign({basePath:A('tiles/'+pad(a.id))},TILE),hfov:EMBED?((IS_TOUCH && Math.min(screen.width,screen.height)<700)?81.7867892982618:120):105,minHfov:EMBED?((IS_TOUCH && Math.min(screen.width,screen.height)<700)?81.7867892982618:120):25,maxHfov:EMBED?((IS_TOUCH && Math.min(screen.width,screen.height)<700)?81.7867892982618:120):120,pitch:-5,northOffset:0,
@@ -1579,10 +1638,15 @@ Promise.all([...sources.map(readJson),readJson('/triple/catalog.json')]).then(as
   const requested=Number(Q.get('s') ?? Q.get('scan') ?? 0);
   const first=S[requested]?.id ?? activeScans[0].id;
   // Decode nearby transition geometry while the startup map and chooser load.
-  const warmInitialGeometry=()=>ensureSurfaceTravel().then(surface=>surface.warmStart(first)).catch(error=>{
+  const campusMap=EMBED && Q.get('mode')==='dollhouse' && Q.get('basemap')==='esri';
+  const warmInitialGeometry=()=>ensureSurfaceTravel().then(surface=>{
+    // The overview's default panorama rarely belongs to the chosen route.
+    // Compile the renderer here and warm the selected origin from walkView.
+    if(!campusMap)return surface.warmStart(first);
+  }).catch(error=>{
     window.navmeGeometryWarmup={ready:false,error:String(error.message||error)};
   });
-  if(IS_MOBILE || IS_TOUCH){
+  if(campusMap || IS_MOBILE || IS_TOUCH){
     // Let satellite tiles and controls draw before decoding transition geometry.
     readyQ.push(()=>{
       Promise.resolve(window.navmeOverviewFirstFrame).then(()=>{

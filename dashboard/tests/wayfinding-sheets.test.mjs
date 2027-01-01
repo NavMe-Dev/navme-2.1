@@ -16,8 +16,20 @@ function searchSheet(width,height,keyboard=0) {
     ['function searchHeights(','function bindSearchSheet(']]) {
     vm.runInContext(source.slice(source.indexOf(start),source.indexOf(end)),context);
   }
-  return {levels:Array.from(context.searchHeights()),step:context.sheetStep};
+  return {levels:Array.from(context.searchHeights()),step:context.sheetStep,keyboardLayout:context.keyboardLayout};
 }
+
+test('the keyboard inset follows the visible bottom even when Safari pans the page',()=>{
+  const {keyboardLayout}=searchSheet(375,667);
+  for(const offsetTop of [0,18,87]){
+    const layout=keyboardLayout({height:320,offsetTop,scale:1},667);
+    assert.equal(layout.open,true);
+    assert.equal(667-layout.bottom,320+offsetTop);
+  }
+  assert.equal(keyboardLayout({height:610,offsetTop:0,scale:1},667).open,false);
+  assert.equal(keyboardLayout({height:335,offsetTop:12,scale:2},667).open,false);
+  assert.equal(keyboardLayout({height:667,offsetTop:3,scale:1},667).bottom,0);
+});
 
 test('long swipes stop at the middle in both directions, including while dragging',()=>{
   const {levels,step}=searchSheet(375,667);

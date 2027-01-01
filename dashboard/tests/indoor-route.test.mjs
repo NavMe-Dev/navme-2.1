@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
+import {buildLevel} from '../public/wayfinding/navme-campus/live-stack.js';
 import {buildingAt,floorIndex,stackHeight,projectTravel,splitRoute,visitAt} from '../public/wayfinding/navme-campus/indoor-route.js';
 const layer=key=>JSON.parse(readFileSync(new URL('../public/wayfinding/navme-campus/interiors/'+key+'.json',import.meta.url)));
 const catalog=layer('catalog'), union=catalog['Student-Union'];
@@ -36,6 +37,25 @@ test('all local floor layers have usable geometry, with uptown excluded from cam
   assert.equal(plans,15);
   assert.equal(scans,15);
   assert.equal(buildingAt({Dubois:catalog.Dubois},point(0,0,0)),null);
+});
+test('street floors use registered boundaries and local walls without a point cloud',()=>{
+  const slabs=layer('slabs');
+  for(const [key,b] of Object.entries(catalog)){
+    if(b.viewOnly)continue;
+    const data=layer(key);
+    for(const [idx,{id}] of b.floors.entries()){
+      if(id==='M')continue;
+      const level=buildLevel(b,data[id],idx,slabs[id]);
+      assert.deepEqual(level.rings,slabs[id]?.map(s=>s.outline)??b.rings);
+      assert.ok(level.group.children.some(m=>m.isInstancedMesh&&m.count>0),id);
+      let pool=false;
+      level.group.traverse(m=>{
+        assert.ok(!m.isPoints);
+        if(m.material?.color?.getHex()===0x95ddf4)pool=true;
+      });
+      assert.equal(pool,id==='U1');
+    }
+  }
 });
 test('indoor route stays intact, lift interpolates through the mezzanine',()=>{
   const path=[point(178,7,.5),point(190,13,.37),point(190,13,7.06),point(214,-7,7.18)];

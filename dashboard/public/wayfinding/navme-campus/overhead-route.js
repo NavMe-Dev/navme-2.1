@@ -1,6 +1,6 @@
 import * as THREE from './vendor/three.module.min.js';
 import {frameCampusOverview} from './campus-geometry.js';
-import {drawPosition,followInset} from './navigation-heading.js?v=charlotte1';
+import {drawPosition,drawWalkDestination,drawWalkMarker} from './navigation-heading.js?v=walkfast1';
 
 export function createOverheadRoute(host,camera,controls,planeZ){
   const layer=document.createElement('canvas');
@@ -9,18 +9,16 @@ export function createOverheadRoute(host,camera,controls,planeZ){
   layer.hidden=true;
   host.append(layer);
   const ctx=layer.getContext('2d'), projected=new THREE.Vector3();
-  let current=null,points=[],stops=[],total=0,cursor=null,lastView='',progress=null,progressKey='',instructionScans=[];
+  let current=null,points=[],stops=[],cursor=null,lastView='',progress=null,progressKey='',instructionScans=[];
   function set(route,steps){
     if(current===route)return;
     current=route;cursor=null;lastView='';progress=null;progressKey='';
     points=(route?.navPath?.length?route.navPath:route?.smoothed)||[];
     layer.hidden=points.length<2;
     if(layer.hidden){ctx.clearRect(0,0,layer.width,layer.height);return;}
-    total=0;
     const bounds=new THREE.Box3();
-    points.forEach((p,i)=>{
+    points.forEach(p=>{
       bounds.expandByPoint(new THREE.Vector3(p.x,p.y,planeZ));
-      if(i){const prev=points[i-1];total+=Math.hypot(p.x-prev.x,p.y-prev.y,(p.z||0)-(prev.z||0));}
     });
     stops=(steps||[]).filter(step=>step.pt).map(step=>step.pt);
     bounds.expandByScalar(7);frameCampusOverview(camera,controls,bounds,[bounds]);
@@ -52,21 +50,13 @@ export function createOverheadRoute(host,camera,controls,planeZ){
   }
 
   function follow(point){
-    if(layer.hidden || !point || !Number.isFinite(point.x)||!Number.isFinite(point.y))return;
-    const moved=cursor?.x!==point.x||cursor?.y!==point.y;
-    if(!moved && cursor?.yaw===point.yaw)return;
     cursor=point;
-    if(!moved||host.classList.contains('preview-inset'))return;
-    controls.target.set(point.x,point.y,planeZ);
-    camera.position.set(point.x,point.y-.01,planeZ+Math.max(45,Math.min(105,total*.4))/Math.min(1,camera.aspect));
-    controls.update();
   }
-  function frame(){
+  function frame(viewport){
     if(layer.hidden)return;
     const w=host.clientWidth,h=host.clientHeight;
     if(!w||!h)return;
     const mini=host.classList.contains('preview-inset');
-    if(mini)followInset(camera,controls,cursor,planeZ);
     camera.updateMatrixWorld();
     const key=[w,h,...camera.matrixWorld.elements,camera.fov,cursor?.x,cursor?.y,cursor?.yaw].join(',');
     if(lastView===key)return;lastView=key;
@@ -155,7 +145,10 @@ export function createOverheadRoute(host,camera,controls,planeZ){
       [['✓ Visited','#087f5b'],['● You are here','#005035'],['○ Upcoming','#374151']].forEach(([label,color],i)=>{ctx.fillStyle=color;ctx.fillText(label,x+width*(i+.5)/3,y+18);});
       layer.setAttribute('aria-label',`${progress.finished?positions.length:instructionScans.filter(n=>n<=progress.index+1e-6).length} instruction points passed. Current section ${currentInstruction+1} of ${positions.length}.`);
     }
-    if(cursor)drawPosition(ctx,cursor,screen,mini);
+    if(current.walkthrough){
+      drawWalkDestination(ctx,path.at(-1),cursor && screen(cursor),mini,viewport);
+      if(cursor)drawWalkMarker(ctx,screen(cursor),mini);
+    }else if(cursor)drawPosition(ctx,cursor,screen,mini);
   }
   return {set,setProgress,follow,frame,get active(){return !layer.hidden;}};
 }

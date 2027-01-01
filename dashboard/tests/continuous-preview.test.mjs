@@ -60,14 +60,14 @@ for(const live of [false,true])for(const running of [true,false]){
 test('preview swaps the existing map and panorama, resizes and clears both on exit',async()=>{
   const player=readFileSync(new URL('../public/wayfinding/navme-campus/player.js',import.meta.url),'utf8');
   const rect={left:190,top:65,width:120,height:105};
-  const calls=[],layer={style:{removeProperty(){}},classList:{add(){},remove(){}}};
+  const calls=[],follow=[],layer={style:{removeProperty(){}},classList:{add(){},remove(){}}};
   const styles=new Map(),classes=new Set();
   const inside={clientWidth:320,clientHeight:568,
     style:{setProperty:(k,v)=>styles.set(k,v),removeProperty:k=>styles.delete(k)},
     classList:{add:k=>classes.add(k),remove:k=>classes.delete(k)}};
   const window={},context=vm.createContext({
     window,mode:'inside',MODES:{INSIDE:'inside',DOLLHOUSE:'map'},$:id=>id==='#inside'?inside:layer,
-    dh:{overhead:{},inset:r=>calls.push(r),show(){},hide(){}},
+    dh:{overhead:{},inset:r=>calls.push(r),followMap:point=>follow.push(point),show(){},hide(){}},
     OB:{'mode.current':{set(){}}},setMode:async next=>assert.equal(next,'inside')
   });
   vm.runInContext(player.slice(player.indexOf("let previewInset="),player.indexOf('window.navmeRouteBackground=')),context);
@@ -86,6 +86,7 @@ test('preview swaps the existing map and panorama, resizes and clears both on ex
   window.navmePreviewInset(rect,true);
   assert.match(styles.get('--inset-transform'),/scale\(0\.328125\)/);
   assert.equal(window.navmeOverviewMode(),true);
+  assert.equal(follow.length,0);
   await window.navmeSwitchView(false,true);
   assert.equal(classes.size,0);
   assert.equal(styles.size,0);
@@ -97,6 +98,7 @@ test('preview swaps the existing map and panorama, resizes and clears both on ex
   window.navmePreviewInset(rect,true);
   window.navmeEndLiveMap();
   assert.equal(styles.size,0);
+  assert.deepEqual(follow,[null,null,null]);
   assert.equal(window.navmeOverviewMode(),false);
 });
 

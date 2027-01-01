@@ -36,10 +36,15 @@ body.visitor-campus #visitorVenue {border-color:var(--niner-gold)}
 body.visitor-campus #btnBrand strong {color:var(--blue)}
 body.visitor-campus #ui #acHandle span,
 body.visitor-campus #ui #sheet .handle span,
-body.visitor-campus #overviewDirectory .overview-handle span {background:var(--niner-gold)}
+body.visitor-campus #overviewDirectory .overview-handle span {
+  --grip:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 84 10' preserveAspectRatio='none'%3E%3Cpath d='M3 3 Q42 10 81 3' stroke='black' stroke-width='4' fill='none' stroke-linecap='round'/%3E%3C/svg%3E");
+  background:var(--blue);width:clamp(68px,22vw,94px);height:10px;flex:none;
+  -webkit-mask:var(--grip) center/100% 100% no-repeat;
+  mask:var(--grip) center/100% 100% no-repeat;
+}
 body.visitor-campus #ui #acHandle:is(:focus-visible,:active) span {background:var(--blue)}
 body.visitor-campus .curve-fill {stroke:var(--niner-gold)}
-body.visitor-campus .curve-arrow {fill:var(--charlotte-green)}
+body.visitor-campus .curve-arrow {fill:#1452d4}
 body.visitor-campus #mpRouteGuidance .guidance-then {background:var(--blue-d)}
 body.visitor-campus #cancelPreview {color:var(--charlotte-green)}
 body.visitor-campus #overviewDirectory .directory-result.pin-focus,
@@ -257,6 +262,23 @@ body .wf-arrived[open] {padding:max(var(--edge),env(safe-area-inset-top)) var(--
 #ui #drawer {width:min(390px,94vw);max-width:94vw;background:var(--bg);padding:12px 12px max(16px,env(safe-area-inset-bottom));border-radius:0 22px 22px 0}
 #ui #drawer .drawhead {padding:12px 48px 16px 8px;height:auto}
 #ui #drawer .drawhead b {font-size:19px}
+#campusMapStyle {border:0;min-width:0;margin:0;padding:0 8px 4px}
+#ui #drawer #campusMapStyle legend {padding-inline:2px}
+.map-options {display:grid;grid-template-columns:1fr 1fr;gap:10px}
+.map-options label {
+  display:grid;position:relative;gap:2px;padding:4px 4px 7px;cursor:pointer;text-align:center;
+  background:var(--bg);border-radius:15px;border:1px solid var(--line);color:var(--txt);
+  --land:#f0eee9;--park:#c4e8d5;--water:#83cfe2;--road:white;--roof:#c3d5dc;--edge-color:#9fb7c1;
+}
+.map-options label:first-child {
+  --land:#747953;--park:#405b39;--water:#375f64;--road:#a6a597;--roof:#cec7b4;--edge-color:#4a453b;
+}
+.map-options label:has(:checked) {background:var(--wash);border-color:var(--blue);box-shadow:inset 0 0 0 1px var(--blue)}
+.map-options label:has(:focus-visible) {outline:2px solid var(--blue);outline-offset:2px}
+.map-options input {position:absolute;top:8px;right:8px;width:17px;height:17px;margin:0;cursor:pointer;accent-color:var(--charlotte-green);box-shadow:0 0 0 2px white;border-radius:50%}
+.map-options svg {width:100%;border-radius:10px;margin-bottom:4px}
+.map-options strong {font-size:var(--fs)}
+.map-options small {color:var(--txt2);font-size:var(--caption)}
 #ui #drawer .drawer-section {font-size:var(--caption);text-transform:none;letter-spacing:0;color:var(--txt2);padding:15px 10px 6px}
 #ui #drawer .ditem {height:auto;min-height:52px;font-size:var(--fs);padding:9px 10px;line-height:1.3;border-radius:13px;gap:14px;white-space:normal}
 #ui #drawer .ditem .ms {font-size:23px;color:var(--blue)}
@@ -604,7 +626,7 @@ body #ui #btnDollhouse {
 }
 body #ui #btnDollhouse .ms:has(svg){display:grid;place-items:center;width:28px;height:28px}
 @media(max-width:767px){
-  body.visitor-campus.nav:not(.route-map-open):not(.preview-session-active) #ui:has(#navBar:not([hidden])) #ctrls.cbot{
+  body.visitor-campus.nav:not(.preview-session-active) #ui:has(#navBar:not([hidden])) #ctrls.cbot{
     bottom:var(--walk-controls-bottom,136px)!important;
   }
   body.visitor-campus.route-map-open:is(.nav,.preview-session-active) #ui #ctrls.cbot{
@@ -684,6 +706,10 @@ body #dirBox .dir-side-btns {gap:0}
 
 /* The same route fields stay mounted while the mobile header folds. */
 #dirBox :is(.compact-route,#foldRoute),.guidance-goal {display:none}
+.compact-route :is(#compactFrom,#compactTo) {
+  min-width:0;overflow:hidden;white-space:nowrap;text-overflow:ellipsis;text-align:start;
+}
+.compact-route .ms {flex:none}
 /* Keep the panorama interactive outside the two preview controls. */
 body.preview-with-inset{
   --map-right:max(16px,env(safe-area-inset-right));
@@ -723,7 +749,10 @@ body.preview-with-inset{
   body.visitor-campus.preview-with-inset:not(.large) #mpRouteGuidance .guidance-then{padding:2px 9px 8px;gap:5px}
   body.preview-with-inset #mpRouteGuidance .guidance-goal{display:none}
   body.preview-with-inset #mpRouteGuidance .guidance-footer{padding:0;container-type:inline-size}
-  body.preview-with-inset #mpRouteGuidance .guidance-footer .guidance-eta{flex:1;min-width:0;padding:6px 5px;font-size:clamp(8px,2.7vw,11px);font-size:clamp(8px,4.95cqw,11px)}
+  body.visitor-campus.preview-with-inset #mpRouteGuidance .guidance-footer .guidance-eta{
+    flex:1;min-width:0;padding:6px 8px;text-align:center;white-space:nowrap;
+    font-size:clamp(8px,2.6vw,11px);font-size:clamp(8px,4.65cqw,11px)
+  }
   #expandPreviewMap .ms{bottom:auto;top:4px;right:4px;width:21px;height:21px;font-size:14px}
 }
 @media(max-height:480px){
@@ -735,7 +764,6 @@ body.preview-with-inset{
   body.visitor-campus.dir #ui #dirBox.folded.has-endpoints :is(.dirrow,.direction-tools){display:none}
   body.visitor-campus.dir #ui #dirBox.folded.has-endpoints .compact-route{display:flex;align-items:center;gap:6px}
   body.visitor-campus.dir #ui .compact-route [data-endpoint]{min-width:0;flex:1 1 auto;display:flex;align-items:center;gap:5px;min-height:38px;font-weight:600}
-  body.visitor-campus.dir #ui .compact-route [id]{overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
   body.visitor-campus.dir #ui .compact-route .ms{font-size:17px;color:var(--accent)}
   body.visitor-campus.dir #ui .compact-route .pin-d{color:#d93025}
   body.visitor-campus.dir #ui #editRoute{flex:none;width:36px;height:36px;border-radius:50%;background:var(--accent);display:grid;place-items:center}
@@ -769,11 +797,11 @@ body.preview-with-inset{
   :is(#ui,.wf-arrived-route) #dirBox.folded.has-endpoints {border-radius:28px;padding:6px 7px 6px 12px}
   :is(#ui,.wf-arrived-route) #dirBox.folded.has-endpoints :is(.dirrow,.direction-tools) {display:none}
   :is(#ui,.wf-arrived-route) #dirBox.folded.has-endpoints .compact-route {display:flex;align-items:center;gap:5px}
-  #ui .compact-route [data-endpoint] {min-width:0;flex:1 1 0;display:flex;align-items:center;gap:4px;min-height:40px;font-weight:600}
-  .compact-route [id] {white-space:normal;overflow-wrap:anywhere;text-align:start}
-  #ui .compact-route .ms {color:var(--blue);font-size:17px;flex:none}
-  #ui .compact-route .pin-d {color:#d93025}
-  #ui #editRoute .ms {color:white}
+  /* The same header moves out of #ui and into the arrival dialog. */
+  #dirBox .compact-route [data-endpoint] {min-width:0;flex:1 1 0;display:flex;align-items:center;gap:4px;min-height:40px;font-weight:600}
+  #dirBox .compact-route .ms {color:var(--blue);font-size:17px;flex:none}
+  #dirBox .compact-route .pin-d {color:#d93025}
+  #dirBox #editRoute .ms {color:white}
   [dir=rtl] .route-link {transform:scaleX(-1)}
   #mpRouteGuidance .guidance-footer {display:flex;align-items:center;flex-wrap:wrap;gap:2px 12px;padding:7px 14px;background:var(--bg);color:var(--txt)}
   #mpRouteGuidance .guidance-goal {display:block;min-width:0;white-space:normal;overflow-wrap:anywhere;font-size:var(--caption)}
@@ -784,19 +812,43 @@ body.preview-with-inset{
   body:not(.large) #mpRouteGuidance .guidance-action {font-size:16px}
 }
 
-/* The preview preparation status belongs to the panorama it is loading. */
+/* Let the live map measure its panels while the first panorama loads.
+   Keep the controls out of the focus order until the loader is dismissed. */
+body:has(:is(#mpPreviewLoader,#walkthroughWait):not([hidden]))
+  :is(#previewEditRoute,#expandPreviewMap,#mpRouteGuidance,#navBanner,#navBar,
+      #mpDock,#mpDistHud,#mpInstr,#ctrls,#sheet,#top,#chipsWrap,#overviewDirectory,#mpStatus){
+  visibility:hidden!important;pointer-events:none!important;
+}
+body.walk-with-inset #expandPreviewMap,
+body.preview-with-inset.walk-with-inset #mpRouteGuidance {top:var(--map-top)!important}
 #mpPreviewLoader.preview-opening:not([hidden]) {
-  display:flex;justify-content:center;align-items:flex-start;padding:0 12px;
-  padding-top:max(14px,env(safe-area-inset-top));font-size:14px;z-index:3;
+  display:flex;justify-content:center;align-items:center;padding:0 12px;
+  font-size:14px;z-index:10;pointer-events:auto;
 }
 #mpPreviewLoader.preview-opening::before {display:none}
+#ui #walkthroughWait:not([hidden]){
+  top:50%;bottom:auto;transform:translate(-50%,-50%);padding:16px 20px;
+  background:var(--accent);color:white;box-shadow:var(--sh2),0 0 0 100vmax #08142066;
+}
+.opening-card {position:relative}
+.opening-card .poi-loading-spinner {flex:none}
+.opening-card,#walkthroughWait {overflow:hidden}
+.opening-card::after,#walkthroughWait::after {
+  content:"";position:absolute;left:12px;right:12px;bottom:5px;height:4px;border-radius:4px;
+  background:linear-gradient(90deg,transparent 30%,#fff 48% 52%,transparent 70%) 100% 0/300% 100% #ffffff42;
+  animation:route-preparation 1.4s ease-in-out infinite;
+}
+@keyframes route-preparation {to{background-position:0 0}}
+@media(prefers-reduced-motion:reduce){
+  .opening-card::after,#walkthroughWait::after {animation:none;background-position:center}
+}
 .opening-card {display:flex;align-items:center;gap:12px;padding:12px 16px;max-width:min(100%,390px);
   box-sizing:border-box;border-radius:16px;background:var(--accent);color:white;box-shadow:var(--sh2);text-shadow:none}
 .opening-card strong,.opening-route {display:block}
 .opening-card>div {min-width:0}
 #cancelPreview {
   pointer-events:auto;min-height:44px;padding:0 14px;border:0;border-radius:10px;
-  background:white;color:#00516e;font:inherit;font-weight:600;cursor:pointer;
+  background:white;color:#005035;font:inherit;font-weight:600;cursor:pointer;
 }
 .opening-route {font-size:12px;overflow-wrap:anywhere;margin-top:2px}
 .mp-frame-wrap:has(>#mpPreviewLoader:not([hidden])) #poiLoading {visibility:hidden}
@@ -1091,14 +1143,75 @@ body.visitor-campus:not(.large) #ui #acList .s {margin:0;font-size:11px}
 @media(min-width:768px) and (min-height:541px){
   body.visitor-campus:not(.large):not(.nav):not(.route-arrived){--panelW:344px}
   body.visitor-campus:not(.large) #overviewDirectory:not(.visitor-home):not(.collapsed){
-    height:min(43dvh,390px,calc(100dvh - var(--visitor-top) - var(--edge)));
+    height:min(69dvh,640px,calc(100dvh - var(--visitor-top) - var(--edge)));
   }
 }
 @media(max-width:767px) and (orientation:portrait), (max-width:767px) and (min-height:541px) {
   body.visitor-campus:not(.large) #overviewDirectory:not(.collapsed) .overview-handle,
-  body.visitor-campus:not(.large) #ui #sheet.route-summary:not([data-state=collapsed]) .handle {height:32px;padding:24px 0 3px}
+  body.visitor-campus:not(.large) #ui #sheet.route-summary:not([data-state=collapsed]) .handle {height:38px;padding:25px 0 3px}
   body.visitor-campus #ui #acSheet:has(#acList:not([hidden])) {
     --ac-bottom:var(--keyboard-inset,0px);left:0;right:0;width:auto;border-radius:0;
   }
   body.visitor-campus.dir.ac-open #ui #ctrls.cbot {bottom:var(--list-clearance,34dvh)!important}
+}
+
+/* Turn the grip upward when the panel is tucked away. */
+body.visitor-campus #ui #sheet[data-state="collapsed"] .handle span,
+body.visitor-campus #overviewDirectory.collapsed .overview-handle span {
+  --grip:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 84 12' preserveAspectRatio='none'%3E%3Cpath d='M3 9 Q42 -4 81 9' stroke='black' stroke-width='4' fill='none' stroke-linecap='round'/%3E%3C/svg%3E");
+  height:12px;
+}
+@media(max-width:767px) and (orientation:portrait) {
+  body.visitor-campus #ui #sheet[data-state="collapsed"],
+  body.visitor-campus #overviewDirectory.collapsed {
+    --raised-edge:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 360 16' preserveAspectRatio='none'%3E%3Cpath d='M0 16 Q2 10 14 10 H74 C124 10 130 0 180 0 S236 10 286 10 H346 Q358 10 360 16 Z'/%3E%3C/svg%3E");
+    -webkit-mask:var(--raised-edge) top/100% 16px no-repeat,linear-gradient(black,black) bottom/100% calc(100% - 15px) no-repeat;
+    mask:var(--raised-edge) top/100% 16px no-repeat,linear-gradient(black,black) bottom/100% calc(100% - 15px) no-repeat;
+    border-radius:0;background:linear-gradient(var(--wash),var(--bg) 30px);
+  }
+}
+
+/* A software keyboard temporarily shares the screen with search. Keep the
+   actual field mounted, and leave the user's normal drawer stop untouched. */
+body.visitor-campus.typing-search #ui :is(#ctrls,#ctrlsTop,#weatherRow,#chipsWrap),
+body.visitor-campus.typing-search.ac-open #ui #searchBox :is(#btnBrand,.search-tools,#btnDirQuick),
+body.visitor-campus.typing-search.ac-open #ui #dirBox :is(.direction-tools,.dir-side-btns,#fromMeta,.dfield:not(:focus-within),#dirExtraStops:not(:focus-within)) {
+  display:none!important;
+}
+body.visitor-campus.typing-search.ac-open #ui #top {
+  top:calc(var(--keyboard-top) + 6px);
+  left:max(8px,env(safe-area-inset-left));right:max(8px,env(safe-area-inset-right));width:auto;
+}
+body.visitor-campus.typing-search.ac-open #ui #searchBox {
+  grid-template-rows:0 auto;row-gap:0;
+}
+body.visitor-campus.typing-search.ac-open #ui #acSheet:has(#acList:not([hidden])) {
+  --ac-bottom:var(--keyboard-inset);
+  left:0;right:0;width:auto;
+  height:calc(var(--visitor-height) - var(--acTop) - 6px);max-height:none;
+  transition:none;mask:none;-webkit-mask:none;border-radius:16px 16px 0 0;
+}
+body.visitor-campus.typing-search #ui #acSheet #acList {
+  padding-bottom:6px;flex:1 1 auto;
+}
+body.visitor-campus.typing-search #ui #acSheet #acHandle {
+  height:36px;cursor:pointer;padding:0;color:var(--blue);
+}
+body.visitor-campus.typing-search #ui #acSheet #acHandle span,
+body.visitor-campus.typing-search #overviewDirectory.search-directory .overview-handle span {
+  width:24px;height:24px;
+  --grip:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='1.8' stroke-linecap='round' stroke-linejoin='round'%3E%3Crect x='2' y='3' width='20' height='12' rx='2'/%3E%3Cpath d='M6 7h.1M10 7h.1M14 7h.1M18 7h.1M8 11h8M8 18l4 3 4-3'/%3E%3C/svg%3E");
+}
+body.visitor-campus.typing-search #ui #acSheet #acClose {top:2px}
+body.visitor-campus.typing-search:has(.directory-search input:focus) #ui #top {visibility:hidden}
+body.visitor-campus.typing-search #overviewDirectory.search-directory {
+  bottom:var(--keyboard-inset);left:0;right:0;width:auto;
+  height:calc(var(--visitor-height) - 6px)!important;max-height:none;transition:none;
+  mask:none;-webkit-mask:none;border-radius:16px 16px 0 0;
+}
+body.visitor-campus.typing-search #overviewDirectory.search-directory .overview-handle {
+  display:grid;place-items:center;height:36px;padding:0;cursor:pointer;
+}
+body.visitor-campus.typing-search #overviewDirectory.search-directory .overview-content {
+  padding-block:4px 6px;
 }

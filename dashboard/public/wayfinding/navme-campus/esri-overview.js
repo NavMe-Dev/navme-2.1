@@ -1,25 +1,34 @@
 import * as THREE from './vendor/three.module.min.js';
-import {createBuildingSelection} from './building-selection.js?v=charlotte1';
+import {createBuildingSelection} from './building-selection.js?v=walkfast1';
 import {campusImageryTransform} from './campus-geometry.js?v=picker2';
 
 const worldImagery = 'https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer';
 
-// Keep POIs, scan points and the mesh in their native coordinates. Project the
-// imagery corners back into that space using the saved admin affine transform.
+const worldStreet='https://server.arcgisonline.com/ArcGIS/rest/services/World_Street_Map/MapServer';
+
+// Both sources use the same Web Mercator grid and row-first addressing.
+export function tileURL(street,zoom,row,col){
+  return (street?worldStreet:worldImagery)+'/tile/'+[zoom,row,col].join('/');
+}
+
+// Soften the street layer's yellow campus fill while retaining road labels,
+// water and white paths. Satellite textures use the unmodified material.
+function streetPalette(shader){
+  shader.fragmentShader=shader.fragmentShader.replace('#include <map_fragment>',`
+    #include <map_fragment>
+    vec3 rgb=diffuseColor.rgb;
+    float campus=smoothstep(.04,.24,min(rgb.r,rgb.g)-rgb.b);
+    diffuseColor.rgb=mix(rgb,vec3(.90,1.0,.97)*rgb.g,campus);
+  `);
+}
+
+// Keep POIs, scan points and the mesh in their native coordinates.
 export async function addEsriOverview(scene,overview,host,cam,onBuildingSelect){
   const wf=window.parent.WF;
   if(wf?.building?.slug!=='uncc-main-campus')return false;
-  const source=window.parent.WF_SUPABASE;
-  let alignment;
-  if(source?.buildingSlug===wf.building.slug){
-    const query=new URLSearchParams({select:'metadata->esri_alignment',poi_type:'eq.'+source.navmeshProject,'metadata->esri_alignment':'not.is.null',limit:'1'});
-    try{
-      const res=await fetch(source.url+'/navme_media?'+query,{headers:{apikey:source.anonKey,Authorization:'Bearer '+source.anonKey},cache:'no-store'});
-      if(res.ok)alignment=(await res.json())[0]?.esri_alignment;
-    }catch{}
-  }
+  const alignment=await wf.campusAlignment;
   let georef;
-  try{georef=(await wf.viewerData)?.georef;}catch{}
+  if(!alignment)try{georef=(await wf.viewerData)?.georef;}catch{}
   if(!alignment&&!georef?.model_to_epsg3857_affine){
     const response=await fetch(wf.D(wf.cfg.files?.georef||'georef.json'),{cache:'no-store'});
     if(!response.ok)return false;
@@ -34,11 +43,11 @@ export async function addEsriOverview(scene,overview,host,cam,onBuildingSelect){
     const dy=6378137*Math.log(Math.tan(Math.PI/4+lat*Math.PI/360))-ty;
     return {x:(d*dx-b*dy)/det,y:(a*dy-c*dx)/det};
   };
-  let buildings=null;
+  let buildings=null,street=false;
   let buildingTags=[],route=[],openBuilding=null;
   createBuildingSelection(scene,host,cam,toLocal,zPlane,onBuildingSelect).then(value=>{
     if(value.homeCorners.length)overview.homeCorners=value.homeCorners;
-    buildings=value;buildings.setTags(buildingTags);buildings.setRoute(route);
+    buildings=value;buildings.setGlass(street);buildings.setTags(buildingTags);buildings.setRoute(route);
     buildings.open(openBuilding);
   }).catch(error=>console.warn(error.message));
   const ground=new THREE.Plane(new THREE.Vector3(0,0,1),-zPlane);
@@ -46,6 +55,9 @@ export async function addEsriOverview(scene,overview,host,cam,onBuildingSelect){
   const halfWorld=20037508.342789244;
   const loader=new THREE.TextureLoader(), tiles=new Map();
   const group=new THREE.Group();
+  const satelliteTiles=new THREE.Group(),streetTiles=new THREE.Group();
+  streetTiles.visible=false;
+  group.add(satelliteTiles,streetTiles);
   scene.add(group);
   let worker=null;
   const pending=new Map();
@@ -108,7 +120,6 @@ export async function addEsriOverview(scene,overview,host,cam,onBuildingSelect){
     }catch{}
   }
   function loadTile(key,loaded,failed){
-    key=worldImagery+'/tile/'+key;
     if(!worker){legacy(key,{loaded,failed});return;}
     pending.set(key,{loaded,failed});
     worker.postMessage({key,url:key});
@@ -140,10 +151,10 @@ export async function addEsriOverview(scene,overview,host,cam,onBuildingSelect){
     }
     // The globe camera has a separate projection. Keep local buildings, map
     // tiles and routes on the same perspective camera throughout campus zoom.
-    if(span>8000)prepareGlobe();
+    if(!street&&span>8000)prepareGlobe();
     else if(globeHost)globeHost.style.visibility='hidden';
     group.visible=true;
-    if(globe&&span>8000){
+    if(!street&&globe&&span>8000){
       const active=host.offsetWidth>0 && host.offsetHeight>0;
       globeHost.style.visibility=active?'visible':'hidden';
       if(active){
@@ -174,9 +185,10 @@ export async function addEsriOverview(scene,overview,host,cam,onBuildingSelect){
     const left=index(extent.min.x+halfWorld),right=index(extent.max.x+halfWorld);
     const top=index(halfWorld-extent.max.y),bottom=index(halfWorld-extent.min.y);
     const now=performance.now();
+    const layer=street?streetTiles:satelliteTiles;
     let complete=true;
     for(let col=left;col<=right;col++)for(let row=top;row<=bottom;row++){
-      const key=[zoom,row,col].join('/');
+      const key=tileURL(street,zoom,row,col);
       let tile=tiles.get(key);
       if(!tile){tile={};tiles.set(key,tile);}
       tile.seen=now;
@@ -195,8 +207,9 @@ export async function addEsriOverview(scene,overview,host,cam,onBuildingSelect){
         geo.setAttribute('uv',new THREE.Float32BufferAttribute([0,0,1,0,0,1,1,1],2));
         geo.setIndex([0,1,2,1,3,2]);
         tile.mesh=new THREE.Mesh(geo,new THREE.MeshBasicMaterial({map:texture,side:THREE.DoubleSide,depthWrite:false,toneMapped:false}));
-        tile.mesh.renderOrder=-100+zoom;group.add(tile.mesh);tilesChanged=true;tile.loading=false;active--;
-        tick.hasImagery=true;
+        if(layer===streetTiles)tile.mesh.material.onBeforeCompile=streetPalette;
+        tile.mesh.renderOrder=-100+zoom;layer.add(tile.mesh);tilesChanged=true;tile.loading=false;active--;
+        if(layer.visible)tick.hasImagery=true;
       },()=>{tile.loading=false;tile.retry=performance.now()+5000;active--;});
     }
     tick.ready=complete;
@@ -204,7 +217,7 @@ export async function addEsriOverview(scene,overview,host,cam,onBuildingSelect){
       for(const [key,tile] of [...tiles].sort((a,b)=>a[1].seen-b[1].seen)){
         if(tiles.size<=80||tile.seen===now)break;
         if(tile.loading)continue;
-        if(tile.mesh){group.remove(tile.mesh);tilesChanged=true;tile.mesh.material.map.dispose();tile.mesh.material.dispose();tile.mesh.geometry.dispose();}
+        if(tile.mesh){tile.mesh.removeFromParent();tilesChanged=true;tile.mesh.material.map.dispose();tile.mesh.material.dispose();tile.mesh.geometry.dispose();}
         tiles.delete(key);
       }
     }
@@ -224,6 +237,17 @@ export async function addEsriOverview(scene,overview,host,cam,onBuildingSelect){
     const changed=tilesChanged||buildingChanged;tilesChanged=false;return changed;
   };
   tick.setTags=tags=>{buildingTags=tags;buildings?.setTags(tags);};
+  tick.setStreet=value=>{
+    if(street===value)return;
+    street=value;
+    streetTiles.visible=street;
+    satelliteTiles.visible=!street;
+    buildings?.setGlass(street);
+    if(globeHost)globeHost.style.visibility='hidden';
+    group.visible=true;
+    tick.ready=false;tick.hasImagery=false;
+    viewKey='';lastUpdate=-Infinity;tilesChanged=true;
+  };
   tick.setRoute=points=>{route=points;buildings?.setRoute(points);};
   tick.open=name=>{openBuilding=name;buildings?.open(name);};
   tick.pickBuilding=ray=>buildings?.pick(ray);

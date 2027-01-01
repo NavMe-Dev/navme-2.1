@@ -56,6 +56,9 @@
           on(name,cb){let l=evCbs.get(name);if(!l){l=new Set();evCbs.set(name,l);}l.add(cb);return{cancel:()=>l.delete(cb)};},
           off(name,cb){const l=evCbs.get(name);if(l)l.delete(cb);},
           disconnect(){window.removeEventListener('message',onMsg);pending.forEach(p=>p.rej(new Error('disconnected')));pending.clear();}};
+        for(const method of ['walkView','waitForInitialView']){
+          if(info.namespaces?.Camera?.includes(method))sdk.Camera[method]=m('Camera',method);
+        }
         resolve(sdk);};
       const ping=()=>{if(Date.now()-t0>timeout){clearInterval(timer);hello=null;reject(new Error('NavmeTour.connect timeout'));return;}send({type:'connect',id:0});};
       timer=setInterval(ping,300);ping();});

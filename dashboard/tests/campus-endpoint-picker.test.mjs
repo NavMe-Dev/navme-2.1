@@ -62,14 +62,30 @@ test('choosing a building filters the focused field without replacing the other 
   Object.assign(ctx,{$:id=>id===input.id?input:null,isDesk:()=>true,closeSheet(){},
     ALL_CAT:'__all__',directionCategories:{toQ:'__all__'},renderAc:field=>shown=field});
   ctx.browseDirectionBuilding('university recreation center');
+  assert.equal(ctx.searchSnap,2);
   assert.equal(ctx.directionCategories.fromQ,'university recreation center');
   assert.equal(ctx.directionCategories.toQ,'__all__');
   assert.equal(shown,input);
   assert.equal(input.value,'');
   vm.runInContext("directionPicker={role:'from',query:'UREC'}",ctx);
   ctx.browseDirectionBuilding(ctx.ALL_CAT);
+  assert.equal(ctx.searchSnap,0);
   assert.equal(input.value,'UREC');
   assert.equal(ctx.directionCategories.fromQ,ctx.ALL_CAT);
   assert.equal(S.to,to);
   assert.equal(S.from,undefined);
+});
+
+test('mobile building and category picks dismiss the keyboard and show the middle stop',()=>{
+  const ctx=picker({mode:'dir',dirFocus:'to'});
+  let blurred=0;
+  const input={id:'toQ',value:'union',blur(){blurred++;}};
+  Object.assign(ctx,{$:()=>input,isDesk:()=>false,closeSheet(){},
+    ALL_CAT:'__all__',directionCategories:{},renderAc(){}});
+  ctx.browseDirectionBuilding('student union');
+  assert.equal(ctx.searchSnap,1);
+  ctx.searchSnap=2;
+  ctx.browseDirectionBuilding('student union',new Set(['food']));
+  assert.equal(ctx.searchSnap,1);
+  assert.equal(blurred,2);
 });

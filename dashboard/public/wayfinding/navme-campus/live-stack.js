@@ -1,5 +1,5 @@
 import * as T from './vendor/three.module.min.js';
-import {drawPosition,followInset} from './navigation-heading.js?v=charlotte1';
+import {drawPosition,drawWalkDestination,drawWalkMarker} from './navigation-heading.js?v=walkfast1';
 import {loadFloor,insetVisibility,warmRegistration} from './floor-cloud.js?v=tiles1';
 import {containsPoint} from './stack-layout.js';
 import {campusFloor,floorIndex,projectTravel,splitRoute,stackHeight,visitAt} from './indoor-route.js?v=cutaway1';
@@ -18,7 +18,10 @@ function drawings(key){
 function material(rgb){
   return new T.MeshBasicMaterial({color:rgb,side:T.DoubleSide});
 }
-function buildLevel(b,data,idx){
+export function buildLevel(b,data,idx,slabs){
+  // The roof footprint can cut through lower floors or extend past a wing.
+  // Use the registered plate for both clipping walls and drawing the base.
+  if(slabs?.length)b={...b,rings:slabs.map(s=>s.outline)};
   const group=new T.Group();
   const floor=new T.Group();group.add(floor);
   const top=material(0xfdfdff),side=material(0xadb9da);
@@ -30,6 +33,15 @@ function buildLevel(b,data,idx){
     const mesh=new T.Mesh(geo,[top,side]);
     mesh.position.y=-1.19;
     floor.add(mesh,new T.LineLoop(new T.BufferGeometry().setFromPoints(ring.map(([x,z])=>V(x,0,z))),edge));
+  }
+  for(const slab of slabs||[]){
+    if(!slab.pool)continue;
+    const water=new T.Shape(slab.pool.map(([x,z])=>new T.Vector2(x,-z)));
+    floor.add(new T.Mesh(new T.ShapeGeometry(water).rotateX(-Math.PI/2),material(0x95ddf4)));
+    const lane=new T.LineBasicMaterial({color:0x4ca2c4});
+    for(const ends of slab.poolLanes||[]){
+      floor.add(new T.Line(new T.BufferGeometry().setFromPoints(ends.map(([x,z])=>V(x,.02,z))),lane));
+    }
   }
   const obj=new T.Object3D();
   const wall=material(0xc1caec),cap=material(0x8d9dd2),detail=material(0xd2daf1);
@@ -52,7 +64,7 @@ function buildLevel(b,data,idx){
   runs(data.walls,1.45,.32,wall,0);
   runs(data.walls,.12,.38,cap,1.45);
   runs(data.detail,.4,.22,detail,0);
-  return {group,idx,source:data.source,highlight(on){
+  return {group,idx,rings:b.rings,source:data.source,highlight(on){
     top.color.setHex(on?0xffffff:0xf1f4ff);
     cap.color.setHex(on?0x7587c6:0xb0bddf);
     wall.color.setHex(on?0xc0ccf3:0xd6def3);
@@ -73,6 +85,7 @@ function release(group){
 }
 
 export function createLiveStack(host,renderer,campus=null){
+  let street=false;
   let catalog=null,path=[],visits=[],current=null,selected=null,forced=null;
   let cursor=null,pose=null,rect=null,focus=null,disabled=false,dirty=true,paint=true;
   let layout,loadedKey,loadedData,pending,route,zoom=1,all=false;
@@ -113,7 +126,7 @@ export function createLiveStack(host,renderer,campus=null){
     if(!catalog)return;
     visits=splitRoute(catalog,path);
     const keys=new Set(visits.map(v=>v.key));
-    if(campus){
+    if(campus&&!street){
       const next=new Set();
       for(const visit of visits){
         const b=catalog[visit.key];
@@ -124,7 +137,10 @@ export function createLiveStack(host,renderer,campus=null){
         if(next.size===2)break;
       }
       next.forEach(warmRegistration);
-    }else for(const key of keys)drawings(key).catch(warn);
+    }else {
+      for(const key of keys)drawings(key).catch(warn);
+      if(campus&&keys.size)drawings('slabs').catch(warn);
+    }
     update();
   }
   const ready=read('./interiors/catalog.json').then(json=>{
@@ -198,13 +214,16 @@ export function createLiveStack(host,renderer,campus=null){
     const base=campus.ground+1.6;
     clearTimeout(retire);
     scene.position.set(b.center[0],b.center[1],base);
-    if(activeFloor!==level){
-      releaseFloor();activeFloor=level;refit=true;
+    if(activeFloor!==level || scene.userData.street!==street){
+      // A style change replaces just the registered floor. Retain the camera,
+      // scan cursor and any pan/zoom the visitor applied to this level.
+      if(activeFloor!==level)refit=true;
+      releaseFloor();activeFloor=level;scene.userData.street=street;
       request=new AbortController();
       const {signal}=request;
       const group=new T.Group();scene.add(group);
       group.userData.layer='loading';
-      if(!level.dir){
+      if(!street&&!level.dir){
         // Mask the satellite roof under incomplete scan-only levels. Use
         // the measured perimeter without inventing rooms in the gaps.
         const surface=material(0x707980);
@@ -219,15 +238,21 @@ export function createLiveStack(host,renderer,campus=null){
         group.userData.layer=layer;
         invalidate();
       };
-      loadFloor(level,group,renderer,signal,changed).catch(async error=>{
+      const plan=async()=>{
+        const [data,slabs]=await Promise.all([drawings(current.key).catch(warn),drawings('slabs').catch(warn)]);
+        if(signal.aborted)return;
+        const drawing=data?.[level.id]||{source:'outline',walls:[],detail:[]};
+        const model=buildLevel(b,drawing,selected,slabs?.[level.id]);
+        group.add(model.group);
+        group.userData.rings=model.rings;
+        changed(model.source==='plan'?'plan':'outline');
+      };
+      if(street)plan().catch(warn);
+      else loadFloor(level,group,renderer,signal,changed).catch(error=>{
         if(signal.aborted)return;
         warn(error);
         if(group.userData.layer!=='loading')return;
-        try{
-          const data=await drawings(current.key);
-          if(signal.aborted)return;
-          group.add(buildLevel(b,data[level.id],selected).group);changed('outline');
-        }catch(e){warn(e)}
+        plan().catch(warn);
       });
     }
     const group=scene.children[0];
@@ -235,9 +260,11 @@ export function createLiveStack(host,renderer,campus=null){
       const scale=Math.min(devicePixelRatio||1,2);
       canvas.width=Math.round(w*scale);canvas.height=Math.round(h*scale);
       ctx.setTransform(scale,0,0,scale,0,0);
-      const bounds=(level.rings||b.rings).flat().map(([x,z])=>V(b.center[0]+x,b.center[1]-z,base));
-      if(!mini||!pose)campus.fit(bounds,r,{tight:true,heading:0,tilt:.0001,padding:mini?12:Math.min(36,r.width*.07)});
-      group.userData.view=null;refit=false;
+      if(!street||group.userData.layer!=='loading'){
+        const bounds=(group.userData.rings||level.rings||b.rings).flat().map(([x,z])=>V(b.center[0]+x,b.center[1]-z,base));
+        if(!pose)campus.fit(bounds,r,{tight:true,heading:0,tilt:.0001,padding:mini?12:Math.min(36,r.width*.07)});
+        group.userData.view=null;refit=false;
+      }
     }
     layout={project(p){
       const q=V(p.x,p.y,base+.3).project(cam);
@@ -339,7 +366,7 @@ export function createLiveStack(host,renderer,campus=null){
     renderer.render(scene,cam);
     dirty=false;paint=true;
   }
-  function drawPath(b,w,h,routeEnd){
+  function drawPath(b,w,h,routeEnd,viewport){
     ctx.clearRect(0,0,w,h);
     const path=current.points;
     if(!path.length)return;
@@ -385,13 +412,17 @@ export function createLiveStack(host,renderer,campus=null){
         if(visible(path[i-1])!==visible(path[i]))dot(visible(path[i])?path[i]:path[i-1],5,'#005035');
       }
     }
-    if(current.start===0)dot(path[0],6,'#005035');
-    else doorway(path[0],'Enter');
-    if(current.end===routeEnd)dot(path.at(-1),7,'#fb4566');
-    else doorway(path.at(-1),'Exit');
+    if(current.start!==0)doorway(path[0],'Enter');
+    else if(!route.walkthrough)dot(path[0],6,'#005035');
+    if(current.end!==routeEnd)doorway(path.at(-1),'Exit');
+    else if(!route.walkthrough)dot(path.at(-1),7,'#fb4566');
+    else if(visible(path.at(-1))){
+      drawWalkDestination(ctx,dots.at(-1),cursor && layout.project(pose||cursor.point),compact,viewport);
+    }
     if(cursor&&visible(cursor.point)){
       const point=pose||cursor.point;
       const [x,y]=layout.project(point);
+      if(route.walkthrough)return drawWalkMarker(ctx,[x,y],compact);
       const next=!pose&&dots.find((d,i)=>path[i].at>cursor.at&&Math.hypot(d[0]-x,d[1]-y)>3);
       drawPosition(ctx,point,layout.project,compact,next);
     }
@@ -399,6 +430,11 @@ export function createLiveStack(host,renderer,campus=null){
   return {
     ready,
     get buildingName(){return scene.visible&&current?catalog[current.key].name:null},
+    setStreet(value){
+      if(!campus||street===value)return;
+      street=value;
+      invalidate();
+    },
     browse(key){
       if(!catalog?.[key])return;
       forced={key,points:[]};update();
@@ -439,12 +475,11 @@ export function createLiveStack(host,renderer,campus=null){
         const refresh=dirty;
         if(campus){
           if(dirty)fitCampus(catalog[current.key],r,w,h);
-          if(host.classList.contains('preview-inset'))followInset(cam,campus.ctl,pose,campus.ground+1.9);
           cam.updateMatrixWorld();
           const key=cam.matrixWorld.elements.join(',');
           if(key!==lastCamera){lastCamera=key;paint=true}
         }else if(dirty)fit(catalog[current.key],r,w,h);
-        if(paint){drawPath(catalog[current.key],w,h,path.length-1);paint=false}
+        if(paint){drawPath(catalog[current.key],w,h,path.length-1,r);paint=false}
         return !campus||refresh;
       }catch(error){warn(error);disabled=true;forced=null;update();return false}
     },
